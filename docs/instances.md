@@ -1,0 +1,84 @@
+# Instances of the local environment
+
+*[Español](instances.es.md)*
+
+Several agent sessions can work on the same repo at once, each in its own
+worktree (`itm branch <repo> --branch fix/<n>-<slug> --worktree`). Code is
+isolated by the worktree; the local environment is not: two sessions that
+run their tests against the same database, the same buckets or the same
+ports step on each other. Instances fix that. Each worktree gets a number
+from 1 to 9, and the repo creates, for that number, its own database,
+buckets and ports.
+
+issue-to-merge chooses the number, keeps it and passes it. The repo does
+the work, through a small contract that any repo can meet with a script.
+
+## The contract
+
+Declare the repo in `catalog/instances.tsv` of your work folder: three
+columns separated by TAB.
+
+```
+# repo	script	URL variable (- if none)
+my-app	dev.sh	APP_URL
+```
+
+- **script**: a path inside the repo, with forward slashes. A `.sh` runs
+  with bash, a `.py` with the Python that runs itm, anything else directly.
+  It runs with the copy of the repo (the worktree) as its current folder.
+- **URL variable**: the variable of `--env` that holds the address of the
+  app, for the commands that open it in a browser; `-` if there is none.
+
+The script understands these calls. `N` goes from 1 to 9; `0` is the default
+environment, the one the clone uses.
+
+| Call | Required | What the repo does |
+| --- | --- | --- |
+| `--instance N --prepare` | yes | Create, migrate and seed what instance N needs: a database `<name>_N`, buckets with `-N`, ports shifted by N. Exit 0 when it is ready. |
+| `--instance N --env` | yes | Print, one per line, `KEY=value` with what the tests and the app of instance N need (the database URL, the ports, the app address). It creates nothing. |
+| `--instance N --remove` | yes | Delete everything of instance N. It succeeds when there is nothing to delete: itm runs it before every `--prepare`, to clean what an earlier copy with the same number left. |
+| `--instance N --seed` | no | Apply what comes on its standard input (a SQL script, fixtures) to instance N. Used by `itm seed`. |
+
+Rules for the script:
+
+- Keep nothing in the worktree: itm keeps the number. Data goes where the
+  shared services keep it (the database server, the bucket store, a shared
+  folder), so the worktree stays clean and can be removed after the merge.
+- Never touch the default environment from a call with `N` between 1 and 9.
+- `--env` prints values that may be secrets (a URL with a password): itm
+  reads them inside its process and never prints them, nor passes them on a
+  command line.
+- Exit with something other than 0 when it fails, with the reason on the
+  standard error.
+
+## What issue-to-merge does
+
+- `itm instance <repo>@<n>`: chooses the lowest free number and writes its
+  reservation in `.itm/instances/` under a lock, so two sessions that start
+  at once never get the same one. Then it runs `--remove` and `--prepare`
+  in the worktree, with the output in `.itm/outputs/`, and marks the
+  reservation prepared. If preparing fails, the reservation stays and the
+  next run prepares the same number.
+- `itm seed <repo>@<n> <file>`: runs `--seed` with the file on its standard
+  input, against the copy's instance.
+- From then on, every command that uses the environment of a copy takes its
+  instance by itself. A copy never runs against another copy's instance: an
+  `--instance` that is not its own is refused.
+- When the cleanup removes a merged worktree, it runs its `--remove` first
+  and drops the reservation. A pull request closed without a merge:
+  `itm instance <repo>@<n> --remove`.
+- `itm doctor` lists the reservations and flags those whose worktree is
+  gone; `itm instance --list` lists them too.
+
+## What an instance does not isolate
+
+Whatever is shared by the whole server: roles or users of a database server,
+global queues, a process that only one copy can run. If two instances still
+collide there, the tests of that repo should name those things with the
+instance, or run one at a time.
+
+## An example
+
+[`examples/instances-demo/`](../examples/instances-demo/) is a minimal repo
+that meets the contract with the standard library: each instance is a SQLite
+file in a shared folder and a port. Its tests read `DEMO_DB`.

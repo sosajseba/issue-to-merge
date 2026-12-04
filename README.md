@@ -20,7 +20,9 @@ whether the next step is allowed, not the model.
 > `itm setup`, `itm credentials`, `itm doctor`, the whole circuit (`itm catalog`,
 > `itm clone`, `itm branch`, `itm commit`, `itm push`, `itm sync-main`,
 > `itm update-repos`, `itm audit`, `itm ci`, `itm merge`, `itm review`,
-> `itm issue`, `itm comment`, `itm read`, `itm api`) and the CI. The
+> `itm issue`, `itm comment`, `itm read`, `itm api`), the CI, and the
+> instances of the local environment (`itm instance`, `itm seed`, see
+> [docs/instances.md](docs/instances.md)). The
 > rest of the commands below
 > are being ported, one
 > pull request at a time, from a private workspace that has shipped a real
@@ -99,8 +101,10 @@ First version, without the autopilot:
 4. **Base rules (done):** the generic `AGENTS.md` and the flows that agents
    follow, in `.itm/rules/` of every work folder.
 
-Later: parallel sessions with one local environment per worktree, and an
-autopilot that takes issues to merge on its own.
+Next: parallel sessions with one local environment per worktree. The
+contract and `itm instance` are done ([docs/instances.md](docs/instances.md));
+`itm test` and `itm verify` are coming. Later: an autopilot that takes issues
+to merge on its own.
 
 ## Built with agents
 

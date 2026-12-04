@@ -7,10 +7,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
 
 
-def run_itm(*args, cwd=None, stdin=None):
+def run_itm(*args, cwd=None, stdin=None, extra_env=None):
     """Run `python -m issue_to_merge <args>` and return (code, stdout, stderr).
-    `stdin` (bytes) is the standard input; without it, the input is closed."""
-    env = dict(os.environ)
+    `stdin` (bytes) is the standard input; without it, the input is closed.
+    `extra_env` adds variables to the environment of the process."""
+    env = dict(os.environ, **(extra_env or {}))
     env["PYTHONPATH"] = SRC + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     proc = subprocess.run(
         [sys.executable, "-m", "issue_to_merge"] + list(args),
