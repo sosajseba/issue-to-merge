@@ -1,0 +1,333 @@
+"""The state of the work folder: identity, tools, credentials, SSH, repos,
+worktrees, locks and the journal.
+
+  itm doctor              the full report
+  itm doctor --summary    identity and only what needs attention
+  itm doctor --fix        also puts identity, hooks and SSH of the repos in
+                          order, and moves to SSH the GitHub remotes that are
+                          on HTTPS (with git over SSH)
+
+An agent runs it at the start of a session. It does not reach the network
+(that is "itm credentials verify") and never shows the value of a credential
+nor the URL of a remote: only whether they are in order. Exits with 1 when
+something needs attention.
+"""
+import platform
+import re
+
+from .. import config, credstore, locks, ssh
+from .. import gitutil as git
+from ..base import ItmError
+from ..github import is_github_remote, repo_slug
+from ..hooks import hooks_written, write_hooks
+from ..repos import (REPO_NAME_RE, apply_identity, apply_ssh, display_name, hooks_state, identity_state,
+                     install_hooks, list_repos, same_path, ssh_state, worktree_of, worktrees, worktrees_dir)
+from .pdf import find_pdftotext
+
+AGENT_CMD = "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent"
+PENDING_IMPROVEMENT = re.compile(r"^- Status: *(proposed|accepted)", re.IGNORECASE | re.MULTILINE)
+
+
+def configure(parser):
+    parser.add_argument("--summary", action="store_true", help="only what needs attention")
+    parser.add_argument("--fix", action="store_true", help="fix identity, hooks, SSH and remotes")
+
+
+class Report:
+    def __init__(self, summary):
+        self.summary = summary
+        self.attention = 0
+        self.mark = 0
+        self.notes = 0
+
+    def flag(self, text):
+        print("  [!!]  %s" % text)
+        self.attention += 1
+
+    def ok(self, text):
+        if not self.summary:
+            print("  [OK]  %s" % text)
+
+    def note(self, text):
+        print("  [..]  %s" % text)
+        self.notes += 1
+
+    def section(self, title):
+        print("\n" + title)
+        self.mark, self.notes = self.attention, 0
+
+    def section_end(self):
+        # In summary mode, a section without problems or notes is one line.
+        if self.summary and self.attention == self.mark and self.notes == 0:
+            print("  in order")
+
+
+def remote_protocol(repo_dir):
+    """"https", "ssh" or None (no origin, or not GitHub). The URL is read in
+    here and never printed."""
+    url = git.out(["-C", repo_dir, "config", "--get", "remote.origin.url"]) or ""
+    if not is_github_remote(repo_dir):
+        return None
+    return "https" if url.startswith("https://") else "ssh"
+
+
+def remote_to_ssh(repo_dir):
+    """Move to SSH an origin on GitHub that is on HTTPS. The old URL is read in
+    here and never printed. False if it cannot be done safely."""
+    if remote_protocol(repo_dir) != "https":
+        return False
+    try:
+        owner, name = repo_slug(repo_dir)
+    except ItmError:
+        return False
+    if not config.OWNER_RE.match(owner) or not REPO_NAME_RE.match(name) or name in (".", ".."):
+        return False
+    git.must(["-C", repo_dir, "remote", "set-url", "origin", "git@github.com:%s/%s.git" % (owner, name)])
+    return True
+
+
+def repo_issues(root, repo_dir, cfg, fix):
+    """(problems, fixed) of a repo: identity, hooks, SSH and protocol of the
+    remote. With fix, what can be fixed is fixed."""
+    problems = []
+    identity, hooks, ssh_cfg = identity_state(repo_dir, cfg), hooks_state(root, repo_dir), ssh_state(repo_dir, cfg)
+    if identity != "ok":
+        problems.append("identity " + identity)
+    if hooks != "ok":
+        problems.append("hooks " + hooks)
+    if ssh_cfg == "missing":
+        problems.append("no SSH command")
+    https = cfg.git_protocol == "ssh" and remote_protocol(repo_dir) == "https"
+    if https:
+        problems.append("remote on HTTPS")
+    if not fix or not problems:
+        return problems, []
+    apply_identity(repo_dir, cfg)
+    install_hooks(root, repo_dir)
+    apply_ssh(repo_dir, cfg)
+    if https and not remote_to_ssh(repo_dir):
+        return ["remote on HTTPS that could not be moved to SSH (left as it is)"], problems[:-1]
+    return [], problems
+
+
+def check_ssh(report, status=None):
+    """The state of the agent, without network."""
+    status = status if status is not None else ssh.agent_status()
+    if not ssh.windows():
+        if not status["openssh"]:
+            report.flag("there is no ssh on the PATH: the person installs the OpenSSH client")
+            return
+        report.ok("system ssh")
+        if not status["running"]:
+            report.flag("there is no ssh-agent in this session (SSH_AUTH_SOCK). The person starts one and loads "
+                        "their key")
+            return
+        report.ok("ssh-agent of the session")
+        if status["keys"]:
+            report.ok("%d key(s) in the agent" % status["keys"])
+        else:
+            # ssh can find a key in ~/.ssh without the agent (one without a
+            # passphrase, or the one in ~/.ssh/config): git pushes anyway, and
+            # the doctor, without network, cannot see it.
+            report.note("the agent has no keys; if itm credentials verify authenticates, ssh uses the key "
+                        "without the agent and nothing is needed. If it does not, the person loads theirs in "
+                        "their terminal: ssh-add ~/.ssh/id_ed25519")
+        return
+    if not status["openssh"]:
+        report.flag("Windows' OpenSSH is missing: add it in Settings > System > Optional features > OpenSSH Client")
+        return
+    report.ok("Windows' OpenSSH")
+    if not status["running"]:
+        report.flag("Windows' ssh-agent is not running. The person enables it in PowerShell as administrator: "
+                    + AGENT_CMD)
+        return
+    if status["start"] == "AUTO_START":
+        report.ok("ssh-agent running, with automatic start")
+    else:
+        report.flag("the ssh-agent is running but starts by hand: after a reboot it will not be there. The person "
+                    "makes it automatic in PowerShell as administrator: " + AGENT_CMD)
+    if status["keys"]:
+        report.ok("%d key(s) in the agent" % status["keys"])
+    else:
+        report.flag("the agent has no keys. The person loads theirs in PowerShell: ssh-add $HOME\\.ssh\\id_ed25519")
+
+
+def check_worktrees(report, root, repos):
+    """The worktrees per issue (repos/.wt/): each with its branch, and whether
+    it has changes. Flags those git has registered without a folder, and the
+    folders of repos/.wt/ that belong to no worktree."""
+    active, known = [], []
+    folder = worktrees_dir(root)
+    for repo_dir in repos:
+        for w in worktrees(repo_dir):
+            if not same_path(w["path"].parent, folder):
+                continue
+            known.append(w["path"])
+            if w["prunable"]:
+                report.flag("worktree %s: its folder is gone. If nothing is left there: git -C %s worktree prune"
+                            % (w["path"].name, repo_dir.name))
+                continue
+            name = display_name(root, w["path"]) if worktree_of(root, w["path"]) else w["path"].name
+            dirty = bool(git.out(["-C", w["path"], "status", "--porcelain"]))
+            active.append("%s (%s%s)" % (name, w["branch"] or "detached HEAD", ", with changes" if dirty else ""))
+    if active:
+        report.note("%d worktree(s) per issue: %s" % (len(active), "; ".join(active)))
+    if folder.is_dir():
+        for sub in sorted(d for d in folder.iterdir() if d.is_dir()):
+            if not any(same_path(sub, k) for k in known):
+                report.flag("repos/%s/%s is not a worktree of any repo: check it by hand." % (folder.name, sub.name))
+
+
+def unpushed(report, path, label):
+    """Local commits not yet on the remote (without a fetch). Not a problem in
+    itself: it is what to push before moving to another machine."""
+    if not (path / ".git").exists():
+        return
+    if not git.ok(["-C", path, "rev-parse", "--quiet", "--verify", "@{upstream}"]):
+        if not report.summary:
+            print("  [--]  %s has no remote branch" % label)
+        return
+    ahead = git.out(["-C", path, "rev-list", "--count", "@{upstream}..HEAD"]) or "0"
+    dirty = len((git.out(["-C", path, "status", "--porcelain"]) or "").splitlines())
+    ahead = int(ahead) if ahead.isdigit() else 0
+    if ahead or dirty:
+        report.note("%s: %d commit(s) not pushed, %d file(s) not committed" % (label, ahead, dirty))
+    else:
+        report.ok("%s up to date with its remote (as of the last fetch)" % label)
+
+
+def pending_improvements(root):
+    """How many improvements in journal/improvements/ wait for a decision or
+    a pull request."""
+    count = 0
+    for entry in sorted((root / "journal" / "improvements").glob("*.md")):
+        try:
+            text = entry.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if PENDING_IMPROVEMENT.search(text):
+            count += 1
+    return count
+
+
+def execute(args):
+    root = config.require_root()
+    cfg = config.load(root)
+    report = Report(args.summary)
+    present = config.config_present(cfg)
+    print("Work folder: %s\n" % root)
+
+    print("Identity (%s)" % config.CONFIG_FILE)
+    if present:
+        print("  git        : %s <%s>" % (cfg.git_name or "(no name)", cfg.git_email))
+        print("  github     : %s, git over %s" % (cfg.github_owner or "(no account)", cfg.git_protocol.upper()))
+        if not cfg.github_owner:
+            report.flag("ITM_GITHUB_OWNER is missing: the person sets it with itm setup --github <account>.")
+        elif not config.OWNER_RE.match(cfg.github_owner):
+            report.flag("ITM_GITHUB_OWNER is not a valid GitHub account: the person fixes it with itm setup.")
+        print("  store      : prefix %s" % cfg.credstore_prefix)
+        if cfg.no_revoke_check:
+            print("  git network: without the TLS revocation check (ITM_GIT_NO_REVOKE_CHECK=1)")
+    else:
+        report.flag("there is no identity configured. The person runs itm setup; do not fill it in yourself.")
+
+    report.section("Tools")
+    report.ok("python %s" % platform.python_version())
+    version = git.out(["--version"])
+    if version:
+        report.ok(version.replace("git version ", "git "))
+    else:
+        report.flag("git was not found")
+    if find_pdftotext():
+        report.ok("pdftotext (itm pdf)")
+    else:
+        report.note("no pdftotext: itm pdf cannot read PDFs (it comes with Git for Windows and with poppler-utils)")
+    report.section_end()
+
+    report.section("Credentials")
+    if credstore.available():
+        for name in credstore.KNOWN_SECRETS:
+            try:
+                exists = credstore.secret_exists(name, cfg)
+            except ItmError as error:
+                report.flag("%s could not be checked: %s" % (name, error))
+                continue
+            if exists:
+                report.ok(name)
+            else:
+                report.flag("%s is missing. The person loads it in their own terminal: itm credentials set %s"
+                            % (name, name))
+    else:
+        report.flag(credstore.unavailable_reason())
+    report.section_end()
+
+    if cfg.git_protocol == "ssh":
+        agent = "Windows' agent" if ssh.windows() else "the ssh-agent of the session"
+        report.section("SSH (git with %s; itm credentials verify tries the key against GitHub)" % agent)
+        check_ssh(report)
+        report.section_end()
+
+    if present and args.fix:
+        write_hooks(root)
+    report.section("Hooks and the work folder")
+    if present and not hooks_written(root):
+        report.flag("the hooks are not written in .itm/hooks/. Fix it with: itm doctor --fix")
+    if (root / ".git").exists() and present:
+        problems, fixed = repo_issues(root, root, cfg, args.fix)
+        if fixed:
+            print("  [fix] work folder: %s" % "; ".join(fixed))
+        if problems:
+            report.flag("work folder: %s. Fix it with: itm doctor --fix" % "; ".join(problems))
+        elif not fixed:
+            report.ok("work folder: identity, hooks and SSH")
+    elif not (root / ".git").exists():
+        report.ok("the work folder is not a git repository")
+    report.section_end()
+
+    report.section("Repos")
+    repos = list_repos(root)
+    print("  %d cloned" % len(repos))
+    start = report.attention
+    for repo_dir in repos:
+        problems, fixed = repo_issues(root, repo_dir, cfg, args.fix) if present else ([], [])
+        if not git.ok(["-C", repo_dir, "symbolic-ref", "--quiet", "HEAD"]):
+            problems.append("detached HEAD")
+        if fixed:
+            print("  [fix] %-40s %s" % (repo_dir.name, "; ".join(fixed)))
+        if problems:
+            report.flag("%-40s %s" % (repo_dir.name, "; ".join(problems)))
+        elif not fixed:
+            report.ok("%-40s %s" % (repo_dir.name, git.out(["-C", repo_dir, "symbolic-ref", "--quiet", "--short",
+                                                              "HEAD"])))
+    if not args.fix and report.attention > start and present:
+        print("  Identity, hooks, SSH and remotes are fixed with: itm doctor --fix")
+    check_worktrees(report, root, repos)
+    report.section_end()
+
+    report.section("Locks (.itm/locks/)")
+    for lock, text in locks.stale(root):
+        report.flag("%s: %s, and that process no longer exists. If no other run is going on, delete it."
+                    % (lock.name, text))
+    report.section_end()
+
+    report.section("Journal")
+    if (root / "journal").is_dir():
+        report.ok("journal/ present")
+        pending = pending_improvements(root)
+        if pending:
+            report.note("%d improvement(s) proposed or accepted without a pull request (journal/improvements/)"
+                        % pending)
+    else:
+        report.note("there is no journal/: itm init creates it")
+    report.section_end()
+
+    report.section("Sync")
+    unpushed(report, root, "work folder")
+    report.section_end()
+
+    print()
+    if report.attention:
+        print("%d item(s) need attention." % report.attention)
+        return 1
+    print("Everything in order.")
+    return 0

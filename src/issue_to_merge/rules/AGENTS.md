@@ -66,10 +66,10 @@ the same confirmations.
 | `itm pdf` | The text of a PDF, page by page, or where a text appears | available |
 | `itm terraform-state` | Terraform state and outputs with the allow-list mask | available |
 | `itm usage` | Tokens consumed per model, day, project or session, without network | available |
-| `itm setup` | Identity and GitHub account of the work folder | coming (#7) |
-| `itm credentials` | Which credentials exist; load one (the person, in their own terminal); verify them | coming (#7) |
-| `itm doctor` | The state of the work folder, its repos, hooks, worktrees and locks, without network | coming (#7) |
-| `itm measure` | Page load of a public site, desktop and mobile | coming (#7) |
+| `itm setup` | Identity and GitHub account of the work folder | available |
+| `itm credentials` | Which credentials exist; load one (the person, in their own terminal); verify them | available |
+| `itm doctor` | The state of the work folder, its repos, hooks, worktrees and locks, without network | available |
+| `itm measure` | Page load of a public site, desktop and mobile | available |
 
 `git` directly also works (`git -C repos/<repo> ...`): the hooks apply the
 same. The commands add the order, the checks before acting and the repair of
@@ -85,7 +85,7 @@ hooks that another tool may have overwritten.
 2. If `.itm/rules/` is missing, or its `VERSION` is not the one
    `itm --version` prints, run `itm init`: it refreshes the base rules and
    never touches your files.
-3. `itm doctor --summary` (when it is available): identity, credentials, repos
+3. `itm doctor --summary`: identity, credentials, repos
    with problems and pending improvements, mentioned in one line. If there is
    no configuration, the person runs `itm setup`: do not fill it in or invent
    it.

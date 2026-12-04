@@ -184,9 +184,25 @@ class LinuxStoreTest(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") == "true",
                      "the real Windows store is only touched on a disposable CI runner")
 class WindowsStoreTest(unittest.TestCase):
+    """Each test that gets to its end counts. At the end of the class, a
+    workflow command leaves an annotation on the CI run saying how many ran
+    against the real store: a run without it on Windows means they were
+    skipped, and that can be checked from the API without reading logs."""
+
+    passed = 0
+
+    @classmethod
+    def tearDownClass(cls):
+        print("\n::notice title=Windows credential store::%d of %d tests ran against the real Credential Manager "
+              "(Python %d.%d)" % (cls.passed, len(TESTS_AGAINST_THE_REAL_STORE), sys.version_info[0],
+                                  sys.version_info[1]), flush=True)
+
     def setUp(self):
         self.cfg = Cfg("itm-ci-" + uuid.uuid4().hex[:12])
         self.addCleanup(self._cleanup)
+
+    def _passed(self):
+        type(self).passed += 1
 
     def _cleanup(self):
         try:
@@ -206,11 +222,16 @@ class WindowsStoreTest(unittest.TestCase):
         self.assertEqual(credstore.read_secret("github-pat", self.cfg), VALUE + "-new")
         self.assertTrue(credstore.remove_secret("github-pat", self.cfg))
         self.assertFalse(credstore.remove_secret("github-pat", self.cfg))
+        self._passed()
 
     def test_a_value_over_the_limit_is_refused(self):
         with self.assertRaisesRegex(ItmError, "over the"):
             credstore.write_secret("github-pat", "x" * (credstore.CRED_MAX_BLOB // 2 + 1), self.cfg)
         self.assertFalse(credstore.secret_exists("github-pat", self.cfg))
+        self._passed()
+
+
+TESTS_AGAINST_THE_REAL_STORE = [name for name in dir(WindowsStoreTest) if name.startswith("test_")]
 
 
 if __name__ == "__main__":
