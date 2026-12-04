@@ -337,7 +337,7 @@ class LockTest(_Case):
         os.unlink(lock.path)
 
 
-@unittest.skipUnless(shutil.which("git"), "no git on this machine (the python:3.8-slim container)")
+@unittest.skipUnless(shutil.which("git"), "no git on this machine")
 class CommandTest(_Case):
     def setUp(self):
         super().setUp()
