@@ -1,56 +1,64 @@
 # issue-to-merge
 
+[![test](https://github.com/sosajseba/issue-to-merge/actions/workflows/test.yml/badge.svg)](https://github.com/sosajseba/issue-to-merge/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-blue.svg)
+
 [Leer en castellano](README.es.md)
 
-**Guarded delivery for coding agents.** From an issue to a merged pull request,
-with controls that fail closed and that no agent can talk its way around.
+**Guarded delivery for coding agents.** From an issue to a merged pull
+request, behind controls that fail closed and that no agent can talk its way
+around.
 
-Coding agents already write good code. What is still missing is the part
-after the code: the branch, the commit, the push, the pull request, the CI
-and the merge, done with the same guarantees every time, no matter which agent
-(or person) is at the keyboard. issue-to-merge is that layer. The rules live
-in git hooks and in a command line tool, not in a prompt: the tool decides
-whether the next step is allowed, not the model.
+<p align="center">
+  <img src="docs/demo/circuit.svg" alt="itm in a terminal: a work branch, a commit the hooks refuse because it has a token, the fixed commit, the push with its pull request, a merge refused while the CI runs, the green CI and the merge" width="100%">
+</p>
 
-> **Status: under construction.** The first version has the package,
-> `itm init`, the base rules, `itm show-config`, the policy engine, the
-> masking, the credential store, the git hooks (`itm hooks`), the git and
-> GitHub clients, locks, branch cleanup, the extras (`itm mutate`,
-> `itm local`, `itm pdf`, `itm terraform-state`, `itm usage`, `itm measure`),
-> `itm setup`, `itm credentials`, `itm doctor`, the whole circuit (`itm catalog`,
-> `itm clone`, `itm branch`, `itm commit`, `itm push`, `itm sync-main`,
-> `itm update-repos`, `itm audit`, `itm ci`, `itm merge`, `itm review`,
-> `itm issue`, `itm comment`, `itm read`, `itm api`), the CI, and the
-> instances of the local environment (`itm instance`, `itm seed`, `itm test`, `itm verify`, see
-> [docs/instances.md](docs/instances.md)). The
-> rest of the commands below
-> are being ported, one
-> pull request at a time, from a private workspace that has shipped a real
-> product with agents every day. See the [roadmap](#roadmap).
+<sub>Recorded from the real <code>itm</code>, against a local remote and a fake GitHub API:
+<code>python docs/demo/demo.py</code> draws it again, and a test keeps it up to date.</sub>
+
+## Why
+
+Coding agents already write good code. The risky part is everything after
+the code: the branch, the commit, the push, the pull request, the CI and the
+merge. A rule written in a prompt is a suggestion; a long session forgets it,
+and a confident model argues past it.
+
+issue-to-merge moves those rules out of the prompt and into git hooks and a
+command line tool. **The tool decides whether the next step is allowed, not
+the model.** The same controls hold for every agent and every person, every
+time.
 
 ## What it does
 
-- **Fail-closed git hooks, for any agent or person.** Identity, work branches
-  only (never a commit on `main`), no credentials and no local machine paths
-  in the content or in the messages.
+- **Fail-closed git hooks.** Identity, work branches only (never a commit on
+  `main`), no credentials and no local machine paths in the content, the
+  commit messages or the text of a pull request. When a check cannot decide,
+  it refuses.
+- **A guarded merge.** `itm merge` only merges a pull request that is yours,
+  whose head is the commit you pushed, with every CI run green and the branch
+  up to date. Changes to `.github/`, permissions, secrets or infrastructure are
+  merged by a person.
 - **Credential custody.** The GitHub token lives in the operating system
   store (Windows Credential Manager, `systemd-creds` on Linux) and is read
-  inside the tool's own process: no command prints it, and the agent never
-  sees it.
+  inside the tool's own process. No command prints it; the agent never sees
+  it.
 - **Secret masking.** Configuration files, pull request diffs and Terraform
-  state are shown with an allow-list mask: the agent reads the shape, not the
-  secrets.
-- **The circuit.** Request, work branch, commit, push, pull request, CI and a
-  guarded merge that only goes through when the pull request is yours, its
-  head is the one you pushed, the CI is green and the branch is up to date.
-  Changes to `.github/`, permissions or infrastructure are merged by a person.
-- **Mutation checks.** Prove that a test actually catches the change it is
-  meant to catch, and restore the file byte for byte.
-- **Token usage.** What each model consumed, per day, project or session, from
-  local transcripts and without network.
+  state are shown through an allow-list mask: the agent reads the shape, not
+  the secrets.
+- **Mutation checks.** `itm mutate` proves that a test catches the change it is
+  meant to catch, then restores the file byte for byte.
+- **Parallel sessions.** One worktree per issue and, if the repo has one, one
+  instance of the local environment per worktree (database, ports), so
+  several agents work on the same repo without stepping on each other. See
+  [docs/instances.md](docs/instances.md).
+- **Evidence.** `itm verify` captures an interface change in a real browser
+  (with an accessibility check), `itm measure` the page load of a site, and
+  `itm usage` the tokens each model consumed.
 
-Everything is Python 3.8+ with the standard library only: nothing to install
-besides git and Python. The CI tests it on Linux and Windows.
+It works with any agent that reads `AGENTS.md`: Claude Code, Codex, Cursor,
+Copilot and others. Python 3.8+ with the standard library only: nothing to
+install besides git and Python. The CI tests it on Linux and Windows.
 
 ## Install
 
@@ -71,13 +79,16 @@ itm init my-work
 cd my-work
 itm setup                          # your git identity and GitHub account
 itm credentials set github-pat     # in your own terminal, never from an agent
+itm clone my-repo                  # into repos/, with identity and hooks
 itm doctor                         # the state of everything, without network
 ```
 
+Then open your agent in `my-work` and bring it an issue.
+
 `itm init` creates your **work folder**: the place where you and your agents
 operate your repos. It holds your local rules (`AGENTS.md`), the catalog of
-your repos, what you know about them and a journal of requests. Your repos
-are cloned inside it, in `repos/`. The tools and the base rules come from the
+your repos, what you know about them and a journal of requests; the repos are
+cloned inside it, in `repos/`. The tools and the base rules come from the
 package; the work folder is yours and stays private.
 
 The base rules are what your agent follows: how a request is handled
@@ -85,31 +96,36 @@ The base rules are what your agent follows: how a request is handled
 confirmation before acting outside, what the hooks control, how credentials
 are kept and how the work folder learns from its mistakes. `itm init` copies
 them to `.itm/rules/` and your `AGENTS.md` points to them; run it again after
-an upgrade to bring them up to date. Your own rules go in `AGENTS.md`.
+an upgrade. Your own rules go in `AGENTS.md`.
+
+## Commands
+
+| | |
+| --- | --- |
+| **Work folder** | `init`, `setup`, `credentials`, `doctor`, `hooks`, `catalog`, `clone`, `update-repos` |
+| **The circuit** | `branch`, `commit`, `push`, `sync-main`, `ci`, `merge` |
+| **GitHub** | `issue`, `comment`, `review`, `read`, `api` |
+| **Checks** | `audit`, `mutate`, `test`, `verify`, `measure` |
+| **Local environment** | `instance`, `seed`, `local` |
+| **Reading safely** | `show-config`, `terraform-state`, `pdf`, `usage` |
+
+`itm --help` lists them and `itm <command> --help` explains each one.
 
 ## Roadmap
 
-First version, without the autopilot:
+The first version is complete: the hooks, the whole circuit, the GitHub
+commands, the checks and parallel sessions with their instances. Next:
 
-1. **Base library (done):** policy engine, masking, credential store, git hooks, git
-   and GitHub clients, locks and cleanup.
-2. **The circuit (done):** branch, commit, push, sync with main, update,
-   audit, CI, merge, review, issue, comment, read and API.
-3. **Extras:** mutation checks, local HTTP, PDF text, Terraform state and
-   token usage, page load measurement (with Playwright), doctor, setup and
-   credentials (done).
-4. **Base rules (done):** the generic `AGENTS.md` and the flows that agents
-   follow, in `.itm/rules/` of every work folder.
-
-Next: parallel sessions with one local environment per worktree. The
-contract and `itm instance` are done ([docs/instances.md](docs/instances.md));
-`itm test` and `itm verify` too. Later: an autopilot that takes issues
-to merge on its own.
+- the first release on PyPI;
+- an autopilot that takes the issues you open to merge on its own, one
+  session per issue, behind the same controls.
 
 ## Built with agents
 
-This project is developed with coding agents, under the same rules it ships.
-Contributions made with agents are welcome: see [CONTRIBUTING](CONTRIBUTING.md).
+This project is developed with coding agents, under the same rules it ships:
+every change after the first commit arrived through an issue, a work branch, a pull request with a
+green CI and a guarded merge. Contributions made with
+agents are welcome: see [CONTRIBUTING](CONTRIBUTING.md).
 
 ## License
 

@@ -1,57 +1,64 @@
 # issue-to-merge
 
+[![test](https://github.com/sosajseba/issue-to-merge/actions/workflows/test.yml/badge.svg)](https://github.com/sosajseba/issue-to-merge/actions/workflows/test.yml)
+[![Licencia: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-blue.svg)
+
 [Read in English](README.md)
 
 **Entrega con controles para agentes de código.** De un issue a un pull
-request mergeado, con controles que fallan cerrados y que ningún agente puede
-esquivar con argumentos.
+request mergeado, detrás de controles que fallan cerrados y que ningún agente
+puede esquivar con argumentos.
 
-Los agentes de código ya escriben buen código. Lo que todavía falta es lo que
+<p align="center">
+  <img src="docs/demo/circuit.svg" alt="itm en una terminal: una rama de trabajo, un commit que los hooks rechazan porque tiene un token, el commit corregido, el push con su pull request, un merge rechazado mientras corre el CI, el CI en verde y el merge" width="100%">
+</p>
+
+<sub>Grabado con el <code>itm</code> real, contra un remoto local y una API de GitHub falsa:
+<code>python docs/demo/demo.py</code> la vuelve a dibujar, y una prueba la mantiene al día.</sub>
+
+## Por qué
+
+Los agentes de código ya escriben buen código. Lo riesgoso es todo lo que
 viene después del código: la rama, el commit, el push, el pull request, el CI
-y el merge, con las mismas garantías cada vez, sin importar qué agente (o qué
-persona) esté al teclado. issue-to-merge es esa capa. Las reglas viven en
-hooks de git y en una herramienta de línea de comandos, no en un prompt: si el
-próximo paso está permitido lo decide la herramienta, no el modelo.
+y el merge. Una regla escrita en un prompt es una sugerencia: una sesión larga
+la olvida, y un modelo seguro de sí mismo la discute.
 
-> **Estado: en construcción.** La primera versión ya tiene el paquete,
-> `itm init`, las reglas base, `itm show-config`, el motor de políticas, la
-> máscara, el almacén de credenciales, los hooks de git (`itm hooks`), los
-> clientes de git y de GitHub, los candados, la limpieza de ramas, los extras
-> (`itm mutate`, `itm local`, `itm pdf`, `itm terraform-state`, `itm usage`,
-> `itm measure`), `itm setup`, `itm credentials`, `itm doctor`, el circuito
-> entero (`itm catalog`, `itm clone`, `itm branch`, `itm commit`, `itm push`,
-> `itm sync-main`, `itm update-repos`, `itm audit`, `itm ci`, `itm merge`,
-> `itm review`, `itm issue`, `itm comment`, `itm read`, `itm api`), el CI y
-> las instancias del entorno local (`itm instance`, `itm seed`, `itm test`, `itm verify`, ver
-> [docs/instances.es.md](docs/instances.es.md)). El resto de los comandos de
-> abajo se están portando, un pull
-> request a la vez, desde un workspace privado con el que se construye todos
-> los días un producto real con agentes. Ver la [hoja de ruta](#hoja-de-ruta).
+issue-to-merge saca esas reglas del prompt y las pone en hooks de git y en una
+herramienta de línea de comandos. **Si el próximo paso está permitido lo
+decide la herramienta, no el modelo.** Los mismos controles valen para todo
+agente y toda persona, cada vez.
 
 ## Qué hace
 
-- **Hooks de git que fallan cerrados, para cualquier agente o persona.**
-  Identidad, solo ramas de trabajo (nunca un commit en `main`), sin
-  credenciales ni rutas locales de la máquina en el contenido ni en los
-  mensajes.
+- **Hooks de git que fallan cerrados.** Identidad, solo ramas de trabajo
+  (nunca un commit en `main`), sin credenciales ni rutas locales de la máquina
+  en el contenido, en los mensajes de commit ni en el texto de un pull request.
+  Cuando un control no puede decidir, rechaza.
+- **Un merge con controles.** `itm merge` solo mergea un pull request que es
+  tuyo, cuyo head es el commit que pusheaste, con todas las corridas del CI en
+  verde y la rama al día. Los cambios a `.github/`, permisos, secretos o
+  infraestructura los mergea una persona.
 - **Custodia de credenciales.** El token de GitHub vive en el almacén del
-  sistema operativo (el Administrador de credenciales de Windows,
-  `systemd-creds` en Linux) y se lee dentro del proceso de la herramienta:
-  ningún comando lo imprime y el agente nunca lo ve.
-- **Máscara de secretos.** Los archivos de configuración, el diff de un pull
-  request y el estado de Terraform se muestran con una máscara por lista
-  blanca: el agente ve la forma, no los secretos.
-- **El circuito.** Pedido, rama de trabajo, commit, push, pull request, CI y un
-  merge con controles que solo pasa si el pull request es propio, su head es
-  el que se pusheó, el CI está en verde y la rama está al día. Los cambios en
-  `.github/`, permisos o infraestructura los mergea una persona.
-- **Mutaciones.** Prueban que un test detecta de verdad el cambio que tiene
-  que detectar, y restauran el archivo byte a byte.
-- **Consumo de tokens.** Lo que consumió cada modelo, por día, proyecto o
-  sesión, de las transcripciones locales y sin red.
+  sistema operativo (Administrador de credenciales de Windows, `systemd-creds`
+  en Linux) y se lee dentro del proceso de la herramienta. Ningún comando lo
+  imprime; el agente nunca lo ve.
+- **Máscara de secretos.** Los archivos de configuración, los diffs de los
+  pull requests y el estado de Terraform se muestran con una máscara por lista
+  blanca: el agente lee la forma, no los secretos.
+- **Mutaciones.** `itm mutate` prueba que un test detecta el cambio que tiene
+  que detectar, y después restaura el archivo byte a byte.
+- **Sesiones en paralelo.** Un worktree por issue y, si el repo la tiene, una
+  instancia del entorno local por worktree (base de datos, puertos), para que
+  varios agentes trabajen en el mismo repo sin pisarse. Ver
+  [docs/instances.es.md](docs/instances.es.md).
+- **Evidencia.** `itm verify` captura un cambio de interfaz en un navegador
+  real (con control de accesibilidad), `itm measure` la carga de un sitio, e
+  `itm usage` los tokens que consumió cada modelo.
 
-Todo es Python 3.8+ con la biblioteca estándar: no hay nada que instalar
-aparte de git y Python. El CI lo prueba en Linux y en Windows.
+Anda con cualquier agente que lea `AGENTS.md`: Claude Code, Codex, Cursor,
+Copilot y otros. Python 3.8+ solo con la biblioteca estándar: no hay nada que
+instalar aparte de git y Python. El CI lo prueba en Linux y en Windows.
 
 ## Instalación
 
@@ -65,57 +72,61 @@ uv tool install git+https://github.com/sosajseba/issue-to-merge
 
 Quedan dos comandos: `issue-to-merge` y su forma corta, `itm`.
 
-## Para empezar
+## Primeros pasos
 
 ```sh
 itm init mi-trabajo
 cd mi-trabajo
 itm setup                          # tu identidad de git y tu cuenta de GitHub
 itm credentials set github-pat     # en tu propia terminal, nunca desde un agente
+itm clone mi-repo                  # en repos/, con identidad y hooks
 itm doctor                         # el estado de todo, sin red
 ```
 
-`itm init` crea tu **carpeta de trabajo**: el lugar desde donde vos y tus
-agentes operan tus repos. Lleva tus reglas locales (`AGENTS.md`), el catálogo
-de tus repos, lo que sabés de ellos y un registro de pedidos. Los repos se
-clonan adentro, en `repos/`. Las herramientas y las reglas base vienen del
-paquete; la carpeta de trabajo es tuya y queda privada.
+Después abrí tu agente en `mi-trabajo` y traele un issue.
+
+`itm init` crea tu **carpeta de trabajo**: el lugar donde vos y tus agentes
+operan tus repos. Tiene tus reglas locales (`AGENTS.md`), el catálogo de tus
+repos, lo que sabés de ellos y un registro de pedidos; los repos se clonan
+adentro, en `repos/`. Las herramientas y las reglas base vienen del paquete;
+la carpeta de trabajo es tuya y queda privada.
 
 Las reglas base son lo que sigue tu agente: cómo se trata un pedido (entender,
 clasificar, registrar, ejecutar, cerrar), las ramas, qué necesita tu
 confirmación antes de actuar hacia afuera, qué controlan los hooks, cómo se
-cuidan las credenciales y cómo aprende la carpeta de trabajo de sus errores.
-`itm init` las copia a `.itm/rules/` y tu `AGENTS.md` apunta ahí; correlo de
-nuevo después de actualizar para traerlas al día. Tus reglas van en
-`AGENTS.md`.
+guardan las credenciales y cómo la carpeta de trabajo aprende de sus errores.
+`itm init` las copia a `.itm/rules/` y tu `AGENTS.md` apunta ahí; volvé a
+correrlo después de actualizar. Tus reglas propias van en `AGENTS.md`.
 
-Los comandos, los mensajes y la documentación del paquete están en inglés; tus
-reglas locales y tu registro pueden ir en el idioma que quieras.
+## Comandos
+
+| | |
+| --- | --- |
+| **Carpeta de trabajo** | `init`, `setup`, `credentials`, `doctor`, `hooks`, `catalog`, `clone`, `update-repos` |
+| **El circuito** | `branch`, `commit`, `push`, `sync-main`, `ci`, `merge` |
+| **GitHub** | `issue`, `comment`, `review`, `read`, `api` |
+| **Controles** | `audit`, `mutate`, `test`, `verify`, `measure` |
+| **Entorno local** | `instance`, `seed`, `local` |
+| **Leer sin riesgo** | `show-config`, `terraform-state`, `pdf`, `usage` |
+
+`itm --help` los lista e `itm <comando> --help` explica cada uno.
 
 ## Hoja de ruta
 
-Primera versión, sin el autopiloto:
+La primera versión está completa: los hooks, el circuito entero, los comandos
+de GitHub, los controles y las sesiones en paralelo con sus instancias. Lo
+próximo:
 
-1. **Biblioteca base (hecho):** motor de políticas, máscara, almacén de credenciales,
-   hooks de git, clientes de git y de GitHub, candados y limpieza.
-2. **El circuito (hecho):** rama, commit, push, traer `main`, actualizar,
-   auditar, CI, merge, review, issue, comentario, lectura y API.
-3. **Extras:** mutaciones, HTTP local, texto de PDFs, estado de Terraform y
-   consumo de tokens, medición de carga de páginas (con Playwright), doctor,
-   setup y credenciales (hecho).
-4. **Reglas base (hecho):** el `AGENTS.md` genérico y los flujos que siguen
-   los agentes, en `.itm/rules/` de cada carpeta de trabajo.
-
-Lo próximo: sesiones en paralelo con un entorno local por worktree. El
-contrato e `itm instance` están hechos ([docs/instances.es.md](docs/instances.es.md));
-`itm test` e `itm verify` también. Después: un autopiloto que lleva los issues
-hasta el merge solo.
+- la primera versión en PyPI;
+- un autopiloto que lleva solo hasta el merge los issues que abrís, una
+  sesión por issue, detrás de los mismos controles.
 
 ## Hecho con agentes
 
 Este proyecto se desarrolla con agentes de código, bajo las mismas reglas que
-trae. Las contribuciones hechas con agentes son bienvenidas: ver
-[CONTRIBUTING](CONTRIBUTING.md) (en inglés).
+trae: cada cambio después del primer commit llegó por un issue, una rama de trabajo, un pull request con
+el CI en verde y un merge con controles. Las contribuciones hechas con agentes
+son bienvenidas: ver [CONTRIBUTING](CONTRIBUTING.md) (en inglés).
 
 ## Licencia
 
