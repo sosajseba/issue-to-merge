@@ -14,7 +14,7 @@ class NotesTest(unittest.TestCase):
 
     def test_a_note_is_added(self):
         notes.add("written by a test")
-        self.assertIn("written by a test", notes.all_notes())
+        self.assertEqual(notes.all_notes()[-1], "written by a test")
 
 
 if __name__ == "__main__":
