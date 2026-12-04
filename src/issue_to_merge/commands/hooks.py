@@ -71,7 +71,7 @@ def execute(args):
             if identity != "ok" or hooks != "ok" or ssh == "missing":
                 problems += 1
         else:
-            uninstall_hooks(repo_dir)
+            uninstall_hooks(root, repo_dir)
             info("%-40s issue-to-merge hooks removed" % name)
 
     if mode == "status" and problems:

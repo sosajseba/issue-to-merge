@@ -149,6 +149,22 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(read.call_args[0][0], "github-pat")
         self.assertEqual(gh.api, github.API)
 
+    def test_a_stored_value_with_a_line_break_is_refused_without_showing_it(self):
+        bad = "dummy-value\ninjected"
+        with mock.patch("issue_to_merge.credstore.read_secret", return_value=bad):
+            with self.assertRaises(ItmError) as caught:
+                github.client(object())
+        self.assertNotIn("dummy-value", str(caught.exception))
+        with mock.patch("issue_to_merge.credstore.read_secret", return_value="  dummy-value\n"):
+            self.assertEqual(github.client(object())._token, "dummy-value")
+
+    def test_an_invalid_header_value_does_not_reach_the_message(self):
+        gh = GitHub("dummy-value\r\nX-Injected: 1", api=self.api.url(""))
+        with self.assertRaises(GitHubError) as caught:
+            gh.get("anything")
+        self.assertNotIn("dummy-value", str(caught.exception))
+        self.assertEqual(self.api.requests, [])
+
     def test_quote(self):
         self.assertEqual(github.quote("docs/a b.md"), "docs/a%20b.md")
         self.assertEqual(github.quote("feature/x", keep_slash=False), "feature%2Fx")

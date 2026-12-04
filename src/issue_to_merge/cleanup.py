@@ -18,8 +18,8 @@ last fetch saw it (--force-with-lease): if someone pushed to it since, it
 stays.
 
 A merged branch in use in a worktree per issue (repos/.wt/) is deleted only
-if the worktree is clean (no changes and no untracked files, which would be
-lost) and no mutate lock is held on it: first the worktree is removed, and
+if the worktree is clean (no changes, no untracked files and no ignored
+ones, which would be lost) and no mutate lock is held on it: first the worktree is removed, and
 only then the local and remote branches. If the worktree is dirty or cannot
 be removed, nothing is touched.
 
@@ -135,7 +135,8 @@ def clean_merged(root, repo, cfg, main, allow_switch=False, only_worktrees=False
     for branch, upstream, track in _candidates(repo):
         if only_worktrees and (branch == current or branch not in in_worktree):
             continue
-        if not _is_merged(repo, cfg, branch, track, target):
+        tip = git.out(["-C", repo, "rev-parse", "refs/heads/" + branch])
+        if not tip or not _is_merged(repo, cfg, branch, track, target):
             continue
 
         if branch == current:
@@ -148,14 +149,17 @@ def clean_merged(root, repo, cfg, main, allow_switch=False, only_worktrees=False
             if not remove_worktree(root, repo, in_worktree[branch]):
                 continue
 
-        tip = git.out(["-C", repo, "rev-parse", "refs/heads/" + branch])
         remote_tip = git.out(["-C", repo, "rev-parse", "--verify", "--quiet", "refs/remotes/" + upstream])
-        if remote_tip and upstream.startswith("origin/") and own:
-            remote_branch = upstream[len("origin/"):]
+        remote_branch = upstream[len("origin/"):] if upstream.startswith("origin/") else None
+        # Only its own copy on the remote, and only a work branch: a local
+        # branch that tracks origin/main never deletes main.
+        if remote_tip and own and remote_branch == branch and branch_is_allowed_work(remote_branch):
             if remote_tip == tip or git.ok(["-C", repo, "merge-base", "--is-ancestor", remote_tip, target]):
                 if not _delete_remote(repo, cfg, remote_branch, remote_tip):
                     continue  # no network or no permission: tried again next time
-        if git.run(["-C", repo, "branch", "-D", branch]).returncode == 0:
+        # Deleted only if it is still at the tip that was found merged: a
+        # commit made in the meantime is not lost.
+        if git.run(["-C", repo, "update-ref", "-d", "refs/heads/" + branch, tip]).returncode == 0:
             removed.append(branch)
     return removed
 
@@ -167,7 +171,9 @@ def remove_worktree(root, repo, path):
     found = worktree_of(root, path)
     if found and locks.held(root, "%s@%s" % found, "mutate") is not None:
         return False
-    state = git.run(["-C", path, "status", "--porcelain"])
+    # --ignored: git worktree remove deletes ignored files (.env, local
+    # settings) without asking; a worktree that has any is kept.
+    state = git.run(["-C", path, "status", "--porcelain", "--ignored"])
     if state.returncode != 0 or state.stdout.strip():
         return False
     # Without --force: git refuses by itself if something would be lost.

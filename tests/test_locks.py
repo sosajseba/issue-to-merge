@@ -111,12 +111,29 @@ class LocksTest(unittest.TestCase):
         self.assertEqual(names, ["mutate-dead.lock", "suite-garbage.lock"])
         self.assertTrue((folder / "mutate-dead.lock").exists())
 
+    def test_an_unreadable_lock_counts_as_held_and_is_not_waited_for(self):
+        lock = locks.path(self.root, "demo", "mutate")
+        lock.mkdir(parents=True)  # a folder where the lock file goes
+        self.assertIsNotNone(locks.held(self.root, "demo", "mutate"))
+        for wait in (0, 30):
+            with self.assertRaises(ItmError):
+                with locks.take(self.root, "demo", "mutate", wait=wait):
+                    pass
+
+    def test_the_lock_of_another_holder_is_not_released(self):
+        lock = locks.path(self.root, "demo", "suite")
+        with locks.take(self.root, "demo", "suite"):
+            # Someone deleted it as stale and another process took it.
+            lock.write_text("process 1, since later", encoding="utf-8")
+        self.assertEqual(lock.read_text(encoding="utf-8"), "process 1, since later")
+
     def test_stale_without_a_folder_is_empty(self):
         self.assertEqual(locks.stale(self.root), [])
 
     def test_process_alive(self):
         self.assertTrue(locks.process_alive(os.getpid()))
         self.assertFalse(locks.process_alive(dead_pid()))
+        self.assertFalse(locks.process_alive(2 ** 70))
 
     def test_wait_seconds(self):
         self.assertEqual(locks.wait_seconds("30"), 30)

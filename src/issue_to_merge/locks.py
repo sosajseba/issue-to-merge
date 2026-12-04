@@ -63,11 +63,15 @@ def describe(name, kind):
 
 
 def held(root, name, kind="mutate"):
-    """The text of the lock, or None if it is free."""
+    """The text of the lock, or None if it is free. A lock that exists but
+    cannot be read counts as held: it fails closed."""
+    lock = path(root, name, kind)
     try:
-        return path(root, name, kind).read_text(encoding="utf-8").strip() or "no data"
-    except OSError:
+        return lock.read_text(encoding="utf-8").strip() or "no data"
+    except FileNotFoundError:
         return None
+    except (OSError, ValueError) as error:
+        return "unreadable: %s" % type(error).__name__
 
 
 def message(root, name, what, kind="mutate", reason=None):
@@ -114,7 +118,7 @@ def _create(root, lock, name, kind, what, reason, wait):
         if text == "no data" and _fresh(lock):
             time.sleep(0.05)  # just created by another that has not written its process yet
             continue
-        if not wait:
+        if not wait or text.startswith("unreadable"):
             raise ItmError(message(root, name, what, kind, reason))
         m = PROCESS.match(text)
         if not m or not process_alive(int(m.group(1))):
@@ -137,14 +141,18 @@ def take(root, name, kind="mutate", what=None, reason=None, wait=0):
     lock = path(root, name, kind)
     lock.parent.mkdir(parents=True, exist_ok=True)
     fd = _create(root, lock, name, kind, what, reason, wait)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write("process %d, since %s" % (os.getpid(), time.strftime("%Y-%m-%d %H:%M:%S")))
+    mine = "process %d, since %s" % (os.getpid(), time.strftime("%Y-%m-%d %H:%M:%S"))
     try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(mine)
         yield
     finally:
+        # Only our own lock: if someone deleted it and another process took
+        # it meanwhile, that one is not released from here.
         try:
-            lock.unlink()
-        except OSError:
+            if lock.read_text(encoding="utf-8").strip() in (mine, ""):
+                lock.unlink()
+        except (OSError, ValueError):
             pass
 
 
@@ -154,6 +162,8 @@ def process_alive(pid):
     if os.name == "nt":
         import ctypes
         kernel = ctypes.windll.kernel32
+        if not 0 < pid < 2 ** 32:
+            return False
         handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
             return kernel.GetLastError() == 5  # no right to look at it, but it exists
@@ -167,7 +177,7 @@ def process_alive(pid):
         return False
     except PermissionError:
         return True
-    except OSError:
+    except (OSError, OverflowError, ValueError):
         return False
     return True
 

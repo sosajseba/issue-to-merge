@@ -120,6 +120,13 @@ class ContentTest(GitCase):
         self.git("-C", self.repo, "add", "CLAUDE.md")
         self.assertRefused(self.git("-C", self.repo, "commit", "-q", "-m", "docs: guide", check=False))
 
+    def test_a_file_git_takes_as_binary_is_scanned_too(self):
+        path = self.repo / "src" / "blob.dat"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'\x00\x01token = "' + TOKEN.encode() + b'"\n')
+        self.git("-C", self.repo, "add", "src/blob.dat")
+        self.assertRefused(self.git("-C", self.repo, "commit", "-q", "-m", "feat: blob", check=False), "credential")
+
     def test_a_lockfile_is_exempt_from_content(self):
         self.assertAccepted(self.commit_file(self.repo, "package-lock.json", '{"r": "the parent repo"}'))
 
@@ -149,11 +156,9 @@ class MessageTest(GitCase):
     def test_a_leak_phrase_in_the_message_is_refused(self):
         self.assertRefused(self.commit("feat: x", "copied from the parent repo"), "commit-msg")
 
-    def test_comment_lines_are_not_part_of_the_message(self):
-        path = self.tmp / "msg.txt"
-        write(path, "feat: x\n\n# see %s/notes\n" % self.root.as_posix())
-        proc = self.git("-C", self.repo, "commit", "-q", "--allow-empty", "--cleanup=strip", "-F", path, check=False)
-        self.assertAccepted(proc)
+    def test_comment_lines_are_scanned_too(self):
+        # With -m, git keeps a line that starts with # in the message.
+        self.assertRefused(self.commit("feat: x", "# see %s/notes" % self.root.as_posix()), "commit-msg")
 
 
 @needs_git
@@ -288,6 +293,76 @@ class MergeTest(GitCase):
         write(repo / "conf.txt", "base line\nour line\nteam line\n")
         self.git("-C", repo, "add", "conf.txt")
         self.assertAccepted(self.git("-C", repo, "commit", "-q", "--no-edit", check=False))
+
+
+@needs_git
+class MergePushTest(GitCase):
+    """pre-push and merge commits made with --no-verify."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.new_repo("demo")
+        write(self.repo / "conf.txt", "base line\n")
+        self.git("-C", self.repo, "add", "conf.txt")
+        self.git("-C", self.repo, "commit", "-q", "--no-verify", "-m", "chore: conf")
+        self.git("-C", self.repo, "push", "-q", "--no-verify", "origin", "main")
+        self.git("-C", self.repo, "switch", "-q", "-c", "feature/merge")
+        write(self.repo / "conf.txt", "base line\nour line\n")
+        self.assertAccepted(self.git("-C", self.repo, "commit", "-q", "-am", "feat: ours", check=False))
+        self.git("-C", self.repo, "push", "-q", "origin", "feature/merge")
+        # A teammate's work on main, with their agent configuration.
+        self.git("-C", self.repo, "switch", "-q", "main")
+        write(self.repo / ".claude" / "settings.json", "{}\n")
+        write(self.repo / "conf.txt", "base line\nteam line\n")
+        self.git("-C", self.repo, "add", ".")
+        self.git("-C", self.repo, "commit", "-q", "--no-verify", "-m", "chore: team")
+        self.git("-C", self.repo, "push", "-q", "--no-verify", "origin", "main")
+        self.git("-C", self.repo, "switch", "-q", "feature/merge")
+        self.git("-C", self.repo, "merge", "-q", "main", check=False)
+
+    def finish(self, content, extra=None):
+        write(self.repo / "conf.txt", content)
+        self.git("-C", self.repo, "add", "conf.txt")
+        if extra:
+            write(self.repo / extra[0], extra[1])
+            self.git("-C", self.repo, "add", extra[0])
+        self.git("-C", self.repo, "commit", "-q", "--no-verify", "--no-edit")
+        return self.git("-C", self.repo, "push", "-q", "origin", "feature/merge", check=False)
+
+    def test_a_clean_merge_is_pushed_although_main_brought_agent_configuration(self):
+        self.assertAccepted(self.finish("base line\nour line\nteam line\n"))
+
+    def test_a_conflict_resolution_with_a_local_path_is_caught(self):
+        self.assertRefused(self.finish("base line\nour line\nsee %s\n" % self.root.as_posix()), "local path")
+
+    def test_a_file_added_in_the_merge_is_caught(self):
+        self.assertRefused(self.finish("base line\nour line\nteam line\n", ("AGENTS.md", "rules\n")),
+                           "forbidden path")
+
+
+@needs_git
+class FakedLocationTest(GitCase):
+    """GIT_DIR and GIT_WORK_TREE cannot borrow another repo's profile."""
+
+    def test_the_work_folder_as_work_tree_of_a_child_gets_every_rule(self):
+        repo = self.new_repo("demo")
+        self.git("-C", repo, "switch", "-q", "-c", "feature/x")
+        write(self.root / "AGENTS.md", "rules\n")
+        env = dict(os.environ, GIT_DIR=str(repo / ".git"), GIT_WORK_TREE=str(self.root))
+        self.git("-C", self.root, "add", "AGENTS.md", env=env)
+        proc = self.git("-C", self.root, "commit", "-q", "-m", "docs: rules", check=False, env=env)
+        self.assertRefused(proc, "forbidden path")
+
+    def test_a_repo_cannot_borrow_the_agents_profile_of_another(self):
+        write(self.root / "catalog" / "profiles.tsv", "tool\tagents\tits subject is agents\n")
+        tool = self.new_repo("tool")
+        other = self.new_repo("other")
+        self.git("-C", other, "switch", "-q", "-c", "feature/x")
+        write(tool / "AGENTS.md", "rules\n")
+        env = dict(os.environ, GIT_DIR=str(other / ".git"), GIT_WORK_TREE=str(tool))
+        self.git("-C", tool, "add", "AGENTS.md", env=env)
+        proc = self.git("-C", tool, "commit", "-q", "-m", "docs: rules", check=False, env=env)
+        self.assertRefused(proc, "forbidden path")
 
 
 @needs_git

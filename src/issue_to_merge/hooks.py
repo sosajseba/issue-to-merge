@@ -42,8 +42,8 @@ from . import config
 from . import gitutil as git
 from .base import ItmError
 from .policy import COMMIT_MARKER, MESSAGE_MARKER, Checks, Policy, Sample
-from .repos import (NATIVE_HOOKS_KEY, branch_is_allowed_work, branch_is_protected, checks_for_child, email_matches,
-                    hooks_dir, is_work_folder, same_path)
+from .repos import (NATIVE_HOOKS_KEY, branch_is_allowed_work, branch_is_protected, checks_for_child, child_of,
+                    email_matches, hooks_dir, is_work_folder, repos_dir, same_path)
 
 CONTROLLED = ("pre-commit", "pre-merge-commit", "commit-msg", "pre-push")
 # Every hook name that gets a script: the controlled ones and the ones that
@@ -55,7 +55,9 @@ HOOK_NAMES = (
 )
 LAUNCHER = "run_hook.py"
 PYTHON_FILE = "python"
-DIFF_ARGS = ["--no-color", "--no-ext-diff", "--no-textconv", "-U0",
+# --text: a file that git takes as binary (a NUL byte, a -diff attribute) is
+# scanned too, instead of "Binary files differ".
+DIFF_ARGS = ["--text", "--no-color", "--no-ext-diff", "--no-textconv", "-U0",
              "--src-prefix=a/", "--dst-prefix=b/", "--diff-filter=ACMR"]
 ZERO_SHA = re.compile(r"^0+$")
 PREFIX = "[itm]"
@@ -153,7 +155,15 @@ class Context:
             raise HookFail("the work folder has no identity configured (%s). Run itm setup at %s."
                            % (config.CONFIG_FILE, self.root))
         self.top = git.out(["rev-parse", "--show-toplevel"])
-        self.profile = "work-folder" if is_work_folder(self.root, self.top) else "child"
+        self.common = _common_dir()
+        # GIT_DIR or GIT_WORK_TREE can put the work tree of one repo on top of
+        # another repository: the profile needs both, the work tree's real
+        # location and the repository the commit goes to, to agree.
+        if (is_work_folder(self.root, self.top) and self.common is not None
+                and same_path(self.common, self.root / ".git")):
+            self.profile = "work-folder"
+        else:
+            self.profile = "child"
         self.policy = Policy(self.root)
 
     def content_checks(self):
@@ -162,6 +172,9 @@ class Context:
         through."""
         if self.profile == "work-folder":
             return Checks(leak_phrases=False, agent_paths=False)
+        name = child_of(self.root, self.top)
+        if not name or self.common is None or not same_path(self.common, repos_dir(self.root) / name / ".git"):
+            return Checks()  # not a repo of the work folder, or a mismatch: every family
         try:
             return checks_for_child(self.root, self.top)
         except ValueError as error:
@@ -172,6 +185,15 @@ class Context:
 
 
 # --- Controls ---------------------------------------------------------------
+
+def _common_dir():
+    """The absolute common git dir of the repository the hook runs for, or
+    None if git cannot tell."""
+    common = git.out(["rev-parse", "--git-common-dir"])
+    if not common:
+        return None
+    return Path(os.path.abspath(common))
+
 
 def _ident(who):
     ident = git.out(["var", who])
@@ -251,14 +273,13 @@ def check_message(ctx, message_file):
         raw = Path(message_file).read_text(encoding="utf-8", errors="replace")
     except OSError:
         raise HookFail("the commit message could not be read.")
-    # The diff that "git commit -v" adds below the scissors and the comment
-    # lines are dropped: git does not keep them in the final message.
+    # The diff that "git commit -v" adds below the scissors is dropped. The
+    # comment lines are scanned too: with -m or -F git keeps them in the
+    # message, and the hook cannot tell which cleanup mode applies.
     kept = []
     for line in raw.splitlines():
         if line.startswith(scissors):
             break
-        if line.startswith(comment):
-            continue
         kept.append(line)
     sample = Sample()
     sample.add_text("\n".join(kept), "commit message")
@@ -298,6 +319,26 @@ def check_outgoing(ctx, tip):
     sample = Sample()
     sample.add_diff(content.stdout)
     findings += ctx.policy.scan(sample, checks)
+
+    # Merge commits: git log -p shows no diff for them. --remerge-diff shows
+    # what the merge recorded beyond the automatic merge (a conflict
+    # resolution, a file added in the merge), not what the other branch
+    # brought, which went through its own control.
+    merges = git.run(["rev-list", "--merges", tip, "--not", "--remotes"])
+    if merges.returncode != 0:
+        raise HookFail("the merge commits to push could not be listed.")
+    if merges.stdout.strip():
+        merged_paths = git.run(["-c", "core.quotePath=false", "log", "--merges", "--remerge-diff", "--format=",
+                                "--name-only", "--diff-filter=AR", tip, "--not", "--remotes"])
+        merged = git.run(["-c", "core.quotePath=false", "log", "--merges", "--remerge-diff"] + DIFF_ARGS
+                         + ["--format=" + COMMIT_MARKER + "%H", tip, "--not", "--remotes"])
+        if merged_paths.returncode != 0 or merged.returncode != 0:
+            raise HookFail("what the merge commits to push add could not be read (git 2.36 or newer is needed "
+                           "for --remerge-diff).")
+        findings += ctx.policy.scan_paths(merged_paths.stdout.splitlines(), checks)
+        sample = Sample()
+        sample.add_diff(merged.stdout)
+        findings += ctx.policy.scan(sample, checks)
 
     # Messages, always with all of them.
     messages = git.run(["log", "--format=" + MESSAGE_MARKER + "%H%n%B", tip, "--not", "--remotes"])

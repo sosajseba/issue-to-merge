@@ -145,6 +145,23 @@ class CleanupTest(GitCase):
         self.assertEqual(self.clean(only_worktrees=True), [])
         self.assertIn("feature/done", self.local_branches())
 
+    def test_a_branch_that_tracks_another_branch_never_deletes_it_on_the_remote(self):
+        self.git("-C", self.repo, "push", "-q", "--no-verify", "origin", "main:develop")
+        self.git("-C", self.repo, "fetch", "-q", "origin")
+        self.git("-C", self.repo, "switch", "-q", "-c", "feature/follows-develop", "--track", "origin/develop")
+        self.git("-C", self.repo, "switch", "-q", "main")
+        with mock.patch.object(cleanup, "own_remote", return_value=True):
+            self.assertEqual(self.clean(), ["feature/follows-develop"])
+        self.assertIn("develop", self.remote_branches())
+
+    def test_a_worktree_with_ignored_files_is_kept(self):
+        path = self.worktree(8, "fix/8-done")
+        exclude = self.git("-C", path, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+        write(exclude.stdout.strip(), "local.env\n")
+        write(path / "local.env", "SETTING=1\n")
+        self.assertEqual(self.clean(), [])
+        self.assertTrue((path / "local.env").exists())
+
     def test_without_origin_main_nothing_happens(self):
         self.assertEqual(cleanup.clean_merged(self.root, self.repo, self.cfg, "trunk"), [])
 

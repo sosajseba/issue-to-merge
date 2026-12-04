@@ -104,6 +104,10 @@ class GitHub:
             raise GitHubError(error.code, message)
         except urllib.error.URLError as error:
             raise GitHubError(0, str(error.reason))
+        except ValueError:
+            # http.client refuses a header value with a line break, and its
+            # message would carry the value.
+            raise GitHubError(0, "the request could not be built (an invalid header value, not shown)")
         except (http.client.HTTPException, OSError) as error:
             # A cut in the middle of the request (a reset, a timeout while
             # reading) does not go through URLError: it is just as much "no
@@ -161,9 +165,15 @@ def _page(data, key, path):
 
 
 def client(cfg):
-    """A client with the token of the credential store."""
+    """A client with the token of the credential store. A token with spaces
+    or control characters inside is refused without showing it: in a header
+    it would end up in an error message."""
     from .credstore import read_secret
-    return GitHub(read_secret(TOKEN_NAME, cfg))
+    token = read_secret(TOKEN_NAME, cfg).strip()
+    if not token or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in token):
+        raise ItmError("The stored %s is empty or has spaces or control characters inside: load it again."
+                       % TOKEN_NAME)
+    return GitHub(token)
 
 
 _SLUG = re.compile(r"[:/](?P<owner>[^/:]+)/(?P<repo>[^/]+?)(?:\.git)?/?$")

@@ -139,13 +139,27 @@ class IdentityAndHooksTest(GitCase):
         repos.install_hooks(self.root, repo)
         self.assertEqual(repos.hooks_state(self.root, repo), "ok")
         self.assertEqual(self.git("-C", repo, "config", "--get", repos.NATIVE_HOOKS_KEY).stdout.strip(), ".husky/_")
-        repos.uninstall_hooks(repo)
+        repos.uninstall_hooks(self.root, repo)
         self.assertEqual(self.git("-C", repo, "config", "--get", "core.hooksPath").stdout.strip(), ".husky/_")
         self.assertNotEqual(self.git("-C", repo, "config", "--get", repos.NATIVE_HOOKS_KEY, check=False).returncode, 0)
         plain = self.init(self.root / "repos" / "plain")
         repos.install_hooks(self.root, plain)
-        repos.uninstall_hooks(plain)
+        repos.uninstall_hooks(self.root, plain)
         self.assertEqual(repos.hooks_state(self.root, plain), "missing")
+
+    def test_uninstall_leaves_a_hooks_path_that_is_not_ours(self):
+        repo = self.init(self.root / "repos" / "demo")
+        self.git("-C", repo, "config", "core.hooksPath", ".husky/_")
+        repos.uninstall_hooks(self.root, repo)
+        self.assertEqual(self.git("-C", repo, "config", "--get", "core.hooksPath").stdout.strip(), ".husky/_")
+
+    def test_a_link_in_repos_is_not_a_repo(self):
+        elsewhere = self.init(self.tmp / "elsewhere")
+        try:
+            os.symlink(str(elsewhere), str(self.root / "repos" / "linked"), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this machine cannot create a symbolic link")
+        self.assertEqual(repos.list_repos(self.root), [])
 
     def test_ssh(self):
         repo = self.init(self.root / "repos" / "demo")

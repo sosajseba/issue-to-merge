@@ -158,7 +158,9 @@ def list_repos(root):
     folder = repos_dir(root)
     if not folder.is_dir():
         return []
-    return sorted(d for d in folder.iterdir() if d.is_dir() and (d / ".git").exists())
+    # A link inside repos/ could point anywhere: it is not a repo of the work
+    # folder.
+    return sorted(d for d in folder.iterdir() if d.is_dir() and not d.is_symlink() and (d / ".git").exists())
 
 
 def resolve_repo(root, name):
@@ -235,7 +237,11 @@ def install_hooks(root, repo_dir):
     git.must(["-C", repo_dir, "config", "--local", "core.hooksPath", target])
 
 
-def uninstall_hooks(repo_dir):
+def uninstall_hooks(root, repo_dir):
+    """Give the repo back its own hooks path. A hooks path that is not ours is
+    left as it is."""
+    if hooks_state(root, repo_dir) != "ok":
+        return
     native = git.out(["-C", repo_dir, "config", "--local", "--get", NATIVE_HOOKS_KEY]) or ""
     if native:
         git.must(["-C", repo_dir, "config", "--local", "core.hooksPath", native])
