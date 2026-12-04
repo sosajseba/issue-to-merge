@@ -1,5 +1,5 @@
 """The state of the work folder: identity, tools, credentials, SSH, repos,
-worktrees, locks and the journal.
+worktrees, instances of the local environment, locks and the journal.
 
   itm doctor              the full report
   itm doctor --summary    identity and only what needs attention
@@ -15,7 +15,7 @@ something needs attention.
 import platform
 import re
 
-from .. import config, credstore, locks, ssh
+from .. import config, credstore, instances, locks, ssh
 from .. import gitutil as git
 from ..base import ItmError
 from ..github import is_github_remote, repo_slug
@@ -178,6 +178,29 @@ def check_worktrees(report, root, repos):
                 report.flag("repos/%s/%s is not a worktree of any repo: check it by hand." % (folder.name, sub.name))
 
 
+def check_instances(report, root):
+    """The declarations of catalog/instances.tsv and the reservations: a
+    malformed declaration, a reservation that does not make sense or one
+    whose worktree is gone are flagged."""
+    try:
+        declared = instances.load(root)
+    except ItmError as error:
+        report.flag("%s (every command that uses instances refuses until it is fixed)" % error)
+        declared = None
+    rows = instances.reservations(root)
+    if declared is not None and declared:
+        report.ok("%d repo(s) with instances in %s: %s" % (len(declared), instances.DECLARATIONS,
+                                                            ", ".join(sorted(declared))))
+    for repo, n, copy, state, path in rows:
+        if copy is None:
+            report.flag("%s does not make sense: it reserves nothing. Check it and delete it." % path)
+        elif not instances.alive(root, copy):
+            report.flag("%s %d: %s is gone; its instance may be left. The next reservation takes the number back "
+                        "(and starts with a --remove)." % (repo, n, copy))
+        else:
+            report.note("%s %d: %s, %s" % (repo, n, copy, state))
+
+
 def unpushed(report, path, label):
     """Local commits not yet on the remote (without a fetch). Not a problem in
     itself: it is what to push before moving to another machine."""
@@ -302,6 +325,10 @@ def execute(args):
     if not args.fix and report.attention > start and present:
         print("  Identity, hooks, SSH and remotes are fixed with: itm doctor --fix")
     check_worktrees(report, root, repos)
+    report.section_end()
+
+    report.section("Instances (.itm/instances/)")
+    check_instances(report, root)
     report.section_end()
 
     report.section("Locks (.itm/locks/)")

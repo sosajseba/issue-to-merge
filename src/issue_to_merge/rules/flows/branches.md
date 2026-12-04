@@ -46,6 +46,16 @@ worktree, touching only its own. What is numbered collides even when the
 issues differ (migrations, generated files): the second one to merge brings
 the default branch with `itm sync-main` and renumbers or regenerates.
 
+If the repo has instances of its local environment (declared in
+`catalog/instances.tsv`), each worktree that runs tests against a database
+or brings the app up uses its own: `itm instance <repo>@<n>`, once per
+worktree, chooses the number, reserves it and prepares it. Never pick the
+number by hand: two sessions that look at the same time pick the same one.
+From then on the commands take the copy's instance by themselves, and the
+cleanup removes it with the worktree. A pull request closed without a merge:
+`itm instance <repo>@<n> --remove`. The contract a repo meets is in the
+package's `docs/instances.md`.
+
 ## Tools
 
 | Step | Command |

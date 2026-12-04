@@ -19,8 +19,10 @@ stays.
 
 A merged branch in use in a worktree per issue (repos/.wt/) is deleted only
 if the worktree is clean (no changes, no untracked files and no ignored
-ones, which would be lost) and no mutate lock is held on it: first the worktree is removed, and
-only then the local and remote branches. If the worktree is dirty or cannot
+ones, which would be lost) and no mutate or instance lock is held on it:
+first the worktree is removed, then its instance of the local environment if
+it has one (instances.py, from the clone), and only then the local and
+remote branches. If the worktree is dirty or cannot
 be removed, nothing is touched.
 
 A branch left only on the remote, with no local copy, is deleted if GitHub
@@ -34,9 +36,9 @@ person collaborates, the branches may be other people's. There only the local
 copies go, and clean_merged_remote touches nothing. If the owner of the remote
 is not known (it is not GitHub), nothing is deleted there either.
 """
-from . import github, locks
+from . import github, instances, locks
 from . import gitutil as git
-from .base import ItmError
+from .base import ItmError, info
 from .repos import branch_is_allowed_work, same_path, tracked_changes, worktree_of, worktrees
 
 
@@ -176,8 +178,41 @@ def remove_worktree(root, repo, path):
     state = git.run(["-C", path, "status", "--porcelain", "--ignored"])
     if state.returncode != 0 or state.stdout.strip():
         return False
+    if found and locks.held(root, "%s@%s" % found, instances.PREPARING_LOCK) is not None:
+        return False
     # Without --force: git refuses by itself if something would be lost.
-    return git.ok(["-C", repo, "worktree", "remove", str(path)])
+    if not git.ok(["-C", repo, "worktree", "remove", str(path)]):
+        return False
+    if found:
+        _remove_instance(root, repo, "%s@%s" % found)
+    return True
+
+
+def _remove_instance(root, repo, copy):
+    """After a worktree is removed, its instance of the local environment
+    (instances.py): `<script> --instance N --remove` in the clone (any copy
+    can remove an instance, and the worktree is gone), then its reservation
+    is dropped. Only after the removal: a worktree that stays keeps its
+    instance. If the script fails, or the declaration cannot be read, it
+    says so and the reservation stays, so the instance is not forgotten:
+    the next reservation of that number starts with a --remove anyway.
+    Without a reservation nothing runs: the default environment is never
+    touched."""
+    n, _ = instances.of_copy(root, copy)
+    if not n:
+        return
+    try:
+        declaration = instances.declared(root, copy.split("@")[0])
+        proc = instances.run(repo, declaration, n, "--remove")
+        ok, why = proc.returncode == 0, "exit %d" % proc.returncode
+    except ItmError as error:
+        ok, why = False, str(error)
+    if ok:
+        instances.release(root, copy)
+        info("instance %d of %s removed with its worktree" % (n, copy))
+    else:
+        info("instance %d of %s could not be removed (%s): its reservation stays, and the next copy that takes "
+             "number %d starts with a --remove" % (n, copy, why, n))
 
 
 def _remote_only(repo):

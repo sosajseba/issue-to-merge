@@ -70,6 +70,10 @@ the same confirmations.
 | `itm credentials` | Which credentials exist; load one (the person, in their own terminal); verify them | available |
 | `itm doctor` | The state of the work folder, its repos, hooks, worktrees and locks, without network | available |
 | `itm measure` | Page load of a public site, desktop and mobile | available |
+| `itm instance` | Choose, reserve and prepare the instance of the local environment of a worktree | available |
+| `itm seed` | Apply a file to the instance of a copy, with the repo's own `--seed` | available |
+| `itm test` | Run a repo's tests with its test environment and its instance | coming (#18) |
+| `itm verify` | See an interface change in the browser, on the copy's instance | coming (#19) |
 
 `git` directly also works (`git -C repos/<repo> ...`): the hooks apply the
 same. The commands add the order, the checks before acting and the repair of

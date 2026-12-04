@@ -9,6 +9,8 @@ in use:
           second mutation run, or a commit, on it is refused.
   suite   while the test suite of a repo runs: two suites at once step on
           each other's data. It goes by the repo, not by the worktree.
+  instance while a reservation of an instance of the local environment of a
+          repo is chosen and written (instances.py).
 
 Another kind works the same way; its description is generic.
 
@@ -36,6 +38,8 @@ from .config import STATE_DIR
 DESCRIPTIONS = {
     "mutate": "a mutation run is changing %s",
     "suite": "the test suite of %s is running",
+    "instance": "an instance of %s is being reserved",
+    "instance-prepare": "the instance of %s is being prepared or removed",
 }
 PROCESS = re.compile(r"^process (\d+)")
 NAME_RE = re.compile(r"^[A-Za-z0-9_.@-]+$")

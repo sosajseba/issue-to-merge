@@ -41,6 +41,8 @@ COMMANDS = {
     "setup": ("setup", "identity and GitHub account of the work folder, in .itm/config.env"),
     "credentials": ("credentials", "which credentials exist, load one (in your own terminal) and verify them"),
     "doctor": ("doctor", "the state of the work folder, its repos, hooks, worktrees and locks, without network"),
+    "instance": ("instance", "choose, reserve and prepare the instance of the local environment of a worktree"),
+    "seed": ("seed", "apply a file to the instance of the local environment of a copy, with the repo's --seed"),
     "measure": ("measure", "page load of a public site, desktop and mobile, first and second visit"),
 }
 

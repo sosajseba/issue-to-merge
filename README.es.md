@@ -21,7 +21,9 @@ próximo paso está permitido lo decide la herramienta, no el modelo.
 > `itm measure`), `itm setup`, `itm credentials`, `itm doctor`, el circuito
 > entero (`itm catalog`, `itm clone`, `itm branch`, `itm commit`, `itm push`,
 > `itm sync-main`, `itm update-repos`, `itm audit`, `itm ci`, `itm merge`,
-> `itm review`, `itm issue`, `itm comment`, `itm read`, `itm api`) y el CI. El resto de los comandos de
+> `itm review`, `itm issue`, `itm comment`, `itm read`, `itm api`), el CI y
+> las instancias del entorno local (`itm instance`, `itm seed`, ver
+> [docs/instances.es.md](docs/instances.es.md)). El resto de los comandos de
 > abajo se están portando, un pull
 > request a la vez, desde un workspace privado con el que se construye todos
 > los días un producto real con agentes. Ver la [hoja de ruta](#hoja-de-ruta).
@@ -104,8 +106,10 @@ Primera versión, sin el autopiloto:
 4. **Reglas base (hecho):** el `AGENTS.md` genérico y los flujos que siguen
    los agentes, en `.itm/rules/` de cada carpeta de trabajo.
 
-Después: sesiones en paralelo con un entorno local por worktree, y un
-autopiloto que lleva los issues hasta el merge solo.
+Lo próximo: sesiones en paralelo con un entorno local por worktree. El
+contrato e `itm instance` están hechos ([docs/instances.es.md](docs/instances.es.md));
+`itm test` e `itm verify` vienen. Después: un autopiloto que lleva los issues
+hasta el merge solo.
 
 ## Hecho con agentes
 

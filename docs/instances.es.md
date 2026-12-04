@@ -1,0 +1,94 @@
+# Instancias del entorno local
+
+*[English](instances.md)*
+
+Varias sesiones de agentes pueden trabajar a la vez sobre el mismo repo,
+cada una en su worktree (`itm branch <repo> --branch fix/<n>-<slug> --worktree`).
+El worktree aísla el código; el entorno local no: dos sesiones que corren
+sus tests contra la misma base, los mismos buckets o los mismos puertos se
+pisan. Las instancias lo resuelven. Cada worktree recibe un número del 1 al
+9, y el repo crea, para ese número, su propia base, sus buckets y sus
+puertos.
+
+issue-to-merge elige el número, lo guarda y lo pasa. El repo hace el
+trabajo, con un contrato chico que cualquier repo puede cumplir con un
+script.
+
+## El contrato
+
+Declarás el repo en `catalog/instances.tsv` de tu carpeta de trabajo: tres
+columnas separadas por TAB.
+
+```
+# repo	script	variable de la URL (- si no hay)
+my-app	dev.sh	APP_URL
+```
+
+- **script**: una ruta dentro del repo, con barras normales (un enlace que
+  apunta afuera se niega). Un `.sh` corre con bash (en Windows, el de Git
+  for Windows, nunca el de WSL), un `.py` con el Python que corre itm, y
+  cualquier otro de forma directa. Corre con la copia del repo como carpeta
+  actual, con un tiempo límite por llamada.
+- **variable de la URL**: la variable de `--env` que tiene la dirección de
+  la app, para los comandos que la abren en un navegador; `-` si no hay.
+
+El script entiende estas llamadas. `N` va del 1 al 9; `0` es el entorno de
+siempre, el que usa el clon.
+
+| Llamada | Obligatoria | Qué hace el repo |
+| --- | --- | --- |
+| `--instance N --prepare` | sí | Crea, migra y siembra lo que necesita la instancia N: una base `<nombre>_N`, buckets con `-N`, puertos corridos según N. Sale con 0 cuando está lista. |
+| `--instance N --env` | sí | Imprime, una por línea, `CLAVE=valor` con lo que necesitan los tests y la app de la instancia N (la URL de la base, los puertos, la dirección de la app). No crea nada. |
+| `--instance N --remove` | sí | Borra todo lo de la instancia N. Sale bien si no hay nada para borrar: itm la corre antes de cada `--prepare`, para limpiar lo que dejó otra copia con el mismo número. Anda desde cualquier copia del repo: después de un merge, la limpieza la corre desde el clon, cuando el worktree ya no está. |
+| `--instance N --seed` | no | Aplica a la instancia N lo que llega por la entrada estándar (un SQL, datos de prueba). La usa `itm seed`. |
+
+Reglas para el script:
+
+- No guarda nada en el worktree: el número lo guarda itm. Los datos van
+  donde los guardan los servicios compartidos (el servidor de base, el
+  almacén de buckets, una carpeta compartida), así el worktree queda limpio
+  y se puede quitar después del merge.
+- Nunca toca el entorno de siempre desde una llamada con `N` del 1 al 9.
+- `--env` imprime valores que pueden ser secretos (una URL con clave): itm
+  los lee dentro de su proceso, nunca los imprime ni los pasa en una línea
+  de comandos. Lo que el script imprime en las otras llamadas se muestra
+  sin esos valores y sin las líneas que parecen una credencial; la salida
+  entera queda en `.itm/outputs/`, en esta máquina.
+- Sale con algo distinto de 0 cuando falla, con el motivo en la salida de
+  errores.
+
+## Qué hace issue-to-merge
+
+- `itm instance <repo>@<n>`: elige el número libre más bajo y escribe su
+  reserva en `.itm/instances/` con un candado, así dos sesiones que
+  arrancan a la vez nunca toman el mismo. Después corre `--remove` y
+  `--prepare` en el worktree, con la salida en `.itm/outputs/`, y marca la
+  reserva como preparada. Si preparar falla, la reserva queda y la próxima
+  corrida prepara el mismo número.
+- `itm seed <repo>@<n> <archivo>`: corre `--seed` con el archivo en la
+  entrada estándar, contra la instancia de la copia.
+- Desde ahí, cada comando que usa el entorno de una copia toma su instancia
+  solo. Una copia nunca corre contra la instancia de otra: un `--instance`
+  que no es el suyo se niega. Un worktree sin su instancia también se niega:
+  nunca cae en el entorno de siempre, que es del clon y de todas las demás
+  sesiones.
+- Cuando la limpieza quita un worktree ya mergeado, después corre
+  `--remove` desde el clon y borra la reserva; si falla, la reserva queda y
+  la próxima copia que tome el número empieza con un `--remove`. Un PR cerrado sin merge:
+  `itm instance <repo>@<n> --remove`.
+- `itm doctor` lista las reservas y marca las que perdieron su worktree;
+  `itm instance --list` también las lista.
+
+## Lo que una instancia no aísla
+
+Lo que es de todo el servidor: roles o usuarios de un servidor de base,
+colas globales, un proceso que solo puede correr una copia. Si dos
+instancias igual chocan ahí, los tests de ese repo tienen que nombrar esas
+cosas con la instancia, o correr de a uno.
+
+## Un ejemplo
+
+[`examples/instances-demo/`](../examples/instances-demo/) es un repo mínimo
+que cumple el contrato con la biblioteca estándar: cada instancia es un
+archivo SQLite en una carpeta compartida y un puerto. Sus tests leen
+`DEMO_DB`.
