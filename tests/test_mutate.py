@@ -6,6 +6,7 @@ stops before mutating, the lock refuses a second run, and an all-red run is
 recorded for itm merge only with everything committed."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -336,6 +337,7 @@ class LockTest(_Case):
         os.unlink(lock.path)
 
 
+@unittest.skipUnless(shutil.which("git"), "no git on this machine (the python:3.8-slim container)")
 class CommandTest(_Case):
     def setUp(self):
         super().setUp()
