@@ -18,6 +18,7 @@ branches deletes nothing on GitHub (cleanup.py).
 
 Cloning is an action the agent confirms with the person first.
 """
+import re
 import shutil
 
 from .. import catalog, config, github
@@ -38,6 +39,19 @@ def clone_url(owner, name, protocol):
     if protocol == "https":
         return "https://github.com/%s/%s.git" % (owner, name)
     return "git@github.com:%s/%s.git" % (owner, name)
+
+
+# A URL with a user (and maybe a password or token) before the host. The
+# SSH forms git@host:owner/repo and ssh://git@host/... carry no secret.
+USERINFO = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://[^/@]*@")
+
+
+def check_url(url):
+    """Refuse a URL with credentials in it: git would keep it in the
+    configuration of the clone. It is not shown."""
+    if USERINFO.match(url) and not url.startswith("ssh://git@"):
+        raise ItmError("The --url has a user or credentials before the host: it is not used (and not shown). Give "
+                       "it without them; git asks its credential helper.")
 
 
 def split_request(text, own):
@@ -73,6 +87,8 @@ def execute(args):
     cfg = config.load(root)
     if args.url and len(args.repos) > 1:
         raise ItmError("--url takes one repo per run.")
+    if args.url:
+        check_url(args.url)
     config.require_config(cfg)
     write_hooks(root)
 

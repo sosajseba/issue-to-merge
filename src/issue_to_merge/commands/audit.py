@@ -108,15 +108,28 @@ def read_file(repo, path):
         return None
 
 
-def print_hits(repo, kind, hits, cfg, regex=None):
+HIDDEN = "[possible credential, content hidden]"
+
+
+def printable(text):
+    """The line without control characters (a binary file can carry them),
+    for the terminal."""
+    return "".join(c if c == "\t" or (ord(c) >= 32 and ord(c) != 127) else "?" for c in text)
+
+
+def print_hits(repo, kind, hits, cfg, regex, secret=False):
     """Findings attributed with git blame. Only the own or uncommitted lines
-    count (returns True). With a regex, they are credentials: never shown."""
+    count (returns True). A credential is never shown: with secret the hits
+    are credentials, and any other line that also has one is hidden too."""
     own = others = shown = 0
     for path, lineno, text in hits:
-        if regex is not None:
+        if secret:
             if is_placeholder(text) or is_truncated(text, regex):
                 continue
-            text = "[possible credential, content hidden]"
+            text = HIDDEN
+        elif regex.search(text):
+            text = HIDDEN
+        text = printable(text)
         owner = line_owner(repo, path, lineno, cfg)
         mine = owner in ("yours", "uncommitted")
         if mine:
@@ -162,7 +175,11 @@ def audit_content(root, repo, policy, cfg):
         text = read_file(repo, path)
         if text is None:
             continue
-        for number, line in enumerate(text.splitlines(), 1):
+        # Split only on \n, as git blame counts: splitlines() would also cut
+        # on form feeds and other separators of binary files, and the blame of
+        # a finding would look at another line (and maybe another author).
+        for number, line in enumerate(text.split("\n"), 1):
+            line = line.rstrip("\r")
             lower = line.lower()
             hit = (path, number, line)
             if any(p in lower for p in leak):
@@ -171,9 +188,17 @@ def audit_content(root, repo, policy, cfg):
                 hits["secret"].append(hit)
 
     info("Content")
-    found = print_hits(repo, "work folder leak", hits["leak"], cfg) or found
-    found = print_hits(repo, "credential", hits["secret"], cfg, regex=policy.secret_regex) or found
+    found = print_hits(repo, "work folder leak", hits["leak"], cfg, policy.secret_regex) or found
+    found = print_hits(repo, "credential", hits["secret"], cfg, policy.secret_regex, secret=True) or found
     return found
+
+
+def _read(repo, args, what):
+    """git's output, or ItmError: history that cannot be read is not clean."""
+    out = git.out(["-C", repo] + args)
+    if out is None:
+        raise ItmError("%s of %s could not be read: the audit is not complete." % (what, repo))
+    return out
 
 
 def audit_history(root, repo, policy, cfg):
@@ -191,14 +216,15 @@ def audit_history(root, repo, policy, cfg):
     # Messages, tags and notes with every check; the content, without what the
     # profile of the repo allows.
     messages = Sample()
-    messages.add_messages(git.out(["-C", repo, "log", "--all", "--format=ITMMSG %H%n%B"]) or "")
-    for tag in (git.out(["-C", repo, "for-each-ref", "refs/tags", "--format=%(refname:short)"]) or "").splitlines():
-        contents = git.out(["-C", repo, "for-each-ref", "refs/tags/" + tag, "--format=%(contents)"]) or ""
+    messages.add_messages(_read(repo, ["log", "--all", "--format=ITMMSG %H%n%B"], "the commit messages"))
+    for tag in _read(repo, ["for-each-ref", "refs/tags", "--format=%(refname:short)"], "the tags").splitlines():
+        contents = _read(repo, ["for-each-ref", "refs/tags/" + tag, "--format=%(contents)"], "the tag " + tag)
         messages.add_text(contents, "tag " + tag)
-    for line in (git.out(["-C", repo, "notes", "list"]) or "").splitlines():
+    # Without notes, git notes list exits with 0 and says nothing.
+    for line in _read(repo, ["notes", "list"], "the notes").splitlines():
         parts = line.split()
         if len(parts) == 2:
-            messages.add_text(git.out(["-C", repo, "notes", "show", parts[1]]) or "", "note of " + parts[1][:10])
+            messages.add_text(_read(repo, ["notes", "show", parts[1]], "a note"), "note of " + parts[1][:10])
     diff = git.out(["-C", repo, "-c", "core.quotePath=false", "log", "--all", "-p", "--text", "--no-color",
                     "--no-ext-diff", "--no-textconv", "-U0", "--src-prefix=a/", "--dst-prefix=b/",
                     "--diff-filter=ACMR", "--format=ITMCOMMIT %H"])

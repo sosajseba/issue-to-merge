@@ -135,11 +135,17 @@ def execute(args):
     stash = None
     if dirty:
         message = STASH_MESSAGE % branch
+        before = git.out(["-C", repo, "rev-parse", "--verify", "--quiet", "refs/stash"])
         git.must(["-C", repo, "stash", "push", "--include-untracked", "--quiet", "-m", message],
                  message="The uncommitted changes could not be stashed (git stash).")
         # The stash list is shared by every worktree of the repo: what is
-        # applied again is this commit, never "the top of the stack".
-        stash = git.must(["-C", repo, "rev-parse", "--verify", "refs/stash"])
+        # applied again is this commit, never "the top of the stack". If the
+        # top did not change, nothing was stashed, and the top is someone
+        # else's.
+        stash = git.out(["-C", repo, "rev-parse", "--verify", "--quiet", "refs/stash"])
+        if not stash or stash == before:
+            raise ItmError("git stash saved nothing of %s, although its state is not clean (a submodule?): nothing "
+                           "was merged. Commit or clean it by hand." % name)
         info("Uncommitted changes stashed (git stash, \"%s\", %s)." % (message, stash[:10]))
 
     behind = git.out(["-C", repo, "rev-list", "--count", "HEAD..refs/remotes/origin/" + main])

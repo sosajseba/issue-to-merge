@@ -21,7 +21,7 @@ def rows(path):
     if not path.is_file():
         return []
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as error:
         raise ItmError("%s could not be read: %s" % (path, error))
     result = []

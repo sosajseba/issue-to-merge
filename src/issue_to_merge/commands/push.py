@@ -163,7 +163,26 @@ def _body(args):
     return args.body or ""
 
 
-def dry_run(root, repo, branch, base, args):
+def check_github_remote(repo, name):
+    """(owner, repo) of origin, if it is GitHub; ItmError otherwise."""
+    if not github.is_github_remote(repo):
+        raise ItmError("The origin remote of %s is not GitHub: the pull request cannot be opened. Nothing was "
+                       "pushed." % name)
+    return github.repo_slug(repo)
+
+
+def check_commits(repo, branch, base, suffix):
+    """Refuse without commits over origin/<base>, or without that reference
+    to compare (a base never fetched)."""
+    count = commits_over_base(repo, base)
+    if count is None:
+        raise ItmError("There is no origin/%s in this clone to compare %s with: fetch it, or check --base. %s"
+                       % (base, branch, suffix))
+    if count == 0:
+        raise ItmError(NO_COMMITS % (branch, base) + " " + suffix)
+
+
+def dry_run(root, repo, branch, base, args, name):
     """The checks of the push and the pull request, without network: nothing
     leaves the machine."""
     if args.pr:
@@ -174,6 +193,8 @@ def dry_run(root, repo, branch, base, args):
         check_pr_text(root, title, body)
         check_closings(body)
         info("policy: the title and the body have no findings")
+    if args.pr:
+        check_github_remote(repo, name)
     remote = "refs/remotes/origin/" + branch
     if git.ok(["-C", repo, "show-ref", "--verify", "--quiet", remote]):
         since, where = remote, "origin/%s" % branch
@@ -184,8 +205,7 @@ def dry_run(root, repo, branch, base, args):
     info("commits it would push, against %s by the last fetch: %d" % (where, len(commits)))
     for line in commits:
         info("  " + line)
-    if commits_over_base(repo, base) == 0:
-        raise ItmError(NO_COMMITS % (branch, base) + " (dry run: nothing was pushed)")
+    check_commits(repo, branch, base, "(dry run: nothing was pushed)")
     info("dry run: nothing was pushed and no pull request was opened.")
     return 0
 
@@ -205,21 +225,17 @@ def execute(args):
         raise ItmError("%r is not a branch name." % base)
 
     if args.dry_run:
-        return dry_run(root, repo, branch, base, args)
+        return dry_run(root, repo, branch, base, args, name)
     # Before anything else, also before reading the token: without commits there is nothing to push.
-    if commits_over_base(repo, base) == 0:
-        raise ItmError(NO_COMMITS % (branch, base) + " Nothing was pushed.")
+    check_commits(repo, branch, base, "Nothing was pushed.")
 
     if args.pr:
         title, body = _pr_text(args)
         check_pr_text(root, title, body)
         check_closings(body)
         # Before the push: without a token, or with a remote that is not GitHub, stop now.
-        if not github.is_github_remote(repo):
-            raise ItmError("The origin remote of %s is not GitHub: the pull request cannot be opened. Nothing was "
-                           "pushed." % name)
+        owner, repo_name = check_github_remote(repo, name)
         gh = github.client(cfg)
-        owner, repo_name = github.repo_slug(repo)
     elif args.title or args.body or args.body_file or args.draft:
         raise ItmError("--title, --body, --body-file and --draft go with --pr.")
 

@@ -166,14 +166,15 @@ def _branch_in_use_is_free(repo, base):
     not in origin/<base> (work that was not merged). A merged one, or the
     default branch, does not."""
     current = git.out(["-C", repo, "symbolic-ref", "--quiet", "--short", "HEAD"])
-    if not current or current == base:
+    if current == base:
         return
     remote = "refs/remotes/origin/" + base
     if not git.ok(["-C", repo, "show-ref", "--verify", "--quiet", remote]):
         return
+    # A detached HEAD too: switching would leave its commits only in the reflog.
     if not git.ok(["-C", repo, "merge-base", "--is-ancestor", "HEAD", remote]):
         raise ItmError("The clone %s is on %s, with commits that are not in origin/%s: %s." % (
-            repo.name, current, base, ANOTHER_SESSION % repo.name))
+            repo.name, current or "a detached HEAD", base, ANOTHER_SESSION % repo.name))
 
 
 def save_plan(repo, branch, base, task, refs):
@@ -253,7 +254,8 @@ def copy_local_files(repo, target):
     and that set up the environment, without reading or showing them. One
     that is already there is not overwritten; links are not followed.
     Returns their paths."""
-    listing = git.out(["-C", repo, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"]) or ""
+    listing = git.out(["-C", repo, "-c", "core.quotePath=false", "ls-files", "--others", "--ignored",
+                       "--exclude-standard", "--directory"]) or ""
     copied = []
     for rel in listing.splitlines():
         if not rel or rel.endswith("/") or not LOCAL_FILES.search(rel):

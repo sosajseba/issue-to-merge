@@ -122,6 +122,11 @@ class CatalogTest(CircuitCase):
         os.unlink(str(self.root / "catalog" / "repos.tsv"))
         self.assertFails(self.itm("catalog", "list"), "itm init")
 
+    def test_a_catalog_saved_with_a_bom_reads_its_first_row(self):
+        with open(str(self.root / "catalog" / "repos.tsv"), "wb") as handle:
+            handle.write(b"\xef\xbb\xbfdemo\ttools\tThe demo repo\n")
+        self.assertIn("* demo ", self.assertOk(self.itm("catalog", "search", "demo")))
+
 
 # --- clone ------------------------------------------------------------------
 
@@ -158,6 +163,13 @@ class CloneTest(CircuitCase):
     def test_url_takes_one_repo_and_a_bare_name(self):
         self.assertFails(self.itm("clone", "a", "b", "--url", self.remote), "one repo")
         self.assertFails(self.itm("clone", "octo-org/a", "--url", self.remote), "only the name")
+
+    def test_a_url_with_credentials_is_refused_without_showing_it(self):
+        secret = "dummy-value-not-shown"
+        for url in ("https://user:%s@example.invalid/x.git" % secret, "https://%s@example.invalid/x.git" % secret):
+            out = self.assertFails(self.itm("clone", "site", "--url", url), "credentials before the host")
+            self.assertNotIn(secret, out)
+        self.assertFalse((self.root / "repos" / "site").exists())
 
     def test_without_identity_nothing_is_cloned(self):
         os.unlink(str(self.root / ".itm" / "config.env"))
@@ -221,6 +233,19 @@ class BranchTest(CircuitCase):
         self.git("-C", self.repo, "commit", "-q", "--no-verify", "--allow-empty", "-m", "local only")
         self.assertFails(self.itm("branch", "demo", "--branch", "feature/x", "--task", "t"),
                          "has commits that are not in origin/main")
+
+    def test_a_detached_head_with_its_own_commits_is_not_moved(self):
+        self.git("-C", self.repo, "checkout", "-q", "--detach")
+        self.git("-C", self.repo, "commit", "-q", "--no-verify", "--allow-empty", "-m", "detached work")
+        self.assertFails(self.itm("branch", "demo", "--branch", "feature/x", "--task", "t", "--offline"),
+                         "a detached HEAD")
+        self.git("-C", self.repo, "checkout", "-q", "--detach", "origin/main")
+        self.assertOk(self.itm("branch", "demo", "--branch", "feature/x", "--task", "t", "--offline"))
+
+    def test_not_from_a_worktree_name(self):
+        self.assertOk(self.itm("branch", "demo", "--branch", "fix/7-x", "--task", "t", "--worktree", "--offline"))
+        self.assertFails(self.itm("branch", "demo@7", "--branch", "fix/8-y", "--task", "t", "--offline"),
+                         "is a worktree")
 
     def test_a_name_left_on_origin_and_not_merged_is_refused(self):
         self.git("-C", self.repo, "push", "-q", "--no-verify", "origin", "main:refs/heads/feature/x")
@@ -376,6 +401,12 @@ class PushTest(CircuitCase):
         self.work_branch("feature/change")
         self.assertAccepted(self.commit_file(self.repo, "a.txt", "a", "feat: a"))
 
+    def github_origin(self):
+        """origin reads as GitHub (fetches would go there); pushes go to the
+        bare remote."""
+        self.git("-C", self.repo, "remote", "set-url", "origin", "https://github.com/octo-org/demo.git")
+        self.git("-C", self.repo, "remote", "set-url", "--push", "origin", self.remote)
+
     def test_without_commits_of_its_own_nothing_is_pushed(self):
         self.work_branch()
         self.assertFails(self.itm("push", "demo"), "nothing to push")
@@ -385,8 +416,16 @@ class PushTest(CircuitCase):
     def test_not_from_main(self):
         self.assertFails(self.itm("push", "demo"), "Nothing is committed or pushed on main")
 
+    def test_a_base_that_was_never_fetched_is_refused(self):
+        self.committed_branch()
+        for extra in ([], ["--dry-run"]):
+            self.assertFails(self.itm("push", "demo", "--base", "release", *extra), "There is no origin/release")
+        self.assertFails(self.itm("push", "demo", "--base", "a..b"), "not a branch name")
+        self.assertEqual(self.git("ls-remote", "--heads", self.remote, "feature/change").stdout, "")
+
     def test_dry_run_shows_the_commits_and_pushes_nothing(self):
         self.committed_branch()
+        self.github_origin()
         write(self.tmp / "body.md", "What changes.\n\nCloses #3\n")
         out = self.assertOk(self.itm("push", "demo", "--pr", "--title", "Add a", "--body-file",
                                      self.tmp / "body.md", "--dry-run"))
@@ -410,6 +449,7 @@ class PushTest(CircuitCase):
         self.committed_branch()
         self.assertFails(self.itm("push", "demo", "--pr", "--title", "t", "--body", "Cierra #4", "--dry-run"),
                          '"Cierra #4" does not close', "Closes #4")
+        self.github_origin()
         self.assertOk(self.itm("push", "demo", "--pr", "--title", "t", "--body", "Cierra #4\n\nCloses #4",
                                "--dry-run"))
 
@@ -431,13 +471,13 @@ class PushTest(CircuitCase):
     def test_a_pull_request_on_a_remote_that_is_not_github_pushes_nothing(self):
         self.committed_branch()
         self.assertFails(self.itm("push", "demo", "--pr", "--title", "t", "--body", "b"), "is not GitHub")
+        self.assertFails(self.itm("push", "demo", "--pr", "--title", "t", "--body", "b", "--dry-run"),
+                         "is not GitHub")
         self.assertEqual(self.git("ls-remote", "--heads", self.remote, "feature/change").stdout, "")
 
     def test_the_pull_request_is_opened_against_the_recorded_target(self):
         self.committed_branch()
-        # Fetches would go to GitHub; the push goes to the bare remote.
-        self.git("-C", self.repo, "remote", "set-url", "origin", "https://github.com/octo-org/demo.git")
-        self.git("-C", self.repo, "remote", "set-url", "--push", "origin", self.remote)
+        self.github_origin()
         write(self.root / ".itm" / "config.env", "ITM_GIT_EMAIL=%s\nITM_GIT_NAME=Dev Example\n"
               "ITM_GIT_PROTOCOL=https\nITM_GITHUB_OWNER=octo-org\n" % EMAIL)
         api = FakeServer()
@@ -590,6 +630,34 @@ class AuditTest(CircuitCase):
         out = self.assertOk(self.itm("audit", "demo"))
         self.assertIn("(for information) work folder leak", out)
 
+    def test_a_form_feed_does_not_move_the_blame_to_another_line(self):
+        """git blame counts only \\n: a line after a form feed is still
+        attributed to the person who wrote it."""
+        env = dict(os.environ, GIT_AUTHOR_EMAIL="other@example.invalid", GIT_AUTHOR_NAME="Other")
+        write(self.repo / "page.txt", "one\fstill one\nfrom another person\n")
+        self.git("-C", self.repo, "add", "page.txt")
+        self.git("-C", self.repo, "commit", "-q", "--no-verify", "-m", "page", env=env)
+        with open(str(self.repo / "page.txt"), "a", encoding="utf-8", newline="\n") as handle:
+            handle.write("mine, about the parent repo\n")
+        self.git("-C", self.repo, "commit", "-q", "--no-verify", "-am", "mine")
+        self.assertFails(self.itm("audit", "demo"), "work folder leak | page.txt:3 [yours]")
+
+    def test_a_leak_line_with_a_credential_hides_it(self):
+        token = "ghp_" + "Mn4b" * 9
+        write(self.repo / "notes.md", "from the parent repo: token = '%s'\n" % token)
+        out = self.assertFails(self.itm("audit", "demo"), "work folder leak | notes.md:1")
+        self.assertNotIn(token, out)
+
+    def test_a_history_that_cannot_be_read_is_not_clean(self):
+        from issue_to_merge import gitutil
+        real = gitutil.out
+
+        def failing(args, cwd=None, env=None):
+            return None if "--format=ITMMSG %H%n%B" in args else real(args, cwd=cwd, env=env)
+
+        with mock.patch.object(gitutil, "out", side_effect=failing):
+            self.assertFails(self.itm("audit", "--history", "demo"), "could not be read")
+
     def test_the_agents_profile_may_version_agent_configuration(self):
         write(self.repo / "AGENTS.md", "rules\n")
         self.assertFails(self.itm("audit", "demo"), "AGENTS.md")
@@ -614,6 +682,8 @@ class AuditTest(CircuitCase):
         write(other / "x.md", "parent workspace\n")
         self.assertFails(self.itm("audit", str(other)), "work folder leak")
         self.assertFails(self.itm("audit", str(self.tmp / "missing" / "x")), "does not exist")
+        (self.tmp / "plain").mkdir()
+        self.assertFails(self.itm("audit", str(self.tmp / "plain")), "is not a git repo")
         self.assertFails(self.itm("audit"), "--all")
         self.assertIn("No findings", self.assertOk(self.itm("audit", "--all")))
 
