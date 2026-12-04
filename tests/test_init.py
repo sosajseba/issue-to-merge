@@ -102,7 +102,7 @@ class InitTest(unittest.TestCase):
     def test_warns_when_kept_files_do_not_point_to_the_rules(self):
         os.makedirs(self.folder)
         for rel in ("AGENTS.md", "CLAUDE.md"):
-            with open(self.path(rel), "w", encoding="utf-8") as handle:
+            with open(self.path(rel), "w", encoding="utf-8", newline="") as handle:
                 handle.write("mine\n")
         code, out, err = run_itm("init", self.folder)
         self.assertEqual(code, 0, err)
