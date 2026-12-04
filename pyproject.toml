@@ -25,3 +25,8 @@ version = { attr = "issue_to_merge.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# The base rules ship inside the package: itm init copies them to the work
+# folder. A new folder of rules needs its pattern here.
+[tool.setuptools.package-data]
+issue_to_merge = ["rules/*.md", "rules/flows/*.md"]

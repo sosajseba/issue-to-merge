@@ -14,8 +14,9 @@ hooks de git y en una herramienta de línea de comandos, no en un prompt: si el
 próximo paso está permitido lo decide la herramienta, no el modelo.
 
 > **Estado: en construcción.** La primera versión ya tiene el paquete,
-> `itm init`, `itm show-config`, el motor de políticas, la máscara, el almacén
-> de credenciales y el CI. El resto de los comandos de abajo se están portando, un pull
+> `itm init`, las reglas base, `itm show-config`, el motor de políticas, la
+> máscara, el almacén de credenciales y el CI. El resto de los comandos de
+> abajo se están portando, un pull
 > request a la vez, desde un workspace privado con el que se construye todos
 > los días un producto real con agentes. Ver la [hoja de ruta](#hoja-de-ruta).
 
@@ -69,6 +70,14 @@ de tus repos, lo que sabés de ellos y un registro de pedidos. Los repos se
 clonan adentro, en `repos/`. Las herramientas y las reglas base vienen del
 paquete; la carpeta de trabajo es tuya y queda privada.
 
+Las reglas base son lo que sigue tu agente: cómo se trata un pedido (entender,
+clasificar, registrar, ejecutar, cerrar), las ramas, qué necesita tu
+confirmación antes de actuar hacia afuera, qué controlan los hooks, cómo se
+cuidan las credenciales y cómo aprende la carpeta de trabajo de sus errores.
+`itm init` las copia a `.itm/rules/` y tu `AGENTS.md` apunta ahí; correlo de
+nuevo después de actualizar para traerlas al día. Tus reglas van en
+`AGENTS.md`.
+
 Los comandos, los mensajes y la documentación del paquete están en inglés; tus
 reglas locales y tu registro pueden ir en el idioma que quieras.
 
@@ -82,8 +91,8 @@ Primera versión, sin el autopiloto:
    comentario, lectura y API.
 3. **Extras:** mutaciones, medición de carga de páginas (con Playwright), HTTP local, texto de
    PDFs, estado de Terraform, consumo de tokens, doctor, setup y credenciales.
-4. **Reglas base:** el `AGENTS.md` genérico y los flujos que siguen los
-   agentes.
+4. **Reglas base (hecho):** el `AGENTS.md` genérico y los flujos que siguen
+   los agentes, en `.itm/rules/` de cada carpeta de trabajo.
 
 Después: sesiones en paralelo con un entorno local por worktree, y un
 autopiloto que lleva los issues hasta el merge solo.

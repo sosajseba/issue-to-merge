@@ -15,13 +15,20 @@ The folder gets:
   journal/improvements/    proposed changes to the rules and the tools
   repos/                   your repos, cloned on demand (not versioned)
   .gitignore               keeps repos/ and .itm/ (personal settings) out
+  .itm/rules/              the base rules and their flows (not versioned)
 
-It never overwrites: a file that already exists is kept as it is, so running
-it again only adds what is missing. If a path exists with the wrong kind (a
-file where a folder goes, or the other way around), nothing is written.
+It never overwrites your files: a file that already exists is kept as it is,
+so running it again only adds what is missing. If a path exists with the wrong
+kind (a file where a folder goes, or the other way around), nothing is written.
+
+.itm/rules/ is the exception: it belongs to the package. Every run writes the
+base rules of the installed version there (and that version in
+.itm/rules/VERSION), so after an upgrade `itm init` brings them up to date.
+Your rules go in AGENTS.md, which points to them; do not edit the copy.
 """
 import os
 
+from .. import __version__
 from ..base import ItmError
 
 MARKER = "itm.env"
@@ -39,15 +46,19 @@ _AGENTS_MD = """\
 
 Local rules of this work folder, for any coding agent and for you.
 
-The base rules (how a request is handled, branches, confirmations, what the
-hooks control) come with issue-to-merge. What you write here adds to them:
-your conventions, your repos, what an agent must ask you before doing.
+**Read first the base rules: `.itm/rules/AGENTS.md`**, and the flows it links
+to. They come with issue-to-merge (how a request is handled, branches,
+confirmations, what the hooks control) and `itm init` writes them there; if
+the folder is missing, run `itm init`. What you write here adds to them, and
+wins where it is more specific: your conventions, your repos, what an agent
+must ask you before doing.
 
 ## Layout
 
 | Path | What is there |
 | --- | --- |
 | `itm.env` | Shared defaults |
+| `.itm/rules/` | The base rules, from the package (not versioned) |
 | `catalog/repos.tsv` | The repos you work on |
 | `knowledge/` | Verified facts about your domain and your repos |
 | `journal/` | Requests, analyses and proposed improvements |
@@ -58,7 +69,10 @@ your conventions, your repos, what an agent must ask you before doing.
 - (add yours here)
 """
 
-_CLAUDE_MD = "@AGENTS.md\n"
+# The reference every local AGENTS.md has to carry, and the import for the
+# agents that read CLAUDE.md.
+RULES_REF = ".itm/rules/AGENTS.md"
+_CLAUDE_MD = "@%s\n@AGENTS.md\n" % RULES_REF
 
 _REPOS_TSV = """\
 # The repos of this work folder. Columns separated by TAB:
@@ -99,6 +113,28 @@ LAYOUT = (
 )
 
 
+# The base rules inside the package, and where they go in the work folder.
+RULES_SOURCE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rules")
+RULES_TARGET = ".itm/rules"
+
+
+def rule_files():
+    """The relative paths (with /) of the base rules shipped in the package.
+    Without them the package is broken: refuse instead of writing a work
+    folder that points to nothing."""
+    found = []
+    for folder, dirs, files in os.walk(RULES_SOURCE):
+        dirs.sort()
+        for name in sorted(files):
+            if name.endswith(".md"):
+                rel = os.path.relpath(os.path.join(folder, name), RULES_SOURCE)
+                found.append(rel.replace(os.sep, "/"))
+    if "AGENTS.md" not in found:
+        raise ItmError("the base rules are missing from the package (%s): reinstall issue-to-merge."
+                       % RULES_SOURCE)
+    return found
+
+
 def configure(parser):
     parser.add_argument("folder", nargs="?", default=".",
                         help="the work folder (default: the current folder)")
@@ -119,6 +155,27 @@ def _check(root):
             problems.append("%s exists and is not a folder" % rel)
         elif content is not None and not os.path.isfile(path):
             problems.append("%s exists and is not a file" % rel)
+    # .itm/rules/ is rewritten on every run: every folder on the way has to be
+    # a real folder, and every rule a regular file (never a link, which would
+    # make the write land somewhere else).
+    targets = [".itm", RULES_TARGET]
+    for rel in rule_files():
+        parts = rel.split("/")
+        for depth in range(1, len(parts)):
+            targets.append(RULES_TARGET + "/" + "/".join(parts[:depth]))
+        targets.append(RULES_TARGET + "/" + rel)
+    targets.append(RULES_TARGET + "/VERSION")
+    for rel in targets:
+        path = os.path.join(root, *rel.split("/"))
+        if not os.path.lexists(path):
+            continue
+        is_file = rel.endswith(".md") or rel.endswith("/VERSION")
+        if os.path.islink(path):
+            problems.append("%s is a symbolic link" % rel)
+        elif is_file and not os.path.isfile(path):
+            problems.append("%s exists and is not a file" % rel)
+        elif not is_file and not os.path.isdir(path):
+            problems.append("%s exists and is not a folder" % rel)
     if problems:
         raise ItmError("nothing was written:\n  " + "\n  ".join(problems))
 
@@ -143,6 +200,8 @@ def execute(args):
                 handle.write(content)
         created.append(rel)
 
+    _write_rules(root)
+
     if already:
         print("Work folder already initialized: %s" % root)
     else:
@@ -151,6 +210,41 @@ def execute(args):
         print("  created  %s" % rel)
     for rel in kept:
         print("  kept     %s" % rel)
+    print("  rules    %s/ (issue-to-merge %s)" % (RULES_TARGET, __version__))
+    for rel, needle in (("AGENTS.md", RULES_REF), ("CLAUDE.md", "@" + RULES_REF)):
+        if rel in kept and not _mentions(os.path.join(root, rel), needle):
+            print("Warning: %s does not point to the base rules: add a line with %s"
+                  % (rel, needle))
     if not already:
         print("\nNext: write your local rules in AGENTS.md and open the folder with your agent.")
     return 0
+
+
+def _write_rules(root):
+    """Write the package's base rules into .itm/rules/, replacing each file in
+    one step (a reader never sees half a file)."""
+    target = os.path.join(root, *RULES_TARGET.split("/"))
+    files = [(rel, os.path.join(RULES_SOURCE, *rel.split("/"))) for rel in rule_files()]
+    for rel, source in files:
+        with open(source, encoding="utf-8") as handle:
+            content = handle.read()
+        _replace(os.path.join(target, *rel.split("/")), content)
+    _replace(os.path.join(target, "VERSION"), __version__ + "\n")
+
+
+def _replace(path, content):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temporary = path + ".tmp"
+    if os.path.lexists(temporary):
+        os.unlink(temporary)  # a leftover, or a link: never write through it
+    with open(temporary, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(content)
+    os.replace(temporary, path)
+
+
+def _mentions(path, needle):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return needle in handle.read()
+    except (OSError, UnicodeDecodeError):
+        return False
