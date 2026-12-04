@@ -52,7 +52,9 @@ or brings the app up uses its own: `itm instance <repo>@<n>`, once per
 worktree, chooses the number, reserves it and prepares it. Never pick the
 number by hand: two sessions that look at the same time pick the same one.
 From then on the commands take the copy's instance by themselves, and the
-cleanup removes it with the worktree. A pull request closed without a merge:
+cleanup removes it with the worktree. An interface change is seen with
+`itm verify <repo>@<n> <path>`, on the copy's own app; open the images
+before taking them as evidence. A pull request closed without a merge:
 `itm instance <repo>@<n> --remove`. The contract a repo meets is in the
 package's `docs/instances.md`.
 

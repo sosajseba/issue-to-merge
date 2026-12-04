@@ -40,6 +40,7 @@ DESCRIPTIONS = {
     "suite": "the test suite of %s is running",
     "instance": "an instance of %s is being reserved",
     "instance-prepare": "the instance of %s is being prepared or removed",
+    "environment": "itm verify is using the local environment of %s",
 }
 PROCESS = re.compile(r"^process (\d+)")
 NAME_RE = re.compile(r"^[A-Za-z0-9_.@-]+$")
