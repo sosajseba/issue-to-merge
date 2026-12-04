@@ -1,0 +1,343 @@
+"""itm merge against a fake GitHub: a scenario where every control passes,
+and one test per control that breaks it and shows the refusal (nothing is
+merged). Also the reading of workflow path filters, the documentation-only
+exemption, and the commit itm push recorded in a real clone."""
+import os
+import subprocess
+import unittest
+from unittest import mock
+
+from issue_to_merge.base import ItmError
+from issue_to_merge.commands import merge
+from issue_to_merge.commands.merge import path_pattern, pr_filters, reserved_paths
+
+from .fakegithub import BASE, HEAD, MAIN_SHA, ME, OWNER, REPO, GitHubCase
+from .gitfixtures import needs_git
+from .helpers import write
+
+WORKFLOW = ".github/workflows/test.yml"
+ON_EVERY_PR = "name: test\non:\n  pull_request:\n  push:\n    branches: [main]\n"
+
+
+class PathsTest(unittest.TestCase):
+    def reserved(self, *paths):
+        return [p for p, _ in reserved_paths([{"filename": p} for p in paths])]
+
+    def test_what_the_person_merges(self):
+        stopped = [".github/workflows/ci.yml", "infra/main.tf", "x/deploy/app.yaml", "net.tfvars", ".claude/settings.json",
+                   "docs/CODEOWNERS", ".env", "web/.env.local", "certs/site.pem", "id_ed25519", ".npmrc",
+                   "chart/values-prod.yaml", "config/secrets/app.txt", "credentials.json", "client_secret",
+                   "secret.yaml"]
+        self.assertEqual(self.reserved(*stopped), stopped)
+
+    def test_a_line_break_in_a_name_does_not_hide_it(self):
+        self.assertEqual(self.reserved("notes\nsecret.yaml", "a\n.github/x"), ["notes\nsecret.yaml"])
+
+    def test_code_that_handles_secrets_passes(self):
+        self.assertEqual(self.reserved("src/secrets.ts", "pkg/reveal_secret_test.go", "README.md", "src/app.py"), [])
+
+    def test_the_previous_path_of_a_rename_counts(self):
+        found = reserved_paths([{"filename": "notes/readme.txt", "previous_filename": ".github/CODEOWNERS"}])
+        self.assertEqual([p for p, _ in found], [".github/CODEOWNERS"])
+
+
+class FiltersTest(unittest.TestCase):
+    def test_paths_of_the_pull_request_trigger(self):
+        text = "on:\n  push:\n  pull_request:\n    branches: [main]\n    paths:\n      - 'src/**'\n      - \"*.py\"  # code\n"
+        self.assertEqual(pr_filters(text), ["src/**", "*.py"])
+
+    def test_what_cannot_be_read_is_none(self):
+        for text in ("on:\n  pull_request:\n", "on:\n  pull_request: # all\n", "on:\n  pull_request: {}\n",
+                     "on:\n  pull_request:\n    paths-ignore:\n      - docs/**\n",
+                     "on:\n  pull_request:\n    paths: [src/**]\n",
+                     "on:\n  - pull_request\n  - push\n",
+                     "on: [push, pull_request]\n"):
+            self.assertIsNone(pr_filters(text), text)
+
+    def test_a_workflow_that_does_not_run_on_pull_requests(self):
+        self.assertEqual(pr_filters("on:\n  push:\n    branches: [main]\n"), [])
+
+    def test_patterns(self):
+        self.assertTrue(path_pattern("src/**").search("src/a/b.py"))
+        self.assertTrue(path_pattern("**/*.md").search("README.md"))
+        self.assertFalse(path_pattern("*.py").search("src/a.py"))
+        for pattern in ("!docs/**", "src/[ab].py", "{a,b}", "a\\b", ""):
+            self.assertIsNone(path_pattern(pattern), pattern)
+
+
+class MergeCase(GitHubCase):
+    """Every control passes; each test breaks one."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = {"default_branch": "main", "full_name": "%s/%s" % (OWNER, REPO), "allow_merge_commit": True}
+        self.pr = {"number": 5, "title": "Fix a thing", "state": "open", "draft": False, "user": {"login": ME},
+                   "head": {"sha": HEAD, "ref": "fix/5-thing", "repo": {"full_name": "%s/%s" % (OWNER, REPO)}},
+                   "base": {"ref": "main"}, "changed_files": 1, "mergeable": True, "merged": False,
+                   "html_url": "https://github.example.invalid/pull/5"}
+        self.files = [{"filename": "src/app.py", "status": "modified"}]
+        self.workflows = [{"id": 1, "name": "test", "path": WORKFLOW, "state": "active"}]
+        self.workflow_text = ON_EVERY_PR
+        self.other_workflows = {}
+        self.runs = [{"id": 50, "workflow_id": 1, "name": "test", "event": "pull_request", "status": "completed",
+                      "conclusion": "success", "run_attempt": 1}]
+        self.behind = 0
+        r = self.routes
+        r[("GET", BASE)] = lambda q: (200, self.repo)
+        r[("GET", BASE + "/pulls/5")] = lambda q: (200, self.pr)
+        r[("GET", "/user")] = (200, {"login": ME})
+        r[("GET", BASE + "/pulls/5/files")] = lambda q: (200, self.files)
+        r[("GET", BASE + "/actions/workflows")] = lambda q: (200, {"total_count": 1, "workflows": self.workflows})
+        r[("GET", BASE + "/contents/" + WORKFLOW)] = lambda q: (200, self.workflow_text.encode("utf-8"))
+        for name in ("lint.yml", "e2e.yml"):
+            path = BASE + "/contents/.github/workflows/" + name
+            r[("GET", path)] = lambda q, name=name: (
+                (200, self.other_workflows[name].encode("utf-8")) if name in self.other_workflows
+                else (404, {"message": "Not Found"}))
+        r[("GET", BASE + "/actions/runs")] = lambda q: (200, {"total_count": 1, "workflow_runs": self.runs})
+        r[("GET", BASE + "/compare/main...%s" % HEAD)] = lambda q: (200, {"behind_by": self.behind})
+
+        def put(request):
+            self.pr = dict(self.pr, merged=True, state="closed", merge_commit_sha=MAIN_SHA)
+            return 200, {"merged": True}
+
+        r[("PUT", BASE + "/pulls/5/merge")] = put
+        self.lines = []
+
+    def merge(self, pushed=HEAD, dry_run=False):
+        return merge.merge(self.gh_server.client(), OWNER, REPO, "5", pushed, dry_run=dry_run,
+                           sleep=lambda s: None, out=self.lines.append)
+
+    def refused(self, fragment, pushed=HEAD):
+        with self.assertRaisesRegex(ItmError, "Not merged"):
+            self.merge(pushed)
+        problems = [line for line in self.lines if line.startswith("  [NO] ")]
+        self.assertTrue(any(fragment in line for line in problems), "%r not in %r" % (fragment, problems))
+        self.assertEqual(self.gh_server.sent("PUT"), [])
+
+
+class MergeTest(MergeCase):
+    def test_merges_anchored_to_the_checked_head(self):
+        final = self.merge()
+        self.assertTrue(final["merged"])
+        self.assertEqual(self.gh_server.sent("PUT")[0].json(), {"sha": HEAD, "merge_method": "merge"})
+        self.assertIn("  [OK] every control", self.lines)
+
+    def test_a_dry_run_does_not_merge(self):
+        self.assertIsNone(self.merge(dry_run=True))
+        self.assertNoWrites()
+
+    def test_the_method_the_repo_allows(self):
+        self.repo.update(allow_merge_commit=False, allow_squash_merge=True)
+        self.merge()
+        self.assertEqual(self.gh_server.sent("PUT")[0].json()["merge_method"], "squash")
+
+    def test_a_repo_without_any_method_is_an_error(self):
+        self.repo.update(allow_merge_commit=False, allow_squash_merge=False, allow_rebase_merge=False)
+        with self.assertRaisesRegex(ItmError, "no merge method"):
+            self.merge()
+        self.assertEqual(self.gh_server.sent("PUT"), [])
+
+    def test_a_closed_pull_request(self):
+        self.pr["state"] = "closed"
+        self.refused("is not open")
+
+    def test_a_draft(self):
+        self.pr["draft"] = True
+        self.refused("is a draft")
+
+    def test_someone_elses_pull_request(self):
+        self.pr["user"] = {"login": "someone-else"}
+        self.refused("not opened by the account of the token")
+
+    def test_a_pull_request_to_another_branch(self):
+        self.pr["base"] = {"ref": "release"}
+        self.refused("not to the default branch")
+
+    def test_a_branch_of_a_fork(self):
+        self.pr["head"]["repo"] = {"full_name": "fork-owner/demo"}
+        self.refused("from another repo")
+
+    def test_nothing_pushed_from_this_clone(self):
+        self.refused("no push of fix/5-thing recorded", pushed=None)
+
+    def test_another_push_after_this_session(self):
+        self.refused("there was another push", pushed="c" * 40)
+
+    def test_files_github_does_not_list(self):
+        self.pr["changed_files"] = 2
+        self.refused("GitHub lists 1 of 2 files")
+
+    def test_a_reserved_path(self):
+        self.files.append({"filename": ".github/workflows/test.yml"})
+        self.pr["changed_files"] = 2
+        self.refused("it touches the CI or the GitHub configuration")
+
+    def test_a_red_run(self):
+        self.runs[0]["conclusion"] = "failure"
+        self.refused("ended in failure")
+
+    def test_a_run_that_has_not_finished(self):
+        self.runs[0].update(status="in_progress", conclusion=None)
+        self.refused("has not finished")
+
+    def test_a_rerun_that_passed_covers_the_failed_attempt(self):
+        self.runs = [dict(self.runs[0], conclusion="failure"), dict(self.runs[0], run_attempt=2)]
+        self.merge()
+
+    def add_lint(self, text=None):
+        self.workflows.append({"id": 2, "name": "lint", "path": ".github/workflows/lint.yml", "state": "active"})
+        if text is not None:
+            self.other_workflows["lint.yml"] = text
+
+    def test_a_required_workflow_that_did_not_run(self):
+        self.add_lint(ON_EVERY_PR)
+        self.refused("lint runs on this pull request and did not run")
+
+    def test_a_workflow_that_cannot_be_read_is_required(self):
+        self.workflows.append({"id": 3, "name": "e2e", "path": ".github/workflows/e2e.yml", "state": "active"})
+        self.refused("e2e runs on this pull request")
+
+    def test_a_trigger_with_a_comment_or_braces_is_required(self):
+        for text in ("on:\n  pull_request:  # every one\n", "on:\n  pull_request: {}\n",
+                     "on:\n  pull_request: {branches: [main]}\n", "on: [push, pull_request]\n"):
+            self.workflows = self.workflows[:1]
+            self.lines.clear()
+            self.add_lint(text)
+            self.refused("lint runs on this pull request")
+
+    def test_a_workflow_whose_path_filter_covers_the_change_is_required(self):
+        self.add_lint("on:\n  pull_request:\n    paths:\n      - 'src/**'\n")
+        self.refused("lint runs on this pull request")
+
+    def test_a_workflow_whose_path_filter_does_not_cover_the_change_is_not(self):
+        self.add_lint("on:\n  pull_request:\n    paths:\n      - 'web/**'\n")
+        self.merge()
+
+    def test_a_workflow_that_does_not_run_on_pull_requests_is_not_required(self):
+        self.add_lint("on:\n  push:\n    branches: [main]\n")
+        self.merge()
+
+    def test_no_run_at_all(self):
+        self.runs = []
+        self.workflow_text = "on:\n  pull_request:\n    paths:\n      - lib/**\n"
+        self.refused("no workflow ran on this head")
+
+    def test_a_branch_behind_the_default_branch(self):
+        self.behind = 3
+        self.refused("3 commit(s) behind main")
+
+    def test_a_comparison_that_fails(self):
+        del self.routes[("GET", BASE + "/compare/main...%s" % HEAD)]
+        self.refused("could not be compared")
+
+    def test_conflicts_or_mergeable_still_unknown(self):
+        self.pr["mergeable"] = False
+        self.refused("it has conflicts")
+        self.lines.clear()
+        self.pr["mergeable"] = None
+        self.refused("still computing it")
+
+    def test_the_default_branch_moved_during_the_controls(self):
+        calls = []
+
+        def compare(request):
+            calls.append(1)
+            return 200, {"behind_by": 0 if len(calls) == 1 else 1}
+
+        self.routes[("GET", BASE + "/compare/main...%s" % HEAD)] = compare
+        with self.assertRaisesRegex(ItmError, "moved while the controls ran"):
+            self.merge()
+        self.assertEqual(self.gh_server.sent("PUT"), [])
+
+    def test_a_merge_github_refuses(self):
+        self.routes[("PUT", BASE + "/pulls/5/merge")] = (409, {"message": "Head branch was modified"})
+        with self.assertRaisesRegex(ItmError, "did not merge"):
+            self.merge()
+
+    def test_a_merge_that_does_not_show_as_merged(self):
+        self.routes[("PUT", BASE + "/pulls/5/merge")] = (200, {"merged": True})
+        with self.assertRaisesRegex(ItmError, "not merged"):
+            self.merge()
+
+    def test_a_pull_request_that_cannot_be_read(self):
+        del self.routes[("GET", BASE + "/pulls/5")]
+        with self.assertRaisesRegex(ItmError, "could not be read"):
+            self.merge()
+
+
+class DocumentationTest(MergeCase):
+    def setUp(self):
+        super().setUp()
+        self.files = [{"filename": "README.md"}, {"filename": "docs/guide.txt"}]
+        self.pr["changed_files"] = 2
+        self.workflow_text = "on:\n  pull_request:\n    paths:\n      - 'src/**'\n      - '*.py'\n"
+        self.runs = []
+
+    def test_documentation_no_workflow_looks_at_needs_no_run(self):
+        self.merge()
+        self.assertTrue(any("only changes documentation" in line for line in self.lines))
+
+    def test_a_filter_that_covers_the_documentation_asks_for_the_ci(self):
+        self.workflow_text += "      - 'docs/**'\n"
+        self.refused("test runs on this pull request and did not run")
+
+    def test_a_workflow_without_a_filter_asks_for_the_ci(self):
+        self.workflow_text = ON_EVERY_PR
+        self.refused("did not run on this head")
+
+    def test_a_file_that_is_not_documentation_asks_for_the_ci(self):
+        self.files.append({"filename": "src/app.py"})
+        self.pr["changed_files"] = 3
+        self.refused("test runs on this pull request and did not run")
+
+    def test_what_did_run_still_has_to_be_green(self):
+        self.runs = [{"id": 9, "workflow_id": 7, "name": "spell", "event": "pull_request", "status": "completed",
+                      "conclusion": "failure"}]
+        self.refused("spell ended in failure")
+
+
+@needs_git
+class MergeCommandTest(MergeCase):
+    """itm merge end to end: the clone in repos/ says which commit was pushed."""
+
+    def setUp(self):
+        super().setUp()
+        # A git that reads no configuration of the machine.
+        write(self.tmp / "gitconfig", "")
+        patcher = mock.patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.clone = self.root / "repos" / REPO
+        for args in (["init", "-q", str(self.clone)],
+                     ["-C", str(self.clone), "remote", "add", "origin", "https://github.com/%s/%s.git" % (OWNER, REPO)]):
+            subprocess.run(["git"] + args, check=True)
+
+    def record(self, sha):
+        subprocess.run(["git", "-C", str(self.clone), "config", "branch.fix/5-thing.itmpushed", sha], check=True)
+
+    def test_merges_what_this_clone_pushed(self):
+        self.record(HEAD)
+        code, out, err = self.itm("merge", REPO, "5")
+        self.assertEqual(code, 0, err)
+        self.assertIn("merged into main", out)
+        self.assertEqual(len(self.gh_server.sent("PUT")), 1)
+
+    def test_without_a_recorded_push_it_does_not_merge(self):
+        code, out, err = self.itm("merge", REPO, "5")
+        self.assertEqual(code, 1)
+        self.assertIn("no push of fix/5-thing recorded", out)
+        self.assertIn("Not merged", err)
+        self.assertEqual(self.gh_server.sent("PUT"), [])
+
+    def test_a_repo_that_is_not_in_the_work_folder(self):
+        code, _, err = self.itm("merge", "../elsewhere", "5")
+        self.assertEqual(code, 1)
+        self.assertIn("is not a repo name", err)
+        self.assertEqual(self.gh_server.requests, [])
+
+    def test_the_number_has_to_be_numeric(self):
+        code, _, err = self.itm("merge", REPO, "5;rm")
+        self.assertEqual(code, 1)
+        self.assertIn("numeric", err)
+        self.assertEqual(self.gh_server.requests, [])

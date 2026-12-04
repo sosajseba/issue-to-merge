@@ -1,0 +1,444 @@
+"""Merge an own pull request into the default branch, only if every control
+passes.
+
+  itm merge <repo> <n> [--dry-run]
+
+<repo> is the clone in repos/ (or <repo>@<n> for a worktree per issue): that
+is where itm push recorded which commit this session pushed. The controls,
+all of them against GitHub at that moment, and closed (when in doubt, it does
+not merge):
+
+  - the pull request is open, is not a draft, was opened by the account of the
+    token and goes to the default branch of the repo, from a branch of the
+    same repo;
+  - its head is the commit that itm push pushed from this clone
+    (branch.<branch>.itmpushed): nobody else pushed;
+  - it touches nothing that the person merges: .github/, infrastructure
+    (infra/, deploy/, terraform/, *.tf, *.tfvars), permissions (.claude/,
+    CODEOWNERS), files of secrets or credentials (.env and its variants, keys
+    and certificates, .npmrc, .netrc, Helm values, a secrets/ or credentials/
+    folder, and any file with "secret" or "credential" in its path that is
+    not code: a secrets.ts passes, a secret.yaml does not); and GitHub lists
+    all its files (with more than it lists, it does not merge);
+  - the CI: every Actions run of the head finished green, with none pending
+    (the last attempt of each workflow and event); every workflow that runs
+    on this pull request ran: the ones without a path filter that can be
+    read, and the ones whose path filter covers a file of the pull request
+    (a workflow that names pull_request in a shape that is not read counts
+    as running on every one); and if none ran, it does not merge;
+  - the branch is up to date with the default branch (if not, itm sync-main
+    and wait for the CI again: two pull requests green apart can break the
+    default branch together) and GitHub gives it as mergeable, without
+    conflicts.
+
+A pull request that only changes documentation that no test reads does not
+need a CI run, and it says so in one line. It counts as such, with a closed
+control, if:
+
+  - GitHub lists all its files and each one (and its previous path, if it was
+    renamed) is a .md file or is in docs/;
+  - every active workflow that runs on a pull request has a path filter
+    (paths) that can be read, and none of its paths covers those files: the
+    filter is the list of what the tests read.
+
+A workflow without a filter, with paths-ignore, with a negated path or with a
+pattern that cannot be read, or that cannot be read, asks for everything
+again. What did run has to be green anyway.
+
+The merge goes with the method the repo allows (merge commit, else squash,
+else rebase) and anchored to the checked head: if someone pushes in between,
+GitHub refuses it. Right before, it compares with the default branch again, in
+case another merge moved it meanwhile. Afterwards it checks that it was
+merged. GitHub deletes the branch, and the local cleanup is itm update-repos'.
+
+--dry-run runs every control and does not merge.
+"""
+import re
+import time
+
+from .. import config, github
+from .. import gitutil as git
+from ..base import ItmError, info
+from ..github import GitHubError
+from ..published import number
+from ..repos import display_name, resolve_repo
+
+# What itm push records on the branch: the commit it pushed.
+PUSHED_KEY = "itmpushed"
+
+GREEN = ("success", "skipped", "neutral")
+# pulls/<n>/files lists 3000 files at most.
+MAX_FILES = 3000
+
+# What the person merges: CI and deploy, infrastructure, permissions and
+# secrets. Compared against the path and against the previous path of a
+# renamed file.
+# DOTALL: a path with a line break in its name (git allows it) is matched as
+# a whole.
+_I = re.IGNORECASE | re.DOTALL
+CODE_EXTENSIONS = ("go", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "cs", "java", "kt", "rb", "rs", "php",
+                   "swift", "sql", "css", "scss", "vue", "svelte", "md")
+RESERVED = [
+    (re.compile(r"^\.github/", _I), "the CI or the GitHub configuration (.github/)"),
+    (re.compile(r"(^|/)(infra|deploy|terraform)/", _I), "the infrastructure"),
+    (re.compile(r"\.tf(vars)?$", _I), "the infrastructure (terraform)"),
+    (re.compile(r"(^|/)\.claude/", _I), "the permissions (.claude/)"),
+    (re.compile(r"(^|/)CODEOWNERS$", _I), "the permissions (CODEOWNERS)"),
+    (re.compile(r"(^|/)\.env[^/]*$|\.env(\.[^/]*)?$", _I), "an environment file (.env)"),
+    (re.compile(r"\.(pem|key|pfx|p12|p8|crt|cer|der|jks|keystore|kdbx|gpg|asc|ovpn)$", _I),
+     "a key or a certificate"),
+    (re.compile(r"(^|/)(id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials"
+                r"|\.htpasswd|kubeconfig)$", _I), "a credentials file"),
+    (re.compile(r"(^|/)([^/]*[.-])?values([.-][^/]*)?\.ya?ml$", _I), "the Helm values"),
+    (re.compile(r"(^|/)(secrets?|credentials?)/", _I), "a secrets folder"),
+    # "secret" or "credential" in the name stops it, except in code
+    # (secrets.ts, reveal_secret_test.go), which handles secrets and is not
+    # one. Any other extension, or none (secret.yaml, credentials.json,
+    # client_secret, a .snap), keeps stopping: when in doubt, it is a
+    # credential.
+    (re.compile(r"^(?!.*\.(%s)$).*(secret|credential)" % "|".join(CODE_EXTENSIONS), _I),
+     "secrets or credentials"),
+]
+
+# Documentation: a .md anywhere, or what is in docs/.
+DOCUMENTATION = re.compile(r"\.md$|^docs/", _I)
+PR_TRIGGER = re.compile(r"^(\s*)(-\s*)?pull_request(_target)?\s*:\s*(#.*)?$")
+YAML_KEY = re.compile(r"^(\s*)([\w-]+)\s*:(.*)$")
+# Any mention: a workflow that names pull_request in a way that is not read
+# counts as running on every pull request (closed).
+MENTIONS_PR = re.compile(r"pull_request")
+
+
+def configure(parser):
+    parser.add_argument("repo", help="a repo of repos/, or <repo>@<n>")
+    parser.add_argument("pr", help="the number of the pull request")
+    parser.add_argument("--dry-run", action="store_true", help="run the controls without merging")
+
+
+def reserved_paths(files):
+    """[(path, reason)] of the files of the pull request that the person
+    merges."""
+    found = []
+    for item in files:
+        for path in filter(None, (item.get("filename"), item.get("previous_filename"))):
+            reason = next((r for pattern, r in RESERVED if pattern.search(path)), None)
+            if reason:
+                found.append((path, reason))
+                break
+    return found
+
+
+def _active_workflows(gh, base):
+    return [wf for wf in gh.paginate("%s/actions/workflows" % base, key="workflows")
+            if wf.get("state") == "active" and (wf.get("path") or "").startswith(".github/workflows/")]
+
+
+def required_workflows(gh, base, sha, paths=None):
+    """{id: name} of the active workflows that must have run on this pull
+    request: the ones that run on every pull request (no path filter that can
+    be read), and the ones whose path filter covers a file of the pull request
+    (`paths`). The YAML is read with regular expressions, without parsing it;
+    a file that cannot be read counts as required (closed)."""
+    found = {}
+    for wf in _active_workflows(gh, base):
+        name = wf.get("name") or wf["path"]
+        try:
+            text = gh.get_raw("%s/contents/%s" % (base, github.quote(wf["path"])), {"ref": sha})
+        except GitHubError:
+            found[wf["id"]] = name
+            continue
+        filters = pr_filters(text)
+        if filters is None or (filters and covers(filters, paths or [])):
+            found[wf["id"]] = name
+    return found
+
+
+def covers(filters, paths):
+    """True if a path filter covers one of the paths. A pattern that cannot be
+    read covers everything."""
+    for item in filters:
+        pattern = path_pattern(item)
+        if pattern is None or any(pattern.search(p) for p in paths):
+            return True
+    return False
+
+
+def _indent(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def _meaningful(line):
+    return line.strip() and not line.strip().startswith("#")
+
+
+def pr_filters(text):
+    """The paths of the pull_request and pull_request_target triggers of the
+    workflow: [] if it does not run on pull requests, None if it runs on them
+    without a filter that can be read (closed). Read with regular expressions,
+    without parsing the YAML: what does not have the usual shape is None, and
+    a workflow that mentions pull_request without a trigger line that is read
+    (on: [push, pull_request], pull_request: {...}) is None too."""
+    if not MENTIONS_PR.search(text):
+        return []
+    lines = text.splitlines()
+    patterns, triggers = [], 0
+    for i, line in enumerate(lines):
+        m = PR_TRIGGER.match(line)
+        if not m:
+            continue
+        if m.group(2):
+            return None  # "- pull_request" in a list: no filter
+        triggers += 1
+        indent = len(m.group(1))
+        block = []
+        for following in lines[i + 1:]:
+            if not _meaningful(following):
+                continue
+            if _indent(following) <= indent:
+                break
+            block.append(following)
+        paths = None
+        for j, block_line in enumerate(block):
+            key = YAML_KEY.match(block_line)
+            if not key:
+                continue
+            if key.group(2) == "paths-ignore":
+                return None
+            if key.group(2) != "paths":
+                continue
+            if key.group(3).strip() or paths is not None:
+                return None  # inline ([...]) or repeated
+            paths = []
+            for item in block[j + 1:]:
+                if _indent(item) <= _indent(block_line):
+                    break
+                value = re.match(r"^\s*-\s+(.+?)\s*(#.*)?$", item)
+                if not value:
+                    return None
+                path = value.group(1)
+                if len(path) >= 2 and path[0] == path[-1] and path[0] in "'\"":
+                    path = path[1:-1]
+                paths.append(path)
+        if not paths:
+            return None
+        patterns.extend(paths)
+    return patterns if triggers else None
+
+
+def path_pattern(pattern):
+    """The regular expression of a path of GitHub's filter (*, ** and ?), case
+    ignored so it covers more; None if it uses anything else (a negation, [],
+    {}, +) or a backslash: read as covering everything."""
+    if not pattern or re.search(r"[\[\]{}+!\\]", pattern):
+        return None
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile("^%s$" % out, _I)
+
+
+def only_documentation(gh, base, sha, files, total):
+    """True if the pull request only changes documentation (.md or docs/) that
+    no pull request workflow looks at: no test reads it. When in doubt, False."""
+    if not files or len(files) != total or len(files) >= MAX_FILES:
+        return False
+    paths = [p for f in files for p in (f.get("filename"), f.get("previous_filename")) if p]
+    if not paths or not all(DOCUMENTATION.search(p) for p in paths):
+        return False
+    for wf in _active_workflows(gh, base):
+        try:
+            text = gh.get_raw("%s/contents/%s" % (base, github.quote(wf["path"])), {"ref": sha})
+        except GitHubError:
+            return False
+        filters = pr_filters(text)
+        if filters is None or covers(filters, paths):
+            return False
+    return True
+
+
+def run_order(run):
+    """The newest wins: first the run (its id grows), then the attempt in it."""
+    return (run.get("id") or 0, run.get("run_attempt") or 1)
+
+
+def behind(gh, base, main, sha):
+    """How many commits of the default branch the head is missing, or None if
+    it could not be compared."""
+    try:
+        value = (gh.get("%s/compare/%s...%s" % (base, github.quote(main, keep_slash=False), sha)) or {}).get("behind_by")
+    except GitHubError:
+        return None
+    return value if isinstance(value, int) else None
+
+
+def check_ci(gh, base, sha, no_runs_ok=False, paths=None):
+    """The problems of the CI of the head: an empty list if all is green.
+    no_runs_ok: the pull request only changes documentation that no workflow
+    looks at, and that none ran is not a problem. paths: the files of the pull
+    request, for the workflows with a path filter."""
+    problems = []
+    runs = gh.paginate("%s/actions/runs" % base, {"head_sha": sha}, key="workflow_runs")
+    # Of each workflow its last attempt counts: a rerun job that passed covers
+    # the one that failed.
+    last = {}
+    for run in runs:
+        key = (run.get("workflow_id"), run.get("event"))
+        if key not in last or run_order(run) > run_order(last[key]):
+            last[key] = run
+    for run in last.values():
+        if run.get("status") != "completed":
+            problems.append("the run %s has not finished (%s)" % (run.get("name"), run.get("status")))
+        elif run.get("conclusion") not in GREEN:
+            problems.append("the run %s ended in %s" % (run.get("name"), run.get("conclusion")))
+    ran = {run.get("workflow_id") for run in runs}
+    for wf_id, name in sorted(required_workflows(gh, base, sha, paths).items(), key=lambda x: str(x[1])):
+        if wf_id not in ran:
+            problems.append("the workflow %s runs on this pull request and did not run on this head" % name)
+    if not runs and not problems and not no_runs_ok:
+        problems.append("no workflow ran on this head: without CI there is no automatic merge (if the pull "
+                        "request touches nothing the CI looks at, the person merges it)")
+    return problems
+
+
+def _with_mergeable(gh, base, num, attempts=5, pause=3, sleep=time.sleep):
+    """The pull request with mergeable already computed: GitHub computes it in
+    the background and answers null at first."""
+    pr = {}
+    for i in range(attempts):
+        pr = gh.get("%s/pulls/%s" % (base, num)) or {}
+        if pr.get("mergeable") is not None:
+            return pr
+        if i + 1 < attempts:
+            sleep(pause)
+    return pr
+
+
+def check(gh, owner, repo, num, pushed, pause=3, sleep=time.sleep):
+    """(pr, problems, notes). Empty problems: it can be merged. notes: what
+    was not required, and why."""
+    base = "repos/%s/%s" % (owner, repo)
+    try:
+        repo_data = gh.get(base) or {}
+        pr = _with_mergeable(gh, base, num, pause=pause, sleep=sleep)
+        me = (gh.get("user") or {}).get("login")
+        sha, head_ref, base_ref = pr["head"]["sha"], pr["head"]["ref"], pr["base"]["ref"]
+    except (GitHubError, KeyError, TypeError) as error:
+        raise ItmError("The pull request %s of %s/%s could not be read: %s" % (num, owner, repo, error))
+    problems = []
+    main = repo_data.get("default_branch")
+    if pr.get("state") != "open" or pr.get("merged"):
+        problems.append("the pull request is not open (%s)" % ("merged" if pr.get("merged") else pr.get("state")))
+    if pr.get("draft"):
+        problems.append("the pull request is a draft")
+    author = (pr.get("user") or {}).get("login")
+    if not me or author != me:
+        problems.append("the pull request was not opened by the account of the token (%s)" % author)
+    if not main or base_ref != main:
+        problems.append("the pull request goes to %s, not to the default branch (%s)" % (base_ref, main))
+    if not repo_data.get("full_name") or (pr["head"].get("repo") or {}).get("full_name") != repo_data.get("full_name"):
+        problems.append("the branch of the pull request is from another repo")
+    if not pushed:
+        problems.append("this clone has no push of %s recorded: push it with itm push" % head_ref)
+    elif pushed != sha:
+        problems.append("the head of the pull request (%s) is not the commit this session pushed (%s): there was "
+                        "another push" % (sha[:12], pushed[:12]))
+    files = gh.paginate("%s/pulls/%s/files" % (base, num))
+    if len(files) != pr.get("changed_files") or len(files) >= MAX_FILES:
+        problems.append("GitHub lists %d of %s files of the pull request: with one unseen, the person merges it"
+                        % (len(files), pr.get("changed_files")))
+    for path, reason in reserved_paths(files):
+        problems.append("it touches %s: %s. The person merges that pull request" % (reason, path))
+    notes = []
+    docs = only_documentation(gh, base, sha, files, pr.get("changed_files"))
+    if docs:
+        notes.append("it only changes documentation that no pull request workflow looks at (.md or docs/): "
+                     "a CI run is not required")
+    paths = [p for f in files for p in (f.get("filename"), f.get("previous_filename")) if p]
+    problems.extend(check_ci(gh, base, sha, no_runs_ok=docs, paths=paths))
+    if main:
+        missing = behind(gh, base, main, sha)
+        if missing is None:
+            problems.append("the branch could not be compared with %s" % main)
+        elif missing:
+            problems.append("the branch is %d commit(s) behind %s: itm sync-main and wait for the CI again"
+                            % (missing, main))
+    if pr.get("mergeable") is not True:
+        problems.append("GitHub does not give it as mergeable (%s)" % (
+            "it is still computing it" if pr.get("mergeable") is None else "it has conflicts"))
+    return pr, problems, notes
+
+
+def merge_method(repo_data):
+    for key, name in (("allow_merge_commit", "merge"), ("allow_squash_merge", "squash"),
+                      ("allow_rebase_merge", "rebase")):
+        if repo_data.get(key, key == "allow_merge_commit"):
+            return name
+    raise ItmError("The repo allows no merge method.")
+
+
+def merge(gh, owner, repo, num, pushed, dry_run=False, pause=3, sleep=time.sleep, out=info):
+    """Run the controls and, unless dry_run, merge. Returns the final pull
+    request (None in a dry run)."""
+    pr, problems, notes = check(gh, owner, repo, num, pushed, pause=pause, sleep=sleep)
+    out("# Merge of the pull request %s of %s/%s: %s" % (num, owner, repo, pr.get("title")))
+    out("head: %s (%s) -> %s" % (pr["head"]["sha"], pr["head"]["ref"], pr["base"]["ref"]))
+    for note in notes:
+        out("  [--] " + note)
+    if problems:
+        for problem in problems:
+            out("  [NO] " + problem)
+        raise ItmError("Not merged: %d control(s) did not pass (detail above)." % len(problems))
+    out("  [OK] every control")
+    if dry_run:
+        out("dry run: not merged.")
+        return None
+
+    base = "repos/%s/%s" % (owner, repo)
+    repo_data = gh.get(base) or {}
+    method = merge_method(repo_data)
+    # Another merge may have moved the default branch after the controls.
+    missing = behind(gh, base, repo_data.get("default_branch") or pr["base"]["ref"], pr["head"]["sha"])
+    if missing != 0:
+        raise ItmError("The default branch moved while the controls ran (%s commit(s) behind): itm sync-main and "
+                       "wait for the CI again. Not merged." % missing)
+    try:
+        gh.request("PUT", "%s/pulls/%s/merge" % (base, num), body={"sha": pr["head"]["sha"], "merge_method": method})
+    except GitHubError as error:
+        raise ItmError("GitHub did not merge the pull request: %s" % error)
+    final = gh.get("%s/pulls/%s" % (base, num)) or {}
+    if not final.get("merged"):
+        raise ItmError("GitHub accepted the request but the pull request is not merged: look at %s."
+                       % final.get("html_url"))
+    out("pull request #%s merged into %s (%s, %s): %s" % (num, pr["base"]["ref"], method,
+                                                         (final.get("merge_commit_sha") or "")[:12],
+                                                         final.get("html_url")))
+    return final
+
+
+def execute(args):
+    num = number(args.pr, "the pull request")
+    root = config.require_root()
+    cfg = config.load(root)
+    config.require_config(cfg)
+    repo_dir = resolve_repo(root, args.repo)
+    owner, repo = github.repo_slug(repo_dir)
+    gh = github.client(cfg)
+    try:
+        branch = gh.get("repos/%s/%s/pulls/%s" % (owner, repo, num))["head"]["ref"]
+    except (GitHubError, KeyError, TypeError) as error:
+        raise ItmError("The pull request %s of %s/%s could not be read: %s" % (num, owner, repo, error))
+    pushed = git.out(["-C", repo_dir, "config", "--local", "--get", "branch.%s.%s" % (branch, PUSHED_KEY)])
+    merge(gh, owner, repo, num, pushed, dry_run=args.dry_run)
+    if not args.dry_run:
+        info("If the repo deploys on every merge to its default branch, the deploy already started. The branch "
+             "cleanup is done by itm update-repos (in %s)." % display_name(root, repo_dir))
+    return 0
