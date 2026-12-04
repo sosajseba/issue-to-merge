@@ -112,8 +112,17 @@ def _create(root, lock, name, kind, what, reason, wait):
             return os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
             pass
+        except PermissionError as error:
+            # On Windows, a lock that is a folder, or a file being deleted,
+            # answers this instead of FileExistsError. With nothing there,
+            # it is the folder that cannot be written.
+            if not os.path.lexists(str(lock)):
+                raise ItmError("The lock %s could not be created: %s." % (lock, error.strerror or error))
+        except OSError as error:
+            raise ItmError("The lock %s could not be created: %s." % (lock, error.strerror or error))
         text = held(root, name, kind)
         if text is None:
+            time.sleep(0.01)
             continue  # released between the attempt and the read
         if text == "no data" and _fresh(lock):
             time.sleep(0.05)  # just created by another that has not written its process yet
