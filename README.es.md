@@ -18,7 +18,9 @@ próximo paso está permitido lo decide la herramienta, no el modelo.
 > máscara, el almacén de credenciales, los hooks de git (`itm hooks`), los
 > clientes de git y de GitHub, los candados, la limpieza de ramas, los extras
 > (`itm mutate`, `itm local`, `itm pdf`, `itm terraform-state`, `itm usage`,
-> `itm measure`), `itm setup`, `itm credentials`, `itm doctor` y el CI. El resto de los comandos de
+> `itm measure`), `itm setup`, `itm credentials`, `itm doctor`, el lado GitHub
+> del circuito (`itm ci`, `itm merge`, `itm review`, `itm issue`,
+> `itm comment`, `itm read`, `itm api`) y el CI. El resto de los comandos de
 > abajo se están portando, un pull
 > request a la vez, desde un workspace privado con el que se construye todos
 > los días un producto real con agentes. Ver la [hoja de ruta](#hoja-de-ruta).
@@ -93,8 +95,8 @@ Primera versión, sin el autopiloto:
 
 1. **Biblioteca base (hecho):** motor de políticas, máscara, almacén de credenciales,
    hooks de git, clientes de git y de GitHub, candados y limpieza.
-2. **El circuito:** rama, commit, push, CI, merge, traer `main`, review, issue,
-   comentario, lectura y API.
+2. **El circuito:** el lado GitHub, CI, merge, review, issue, comentario,
+   lectura y API (hecho); rama, commit, push y traer `main`.
 3. **Extras:** mutaciones, HTTP local, texto de PDFs, estado de Terraform y
    consumo de tokens, medición de carga de páginas (con Playwright), doctor,
    setup y credenciales (hecho).

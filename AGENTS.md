@@ -22,6 +22,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/credstore.py` | The credential store: Windows Credential Manager, `systemd-creds --user` on Linux |
 | `src/issue_to_merge/gitutil.py` | Running git, always with its arguments as a list |
 | `src/issue_to_merge/github.py` | The GitHub API client: token from the store, never sent to another origin; answers that are not JSON are not shown |
+| `src/issue_to_merge/published.py` | What the GitHub commands share: repo names and the policy applied to a text before it is published |
 | `src/issue_to_merge/repos.py` | The repos of the work folder (`repos/`, worktrees in `repos/.wt/`), identity, hooks path, SSH and branch policy |
 | `src/issue_to_merge/hooks.py` | The git hooks: the controls, the profile by real location, and the scripts `itm hooks` writes in `.itm/hooks/` |
 | `src/issue_to_merge/locks.py` | Locks between sessions in `.itm/locks/`, with stale ones detected |

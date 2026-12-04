@@ -54,13 +54,13 @@ the same confirmations.
 | `itm sync-main` | Bring the current default branch into the work branch | coming (#4) |
 | `itm update-repos` | Safe fast-forward of the clones and cleanup of merged branches | coming (#4) |
 | `itm audit` | Search a whole repo, and its history, for credentials, local paths and copied agent configuration | coming (#4) |
-| `itm ci` | The CI of a pull request: runs, failed steps, `--log`, `--rerun`, `--wait`, `--wait-merge` | coming (#5) |
-| `itm merge` | Merge an own pull request, only if every control passes | coming (#5) |
-| `itm review` | Publish a review, anchored to the reviewed commit | coming (#5) |
-| `itm issue` | Create an issue, with the policy applied to its text | coming (#5) |
-| `itm comment` | Comment on an issue or a pull request | coming (#5) |
-| `itm read` | Read a repo or a pull request without cloning it, with configuration masked | coming (#5) |
-| `itm api` | Read the GitHub API with the stored token; a write asks for confirmation | coming (#5) |
+| `itm ci` | The CI of a pull request: runs, failed steps, `--log`, `--rerun`, `--wait`, `--wait-merge` | available |
+| `itm merge` | Merge an own pull request, only if every control passes | available |
+| `itm review` | Publish a review, anchored to the reviewed commit | available |
+| `itm issue` | Create an issue, with the policy applied to its text | available |
+| `itm comment` | Comment on an issue or a pull request | available |
+| `itm read` | Read a repo or a pull request without cloning it, with configuration masked | available |
+| `itm api` | Read the GitHub API with the stored token; a write asks for confirmation | available |
 | `itm mutate` | Prove that a test catches a change: mutate, run, classify, restore | available |
 | `itm local` | An HTTP request to this machine only, instead of curl | available |
 | `itm pdf` | The text of a PDF, page by page, or where a text appears | available |
