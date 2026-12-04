@@ -78,9 +78,11 @@ def ours(n):
 def state(n):
     """0 up (its own page answers), 3 down (nothing on its port), 4 its port
     taken by something else."""
-    if ours(n):
-        return 0
-    return 4 if answers(n) else 3
+    # Whether anything listens first: asking a listener that does not answer
+    # can fill its queue, and on Windows a full queue refuses, as if free.
+    if not answers(n):
+        return 3
+    return 0 if ours(n) else 4
 
 
 class Page(http.server.BaseHTTPRequestHandler):

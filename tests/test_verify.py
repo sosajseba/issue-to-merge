@@ -247,7 +247,7 @@ class EnvironmentTest(ExampleCase):
     def test_a_port_taken_by_something_else_is_not_touched(self):
         with contextlib.closing(socket.socket()) as other:
             other.bind(("127.0.0.1", self.port))
-            other.listen(1)
+            other.listen(16)
             with self.assertRaises(ItmError) as caught:
                 self.verify()
             self.assertIn("neither up nor down", str(caught.exception))
