@@ -40,7 +40,7 @@ environment, the one the clone uses.
 | `--instance N --env` | yes | Print, one per line, `KEY=value` with what the tests and the app of instance N need (the database URL, the ports, the app address). It creates nothing. |
 | `--instance N --remove` | yes | Delete everything of instance N. It succeeds when there is nothing to delete: itm runs it before every `--prepare`, to clean what an earlier copy with the same number left. It works from any copy of the repo: after a merge, the cleanup runs it from the clone, once the worktree is gone. |
 | `--instance N --seed` | no | Apply what comes on its standard input (a SQL script, fixtures) to instance N. Used by `itm seed`. |
-| `--instance N --up` / `--down` | no | Bring the app of instance N up in the background (and return when it answers), or bring it down. Used by `itm verify`. |
+| `--instance N --up` / `--down` | no | Bring the app of instance N up in the background (and return when it answers), or bring it down. `--up` fails if it is already up: whoever calls it then knows it brought it up, and only then brings it down. Used by `itm verify`. |
 | `--instance N --status` | no | Exit 0 if the app of instance N is up, 3 if it is down, anything else if it is half up or its port is taken by something else. Used by `itm verify`. |
 
 Rules for the script:

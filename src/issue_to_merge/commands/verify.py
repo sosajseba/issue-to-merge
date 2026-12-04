@@ -14,9 +14,16 @@ The repo must be declared in catalog/instances.tsv with the variable of the
 URL of its app, and its script must have the optional verbs --up, --down and
 --status (docs/instances.md). <path> goes after that URL (from --env of the
 copy's instance; in the clone, of the default environment, instance 0); a
-whole address of this machine (http://localhost:..., http://127.0.0.1:...)
-is also accepted as it is. Anything else is refused: this is for the local
-environment.
+whole address is accepted only if it is that same app (scheme, host and
+port). The browser makes no request outside this machine (they count as
+failed requests), and a page that ends up elsewhere (a redirect, a link) is
+not captured: exit 2.
+
+What is typed in a step (a password to log in) is not kept: the
+configuration the browser reads is removed when it ends, and a failed step
+is shown without its text. What the app prints (console, errors) goes
+through the same hiding as the values of --env, on screen and in
+summary.json.
 
 What it does, in order:
 
@@ -27,7 +34,9 @@ What it does, in order:
   2. The capture, with the Playwright of the repo (node_modules/playwright of
      the copy or of one of its folders, or --playwright): for each width and
      theme, a new browser context, the page, the steps and an image.
-  3. If it brought the environment up, `--down` at the end, unless --keep-up.
+  3. If it brought the environment up, `--down` at the end, unless --keep-up
+     (also on Ctrl+C or SIGTERM). If --down does not leave it down, it exits
+     with 2 even if the capture went well.
 
 Everything goes to a folder of .itm/outputs/ (the last 10 are kept): one
 image per width and theme, summary.json (the console errors and warnings, the
@@ -67,7 +76,8 @@ import json
 import os
 import re
 import shutil
-import subprocess
+import signal
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -87,6 +97,7 @@ STEP_ACTIONS = ("click", "type", "key", "wait")
 CAPTURE_NAME = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 SERIOUS = ("serious", "critical")
 UNEXPECTED_SHOWN = 10
+MIN_EXPECTED = 4
 
 
 def configure(parser):
@@ -115,7 +126,7 @@ def widths(text):
     for part in [p.strip() for p in (text or "").split(",") if p.strip()]:
         if part == "desktop":
             result.append(list(DESKTOP))
-        elif part.isdigit() and 280 <= int(part) <= 1440:
+        elif re.fullmatch(r"[0-9]{1,4}", part) and 280 <= int(part) <= 1440:
             result.append([part, int(part), MOBILE_HEIGHT, True])
         else:
             raise ItmError("%r is not a width: desktop, or a number of pixels from 280 to 1440." % part)
@@ -177,14 +188,18 @@ def local(url, what):
 def address(path, base):
     """The address to capture: a whole address of this machine as it is, or
     the path after the base URL of the app."""
-    if "://" in path:
-        return local(path, "the address")
-    if not path.startswith("/"):
-        raise ItmError("The path has to start with / (or be a whole address of this machine).")
     if not base:
         raise ItmError("--env did not say the URL of the app.")
     local(base, "the URL of the app from --env")
-    return base.rstrip("/") + path
+    if path.startswith("/"):
+        return base.rstrip("/") + path
+    whole = urlsplit(local(path, "the address"))
+    mine = urlsplit(base)
+    if (whole.scheme, (whole.hostname or "").lower(), whole.port) != (mine.scheme, (mine.hostname or "").lower(),
+                                                                     mine.port):
+        raise ItmError("%s is not the app of this copy (%s://%s): capturing it would be looking at other code."
+                       % (path, mine.scheme, mine.netloc))
+    return path
 
 
 # --- the environment --------------------------------------------------------
@@ -212,7 +227,11 @@ def find_playwright(copy, given=None):
             raise ItmError("%s is not the folder of the playwright package (it has no package.json)." % given)
         return folder
     candidates = [copy / "node_modules" / "playwright"]
-    candidates += [sub / "node_modules" / "playwright" for sub in sorted(copy.iterdir())
+    try:
+        children = sorted(copy.iterdir())
+    except OSError as error:
+        raise ItmError("%s cannot be read: %s" % (copy, error))
+    candidates += [sub / "node_modules" / "playwright" for sub in children
                    if sub.is_dir() and not sub.name.startswith(".") and sub.name != "node_modules"]
     for candidate in candidates:
         if (candidate / "package.json").is_file():
@@ -225,15 +244,18 @@ def new_output_folder(root, name):
     base = Path(root) / config.STATE_DIR / "outputs"
     base.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    folder, n = base / ("verify-%s-%s" % (name.replace("@", "-"), stamp)), 1
+    prefix = "verify-%s-" % name.replace("@", "-")
+    folder, n = base / (prefix + stamp), 1
     while True:
         try:
             folder.mkdir()
             break
         except FileExistsError:
             n += 1
-            folder = base / ("verify-%s-%s-%d" % (name.replace("@", "-"), stamp, n))
-    old = sorted((p for p in base.glob("verify-*") if p.is_dir() and p != folder), key=lambda p: p.stat().st_mtime)
+            folder = base / ("%s%s-%d" % (prefix, stamp, n))
+    # Only those of this copy: another copy's may be in use right now.
+    old = sorted((p for p in base.glob(prefix + "[0-9]*") if p.is_dir() and p != folder),
+                 key=lambda p: p.stat().st_mtime)
     for stale in old[:max(0, len(old) - (KEEP - 1))]:
         shutil.rmtree(str(stale), ignore_errors=True)
     return folder
@@ -262,7 +284,8 @@ def judge(summary, expected=()):
             code = 2
         if run.get("failedStep"):
             failed = run["failedStep"]
-            problems.append("step %s could not be done (%s): %s" % (failed.get("index"), json.dumps(failed.get("step")),
+            shown = {k: v for k, v in (failed.get("step") or {}).items() if k != "text"}
+            problems.append("step %s could not be done (%s): %s" % (failed.get("index"), json.dumps(shown),
                                                                     failed.get("why")))
             code = 2
         if not run.get("images") and not run.get("error") and not run.get("failedStep"):
@@ -299,6 +322,18 @@ def headline(summary, code, folder):
 
 # --- running it -------------------------------------------------------------
 
+def _redacted(value, values):
+    """summary.json with every text through instances.redact: what the app
+    printed (console, errors) may carry a value of --env."""
+    if isinstance(value, str):
+        return instances.redact(value, values)
+    if isinstance(value, list):
+        return [_redacted(v, values) for v in value]
+    if isinstance(value, dict):
+        return {k: _redacted(v, values) for k, v in value.items()}
+    return value
+
+
 def execute(args):
     root = config.require_root()
     copy = resolve_repo(root, args.repo)
@@ -313,6 +348,10 @@ def execute(args):
     steps = read_steps(args.steps)
     if not 5 <= args.timeout <= 300:
         raise ItmError("--timeout goes from 5 to 300 seconds.")
+    short = [e for e in args.expected if len(e.strip()) < MIN_EXPECTED]
+    if short:
+        raise ItmError("--expected %r is too short: it would let through what matters. Give at least %d characters "
+                       "of the error, the request or the rule." % (short[0], MIN_EXPECTED))
     n = instances.choose(root, name, args.instance)
     values = instances.env(copy, name, declaration, n)
     url = address(args.path, values.get(declaration.url_variable))
@@ -320,10 +359,26 @@ def execute(args):
     node = shutil.which("node")
     if not node:
         raise ItmError("node was not found: the capture runs with the repo's Playwright, on node.")
-    lock_name = repo if not n else "%s-instance%d" % (repo, n)
+    lock_name = repo if not n else "%s@instance%d" % (repo, n)
     with locks.take(root, lock_name, "environment", what="another itm verify"):
         return _verify(root, copy, name, declaration, n, url, playwright, node, chosen_widths, chosen_themes, steps,
-                       values, args)
+                       # the URL of the app is no secret (local, without a user): it is shown
+                       [v for k, v in values.items() if k != declaration.url_variable], args)
+
+
+def _bring_down(copy, declaration, n, where):
+    """True if --down left it down."""
+    try:
+        proc = instances.run(copy, declaration, n, "--down")
+        down = proc.returncode == 0 and status(copy, declaration, n) == DOWN
+    except ItmError as error:
+        info("environment: --down of %s could not run: %s" % (where, error))
+        return False
+    if down:
+        info("environment: brought down (--down)")
+    else:
+        info("environment: --down of %s did not leave it down; check it with the repo's script --status" % where)
+    return down
 
 
 def _verify(root, copy, name, declaration, n, url, playwright, node, chosen_widths, chosen_themes, steps, values,
@@ -331,13 +386,21 @@ def _verify(root, copy, name, declaration, n, url, playwright, node, chosen_widt
     folder = new_output_folder(root, name)
     where = "instance %d" % n if n else "the default environment"
     brought_up = decide(status(copy, declaration, n)) == "up"
+    # A SIGTERM (an agent that stops itm) goes through the finally below, as
+    # Ctrl+C does: what it brought up, it brings down.
+    previous = None
+    if os.name != "nt" and threading.current_thread() is threading.main_thread():
+        def interrupted(signum, frame):
+            raise KeyboardInterrupt()
+        previous = signal.signal(signal.SIGTERM, interrupted)
+    code = 2
     try:
         if brought_up:
             info("environment: bringing up %s of %s (--up)..." % (where, name))
             proc = instances.run(copy, declaration, n, "--up")
             log = folder / "environment.log"
             log.write_text(instances.redact((proc.stdout or b"").decode("utf-8", "replace")
-                                            + (proc.stderr or b"").decode("utf-8", "replace"), values.values()),
+                                            + (proc.stderr or b"").decode("utf-8", "replace"), values),
                            encoding="utf-8")
             if proc.returncode != 0:
                 raise ItmError("--up of %s failed (exit %d). Its output: %s" % (where, proc.returncode, log))
@@ -345,35 +408,59 @@ def _verify(root, copy, name, declaration, n, url, playwright, node, chosen_widt
                 raise ItmError("--up of %s finished but --status does not say it is up. Its output: %s" % (where, log))
         else:
             info("environment: %s of %s is up; it is used as it is" % (where, name))
-        cfg = {"playwright": str(playwright), "url": url, "widths": chosen_widths, "themes": chosen_themes,
-               "waitFor": args.wait_for, "steps": steps, "accessibility": args.accessibility,
-               "timeout": args.timeout, "folder": str(folder)}
-        (folder / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
-        limit = (args.timeout * (3 + len(steps)) + 30) * len(chosen_widths) * len(chosen_themes) + 60
-        with open(str(folder / "capture.log"), "w", encoding="utf-8") as log:
-            from .measure import _run
-            exit_code = _run([node, str(SCRIPT), str(folder / "config.json")], log, limit)
-        summary_file = folder / "summary.json"
-        if not summary_file.is_file():
-            last = (folder / "capture.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-8:]
-            info("verify: could not capture (the browser exited with %s). The end of %s:" % (exit_code,
-                                                                                         folder / "capture.log"))
-            for line in last:
-                info("  " + line)
-            return 2
-        summary = json.loads(summary_file.read_text(encoding="utf-8"))
-        code, lines = judge(summary, args.expected)
-        info(headline(summary, code, folder))
-        for line in lines:
-            info(line)
+        code = _capture(folder, url, playwright, node, chosen_widths, chosen_themes, steps, values, args)
         return code
     finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
         if brought_up and not args.keep_up:
-            proc = instances.run(copy, declaration, n, "--down")
-            if proc.returncode != 0:
-                info("environment: --down failed (exit %d); check it with the repo's script --status"
-                     % proc.returncode)
-            else:
-                info("environment: brought down (--down)")
+            if not _bring_down(copy, declaration, n, where) and code == 0:
+                code = 2
+                info("verify: the capture went well, but the environment was left up: exit 2")
+                return code  # noqa: B012 - the exit code has to say it
         elif brought_up:
             info("environment: left up (--keep-up); --down with the repo's script brings it down")
+
+
+def _capture(folder, url, playwright, node, chosen_widths, chosen_themes, steps, values, args):
+    cfg = {"playwright": str(playwright), "url": url, "widths": chosen_widths, "themes": chosen_themes,
+           "waitFor": args.wait_for, "steps": steps, "accessibility": args.accessibility,
+           "timeout": args.timeout, "folder": str(folder)}
+    config_file = folder / "config.json"
+    # It carries the steps, a password typed to log in included: it lives only
+    # while the browser runs.
+    fd = os.open(str(config_file), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(cfg, handle)
+    limit = (args.timeout * (3 + len(steps)) + 30) * len(chosen_widths) * len(chosen_themes) + 60
+    try:
+        with open(str(folder / "capture.log"), "w", encoding="utf-8") as log:
+            from .measure import _run
+            exit_code = _run([node, str(SCRIPT), str(config_file)], log, limit)
+    finally:
+        try:
+            config_file.unlink()
+        except OSError:
+            pass
+    capture_log = folder / "capture.log"
+    capture_log.write_text(instances.redact(capture_log.read_text(encoding="utf-8", errors="replace"), values),
+                           encoding="utf-8")
+    summary_file = folder / "summary.json"
+    if not summary_file.is_file():
+        last = capture_log.read_text(encoding="utf-8").strip().splitlines()[-8:]
+        info("verify: could not capture (the browser exited with %s). The end of %s:" % (exit_code, capture_log))
+        for line in last:
+            info("  " + line)
+        return 2
+    try:
+        summary = json.loads(summary_file.read_text(encoding="utf-8"))
+        summary = dict(_redacted(summary, values), url=url)
+    except ValueError:
+        info("verify: %s cannot be read." % summary_file)
+        return 2
+    summary_file.write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    code, lines = judge(summary, args.expected)
+    info(headline(summary, code, folder))
+    for line in lines:
+        info(line)
+    return code

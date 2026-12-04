@@ -41,7 +41,7 @@ siempre, el que usa el clon.
 | `--instance N --env` | sí | Imprime, una por línea, `CLAVE=valor` con lo que necesitan los tests y la app de la instancia N (la URL de la base, los puertos, la dirección de la app). No crea nada. |
 | `--instance N --remove` | sí | Borra todo lo de la instancia N. Sale bien si no hay nada para borrar: itm la corre antes de cada `--prepare`, para limpiar lo que dejó otra copia con el mismo número. Anda desde cualquier copia del repo: después de un merge, la limpieza la corre desde el clon, cuando el worktree ya no está. |
 | `--instance N --seed` | no | Aplica a la instancia N lo que llega por la entrada estándar (un SQL, datos de prueba). La usa `itm seed`. |
-| `--instance N --up` / `--down` | no | Levanta la app de la instancia N en segundo plano (y vuelve cuando contesta), o la baja. La usa `itm verify`. |
+| `--instance N --up` / `--down` | no | Levanta la app de la instancia N en segundo plano (y vuelve cuando contesta), o la baja. `--up` falla si ya está arriba: así quien la llama sabe que la levantó él, y solo entonces la baja. La usa `itm verify`. |
 | `--instance N --status` | no | Sale con 0 si la app de la instancia N está arriba, con 3 si está abajo, y con otro código si está a medias o su puerto lo tiene otro. La usa `itm verify`. |
 
 Reglas para el script:

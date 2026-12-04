@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import socket
+import subprocess
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -25,7 +26,7 @@ from .test_instances import EXAMPLE, EXAMPLE_FILES
 class AskedTest(unittest.TestCase):
     def test_widths_and_themes(self):
         self.assertEqual(verify.widths("desktop,390"), [list(verify.DESKTOP), ["390", 390, 844, True]])
-        for bad in ("", "tablet", "100", "2000"):
+        for bad in ("", "tablet", "100", "2000", "\u00b2", "39\u0660"):
             with self.assertRaises(ItmError):
                 verify.widths(bad)
         self.assertEqual(verify.themes("light,dark"), ["light", "dark"])
@@ -57,10 +58,14 @@ class AskedTest(unittest.TestCase):
 
     def test_address(self):
         self.assertEqual(verify.address("/notes", "http://127.0.0.1:8800/"), "http://127.0.0.1:8800/notes")
-        self.assertEqual(verify.address("http://localhost:3000/x", None), "http://localhost:3000/x")
-        for path, base in (("notes", "http://127.0.0.1:8800"), ("https://example.invalid/", None),
-                           ("/notes", "http://example.invalid"), ("/notes", None),
-                           ("http://user" + ":" + "pw" + "@127.0.0.1:1/", None), ("file:///etc/passwd", None)):
+        self.assertEqual(verify.address("http://127.0.0.1:8800/x", "http://127.0.0.1:8800"), "http://127.0.0.1:8800/x")
+        self.assertEqual(verify.address("/go?next=http://localhost/", "http://127.0.0.1:8800"),
+                         "http://127.0.0.1:8800/go?next=http://localhost/")
+        base = "http://127.0.0.1:8800"
+        for path, base in (("notes", base), ("https://example.invalid/", base), ("/notes", "http://example.invalid"),
+                           ("/notes", None), ("http://user" + ":" + "pw" + "@127.0.0.1:8800/", base),
+                           ("file:///etc/passwd", base), ("http://localhost:3000/", base),
+                           ("http://127.0.0.1:8801/", base), ("https://127.0.0.1:8800/", base)):
             with self.assertRaises(ItmError, msg=(path, base)):
                 verify.address(path, base)
 
@@ -89,6 +94,12 @@ class AskedTest(unittest.TestCase):
         self.assertEqual(verify.judge(violation, ["button-name"])[0], 0)
         step = {"runs": [dict(ok["runs"][0], images=[], failedStep={"index": 2, "step": {"click": "#x"}, "why": "t"})]}
         self.assertEqual(verify.judge(step)[0], 2)
+        typed = {"runs": [dict(ok["runs"][0], images=[], failedStep={"index": 1, "step": {"type": "#pass", "text":
+                                                                                         "s3cr3t-typed"}, "why": "t"})]}
+        code, lines = verify.judge(typed)
+        self.assertEqual(code, 2)
+        self.assertNotIn("s3cr3t-typed", "".join(lines))
+        self.assertIn("#pass", "".join(lines))
         self.assertEqual(verify.judge({"runs": []})[0], 2)
         self.assertEqual(verify.judge({"error": "no axe"})[0], 2)
         self.assertEqual(verify.judge({"runs": [{"width": "desktop", "theme": "light", "images": []}]})[0], 2)
@@ -101,9 +112,9 @@ def free_port():
 
 
 @needs_git
-class EnvironmentTest(GitCase):
-    """The lifecycle of the environment with the example's --up, --down and
-    --status, and a capture that is faked (the browser is not run)."""
+class ExampleCase(GitCase):
+    """A work folder with the example repo, a worktree demo@11 and its
+    instance, on a free port."""
 
     def setUp(self):
         super().setUp()
@@ -132,15 +143,23 @@ class EnvironmentTest(GitCase):
         self.addCleanup(lambda: instances.run(self.path, self.declaration, 1, "--down"))
         self.captured = []
 
+    def dev(self, verb):
+        return instances.run(self.path, self.declaration, 1, verb).returncode
+
     def status(self):
         return instances.run(self.path, self.declaration, 1, "--status").returncode
 
     def fake_capture(self, command, log, limit):
         cfg = json.loads(Path(command[2]).read_text(encoding="utf-8"))
         self.captured.append((cfg["url"], self.status()))
+        self.config_seen = Path(command[2])
         write(Path(cfg["folder"]) / "summary.json", json.dumps({"url": cfg["url"], "runs": [
-            {"width": "desktop", "theme": "light", "images": ["desktop-light.png"]}]}))
+            {"width": "desktop", "theme": "light", "images": ["desktop-light.png"],
+             "console": [{"type": "warning", "text": "opened %s" % self.database()}]}]}))
         return 0
+
+    def database(self):
+        return str(self.home / "instance-1.sqlite")
 
     def verify(self, *extra):
         parser = argparse.ArgumentParser()
@@ -153,6 +172,12 @@ class EnvironmentTest(GitCase):
             code = verify.execute(args)
         return code, said.getvalue()
 
+
+
+class EnvironmentTest(ExampleCase):
+    """The lifecycle of the environment with the example's --up, --down and
+    --status, and a capture that is faked (the browser is not run)."""
+
     def test_down_is_brought_up_captured_and_brought_down(self):
         self.assertEqual(self.status(), 3)
         code, said = self.verify()
@@ -162,9 +187,55 @@ class EnvironmentTest(GitCase):
         self.assertEqual(self.status(), 3)
 
     def test_keep_up_leaves_it_up(self):
+        self.assertEqual(self.status(), 3)
         code, said = self.verify("--keep-up")
         self.assertEqual(code, 0, said)
+        self.assertIn("bringing up", said)
+        self.assertIn("left up", said)
         self.assertEqual(self.status(), 0)
+
+    def test_the_example_up_fails_if_it_is_already_up(self):
+        self.assertEqual(self.dev("--up"), 0)
+        self.assertNotEqual(self.dev("--up"), 0)
+        self.assertEqual(self.status(), 0)
+
+    def test_a_down_that_fails_exits_with_2(self):
+        real = instances.run
+
+        def failing_down(copy, declaration, n, verb, **kwargs):
+            if verb == "--down":
+                return subprocess.CompletedProcess([verb], 1, b"", b"")
+            return real(copy, declaration, n, verb, **kwargs)
+
+        with mock.patch.object(instances, "run", side_effect=failing_down):
+            code, said = self.verify()
+        self.assertEqual(code, 2, said)
+        self.assertIn("left up", said)
+
+    def test_the_steps_file_does_not_stay_and_values_are_hidden(self):
+        steps = self.tmp / "steps.json"
+        write(steps, json.dumps([{"type": "#pass", "text": "typed-password"}]))
+        code, said = self.verify("--steps", str(steps))
+        self.assertEqual(code, 0, said)
+        self.assertFalse(self.config_seen.exists())
+        folder = self.config_seen.parent
+        everything = "".join(p.read_text(encoding="utf-8") for p in folder.iterdir() if p.suffix in (".json", ".log"))
+        self.assertNotIn("typed-password", everything)
+        self.assertNotIn(self.database(), everything)
+        self.assertIn("<hidden>", (folder / "summary.json").read_text(encoding="utf-8"))
+
+    def test_a_short_expected_text_is_refused(self):
+        with self.assertRaises(ItmError) as caught:
+            self.verify("--expected", "500")
+        self.assertIn("too short", str(caught.exception))
+
+    def test_another_port_of_this_machine_is_refused(self):
+        parser = argparse.ArgumentParser()
+        verify.configure(parser)
+        args = parser.parse_args(["demo@11", "http://127.0.0.1:%d/" % (self.port + 1)])
+        with mock.patch.object(config, "require_root", return_value=self.root), self.assertRaises(ItmError) as caught:
+            verify.execute(args)
+        self.assertIn("not the app of this copy", str(caught.exception))
 
     def test_up_is_used_as_it_is_and_left_up(self):
         self.assertEqual(instances.run(self.path, self.declaration, 1, "--up").returncode, 0)
@@ -199,7 +270,7 @@ class EnvironmentTest(GitCase):
 @unittest.skipUnless(os.environ.get("ITM_TEST_PLAYWRIGHT") and shutil.which("node"),
                      "a real browser needs node and ITM_TEST_PLAYWRIGHT=<folder of an installed playwright package>")
 @needs_git
-class RealBrowserTest(EnvironmentTest):
+class RealBrowserTest(ExampleCase):
     """The same example, with the real capture."""
 
     def verify_real(self, *extra):
@@ -230,6 +301,16 @@ class RealBrowserTest(EnvironmentTest):
                                cwd=str(self.root), extra_env=self.env)
         self.assertEqual(code, 1, out)
         self.assertIn("HTTP 404", out)
+
+    def test_a_page_that_goes_elsewhere_is_not_captured(self):
+        code, out, _ = run_itm("verify", "demo@11", "/away", "--playwright", os.environ["ITM_TEST_PLAYWRIGHT"],
+                               cwd=str(self.root), extra_env=self.env)
+        self.assertEqual(code, 2, out)
+        self.assertIn("example.invalid", out)
+        folder = Path(out.split("folder ")[1].splitlines()[0].strip())
+        self.assertEqual(list(folder.glob("*.png")), [])
+        summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
+        self.assertIn("not of this machine: not made", [r["why"] for r in summary["runs"][0]["failedRequests"]])
 
     def test_accessibility_with_axe_next_to_playwright(self):
         axe = Path(os.environ["ITM_TEST_PLAYWRIGHT"]).parent / "@axe-core" / "playwright"
