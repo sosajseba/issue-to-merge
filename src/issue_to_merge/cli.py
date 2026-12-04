@@ -16,6 +16,7 @@ from .base import ItmError, prepare_output
 # name: (module, one-line help). The order is the one of --help.
 COMMANDS = {
     "init": ("init", "create a work folder: local rules, catalog, knowledge and journal"),
+    "hooks": ("hooks", "install the git hooks, identity and SSH in the repos, or show their state"),
     "show-config": ("show_config", "show configuration files with their values masked by an allow-list"),
 }
 

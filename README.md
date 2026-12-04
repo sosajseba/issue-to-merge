@@ -14,7 +14,8 @@ whether the next step is allowed, not the model.
 
 > **Status: under construction.** The first version has the package,
 > `itm init`, the base rules, `itm show-config`, the policy engine, the
-> masking, the credential store and the CI. The rest of the commands below
+> masking, the credential store, the git hooks (`itm hooks`), the git and
+> GitHub clients, locks, branch cleanup and the CI. The rest of the commands below
 > are being ported, one
 > pull request at a time, from a private workspace that has shipped a real
 > product with agents every day. See the [roadmap](#roadmap).
@@ -79,7 +80,7 @@ an upgrade to bring them up to date. Your own rules go in `AGENTS.md`.
 
 First version, without the autopilot:
 
-1. **Base library:** policy engine, masking, credential store, git hooks, git
+1. **Base library (done):** policy engine, masking, credential store, git hooks, git
    and GitHub clients, locks and cleanup.
 2. **The circuit:** branch, commit, push, CI, merge, sync with main, review,
    issue, comment, read and API.

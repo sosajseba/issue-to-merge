@@ -15,7 +15,8 @@ próximo paso está permitido lo decide la herramienta, no el modelo.
 
 > **Estado: en construcción.** La primera versión ya tiene el paquete,
 > `itm init`, las reglas base, `itm show-config`, el motor de políticas, la
-> máscara, el almacén de credenciales y el CI. El resto de los comandos de
+> máscara, el almacén de credenciales, los hooks de git (`itm hooks`), los
+> clientes de git y de GitHub, los candados, la limpieza de ramas y el CI. El resto de los comandos de
 > abajo se están portando, un pull
 > request a la vez, desde un workspace privado con el que se construye todos
 > los días un producto real con agentes. Ver la [hoja de ruta](#hoja-de-ruta).
@@ -85,7 +86,7 @@ reglas locales y tu registro pueden ir en el idioma que quieras.
 
 Primera versión, sin el autopiloto:
 
-1. **Biblioteca base:** motor de políticas, máscara, almacén de credenciales,
+1. **Biblioteca base (hecho):** motor de políticas, máscara, almacén de credenciales,
    hooks de git, clientes de git y de GitHub, candados y limpieza.
 2. **El circuito:** rama, commit, push, CI, merge, traer `main`, review, issue,
    comentario, lectura y API.

@@ -108,6 +108,12 @@ class Config:
         return value if value in PROTOCOLS else "ssh"
 
     @property
+    def no_revoke_check(self):
+        """ITM_GIT_NO_REVOKE_CHECK=1: git's network commands skip the schannel
+        revocation check (an antivirus that intercepts TLS breaks it)."""
+        return self.get("ITM_GIT_NO_REVOKE_CHECK") == "1"
+
+    @property
     def update_minutes(self):
         return self.get("ITM_UPDATE_MINUTES", "30")
 
