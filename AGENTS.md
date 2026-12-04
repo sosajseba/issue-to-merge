@@ -30,6 +30,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/proxy.py` | The proxy of `itm measure`: connects only to public addresses that are not of this machine |
 | `src/issue_to_merge/measure.mjs` | The browser part of `itm measure` (Playwright, run by node) |
 | `src/issue_to_merge/cleanup.py` | Cleanup of merged work branches, local and remote, and of their worktrees |
+| `src/issue_to_merge/catalog.py` | The catalog of repos of the work folder (`catalog/repos.tsv`) |
 | `src/issue_to_merge/rules/` | The base rules that ship with the package (`AGENTS.md` and `flows/`): `itm init` copies them to `.itm/rules/` of the work folder |
 | `tests/` | Unit and end-to-end tests (`unittest`) |
 | `.github/workflows/test.yml` | CI: Linux and Windows, Python 3.8 and the newest (3.8 on Linux, in a container) |

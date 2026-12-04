@@ -52,20 +52,22 @@ def folder(root):
     return Path(root) / STATE_DIR / "locks"
 
 
-def path(root, name, kind="mutate"):
+def path(root, name, kind="mutate", where=None):
+    """The file of a lock: in .itm/locks/ of the work folder `root` or, for a
+    repo outside any work folder, in the folder `where`."""
     if not NAME_RE.match(name or "") or name in (".", "..") or not KIND_RE.match(kind or ""):
         raise ItmError("%r / %r is not a lock name and kind." % (name, kind))
-    return folder(root) / ("%s-%s.lock" % (kind, name))
+    return (Path(where) if where is not None else folder(root)) / ("%s-%s.lock" % (kind, name))
 
 
 def describe(name, kind):
     return DESCRIPTIONS.get(kind, "a " + kind + " lock of %s is held") % name
 
 
-def held(root, name, kind="mutate"):
+def held(root, name, kind="mutate", where=None):
     """The text of the lock, or None if it is free. A lock that exists but
     cannot be read counts as held: it fails closed."""
-    lock = path(root, name, kind)
+    lock = path(root, name, kind, where)
     try:
         return lock.read_text(encoding="utf-8").strip() or "no data"
     except FileNotFoundError:
@@ -74,10 +76,16 @@ def held(root, name, kind="mutate"):
         return "unreadable: %s" % type(error).__name__
 
 
-def message(root, name, what, kind="mutate", reason=None):
-    return ("%s (%s): %s does not run meanwhile%s. If there is no other run (the process died without releasing "
-            "it), delete %s." % (describe(name, kind), held(root, name, kind), what,
-                                 (", because " + reason) if reason else "", path(root, name, kind)))
+def message(root, name, what, kind="mutate", reason=None, where=None):
+    text = held(root, name, kind, where)
+    m = PROCESS.match(text or "")
+    if m and process_alive(int(m.group(1))):
+        advice = "If there is no other run (the process died without releasing it), delete %s."
+    else:
+        advice = "The process that took it no longer exists (or the lock does not say which): if no other run is " \
+                 "going on, delete %s."
+    return ("%s (%s): %s does not run meanwhile%s. " + advice) % (
+        describe(name, kind), text, what, (", because " + reason) if reason else "", path(root, name, kind, where))
 
 
 def wait_seconds(text):
@@ -101,7 +109,7 @@ def _fresh(lock):
         return False
 
 
-def _create(root, lock, name, kind, what, reason, wait):
+def _create(root, lock, name, kind, what, reason, wait, where=None):
     """The descriptor of the newly created lock. Held by another: refused at
     once or, with `wait` seconds and a live process, waits up to the limit."""
     what = what or ("another " + kind + " run")
@@ -120,7 +128,7 @@ def _create(root, lock, name, kind, what, reason, wait):
                 raise ItmError("The lock %s could not be created: %s." % (lock, error.strerror or error))
         except OSError as error:
             raise ItmError("The lock %s could not be created: %s." % (lock, error.strerror or error))
-        text = held(root, name, kind)
+        text = held(root, name, kind, where)
         if text is None:
             time.sleep(0.01)
             continue  # released between the attempt and the read
@@ -128,14 +136,14 @@ def _create(root, lock, name, kind, what, reason, wait):
             time.sleep(0.05)  # just created by another that has not written its process yet
             continue
         if not wait or text.startswith("unreadable"):
-            raise ItmError(message(root, name, what, kind, reason))
+            raise ItmError(message(root, name, what, kind, reason, where))
         m = PROCESS.match(text)
         if not m or not process_alive(int(m.group(1))):
             raise ItmError("Not waiting: the process that took it no longer exists, and it will not release it. "
-                           + message(root, name, what, kind, reason))
+                           + message(root, name, what, kind, reason, where))
         left = limit - time.monotonic()
         if left <= 0:
-            raise ItmError("Waited %d s and it is still held. %s" % (wait, message(root, name, what, kind, reason)))
+            raise ItmError("Waited %d s and it is still held. %s" % (wait, message(root, name, what, kind, reason, where)))
         if not told:
             info("waiting: %s (%s); %s runs when it is released, with a limit of %d s"
                  % (describe(name, kind), text, what, wait))
@@ -144,12 +152,13 @@ def _create(root, lock, name, kind, what, reason, wait):
 
 
 @contextlib.contextmanager
-def take(root, name, kind="mutate", what=None, reason=None, wait=0):
+def take(root, name, kind="mutate", what=None, reason=None, wait=0, where=None):
     """Hold the lock while the block runs; refuse (ItmError) if another holds
-    it, or wait up to `wait` seconds for a live holder."""
-    lock = path(root, name, kind)
+    it, or wait up to `wait` seconds for a live holder. `where`: the folder of
+    the lock when the repo is outside any work folder."""
+    lock = path(root, name, kind, where)
     lock.parent.mkdir(parents=True, exist_ok=True)
-    fd = _create(root, lock, name, kind, what, reason, wait)
+    fd = _create(root, lock, name, kind, what, reason, wait, where)
     mine = "process %d, since %s" % (os.getpid(), time.strftime("%Y-%m-%d %H:%M:%S"))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:

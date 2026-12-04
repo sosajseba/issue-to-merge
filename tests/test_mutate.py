@@ -15,7 +15,7 @@ import unittest
 
 from issue_to_merge.base import ItmError
 from issue_to_merge.commands import mutate
-from issue_to_merge.commands.mutate import (Lock, classify, new_output, not_recorded_warning, read_spec, run,
+from issue_to_merge.commands.mutate import (lock, classify, new_output, not_recorded_warning, read_spec, run,
                                             run_test, without_cache)
 
 from .helpers import run_itm, write
@@ -308,33 +308,38 @@ class SpecTest(_Case):
 
 
 class LockTest(_Case):
+    """Outside a work folder the lock lives in the git folder of the copy;
+    inside one it is the shared lock of .itm/locks/ (test_circuit)."""
+
+    def path(self):
+        return os.path.join(self.base, "itm", "locks", "mutate-repo.lock")
+
     def test_one_run_at_a_time(self):
-        with Lock(self.base) as lock:
-            self.assertTrue(os.path.exists(lock.path))
-            with self.assertRaisesRegex(ItmError, "Another itm mutate is running"):
-                with Lock(self.base):
+        with lock(self.base, self.base):
+            self.assertTrue(os.path.exists(self.path()))
+            with self.assertRaisesRegex(ItmError, "a mutation run is changing repo"):
+                with lock(self.base, self.base):
                     pass
-            self.assertTrue(os.path.exists(lock.path))
-        self.assertFalse(os.path.exists(lock.path))
+            self.assertTrue(os.path.exists(self.path()))
+        self.assertFalse(os.path.exists(self.path()))
 
     def test_released_after_an_error(self):
-        lock = Lock(self.base)
         with self.assertRaises(ItmError):
-            with lock:
+            with lock(self.base, self.base):
                 raise ItmError("a failure in the middle")
-        self.assertFalse(os.path.exists(lock.path))
+        self.assertFalse(os.path.exists(self.path()))
 
     def test_a_stale_lock_is_reported_with_the_file_to_delete(self):
-        lock = Lock(self.base)
         for content in ("process 999999999, since yesterday\n", ""):
-            write(lock.path, content)
+            write(self.path(), content)
+            os.utime(self.path(), (1, 1))  # an empty lock that is not being taken right now
             with self.assertRaises(ItmError) as caught:
-                with Lock(self.base):
+                with lock(self.base, self.base):
                     pass
             self.assertIn("no longer exists", str(caught.exception))
-            self.assertIn(lock.path, str(caught.exception))
-            self.assertTrue(os.path.exists(lock.path))
-        os.unlink(lock.path)
+            self.assertIn(self.path(), str(caught.exception))
+            self.assertTrue(os.path.exists(self.path()))
+        os.unlink(self.path())
 
 
 @unittest.skipUnless(shutil.which("git"), "no git on this machine (the python:3.8-slim container)")
@@ -368,7 +373,7 @@ class CommandTest(_Case):
         shown = [l[len("Whole output: "):] for l in out.splitlines() if l.startswith("Whole output: ")]
         self.assertEqual(len(shown), 1, out)
         self.assertTrue(os.path.samefile(os.path.dirname(shown[0]), logs), shown)
-        self.assertFalse(os.path.exists(os.path.join(self.root, ".git", "itm-mutate.lock")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".git", "itm", "locks", "mutate-repo.lock")))
 
     def test_uncommitted_changes_warn_first_and_are_not_recorded(self):
         write(os.path.join(self.root, "untracked.txt"), "loose\n")
@@ -411,7 +416,7 @@ class CommandTest(_Case):
         code, _, err = run_itm("mutate", self.spec, "--repo", self.root, "--limit", "0")
         self.assertEqual(code, 1)
         self.assertIn("--limit", err)
-        write(os.path.join(self.root, ".git", "itm-mutate.lock"), "process 999999999, since yesterday\n")
+        write(os.path.join(self.root, ".git", "itm", "locks", "mutate-repo.lock"), "process 999999999, since yesterday\n")
         code, out, err = run_itm("mutate", self.spec, "--repo", self.root)
         self.assertEqual(code, 1)
         self.assertIn("no longer exists", err)

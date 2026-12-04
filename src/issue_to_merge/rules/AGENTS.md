@@ -46,14 +46,14 @@ the same confirmations.
 | `itm init` | Create the work folder, or complete it and refresh `.itm/rules/` | available |
 | `itm show-config` | Read a configuration file with an allow-list mask | available |
 | `itm hooks` | Install the git hooks in a repo, or in all of them, and show their state | available |
-| `itm catalog` | Find repos in `catalog/repos.tsv` | coming (#4) |
-| `itm clone` | Clone a repo into `repos/` with identity and hooks | coming (#4) |
-| `itm branch` | Work branch from the up-to-date default branch; `--worktree` for its own worktree | coming (#4) |
-| `itm commit` | Commit with a diffstat first | coming (#4) |
-| `itm push` | Push the work branch and, with `--pr`, open the pull request; `--dry-run` runs every check without publishing | coming (#4) |
-| `itm sync-main` | Bring the current default branch into the work branch | coming (#4) |
-| `itm update-repos` | Safe fast-forward of the clones and cleanup of merged branches | coming (#4) |
-| `itm audit` | Search a whole repo, and its history, for credentials, local paths and copied agent configuration | coming (#4) |
+| `itm catalog` | Find repos in `catalog/repos.tsv` | available |
+| `itm clone` | Clone a repo into `repos/` with identity and hooks | available |
+| `itm branch` | Work branch from the up-to-date default branch; `--worktree` for its own worktree | available |
+| `itm commit` | Commit with a diffstat first | available |
+| `itm push` | Push the work branch and, with `--pr`, open the pull request; `--dry-run` runs every check without publishing | available |
+| `itm sync-main` | Bring the current default branch into the work branch | available |
+| `itm update-repos` | Safe fast-forward of the clones and cleanup of merged branches | available |
+| `itm audit` | Search a whole repo, and its history, for credentials, local paths and copied agent configuration | available |
 | `itm ci` | The CI of a pull request: runs, failed steps, `--log`, `--rerun`, `--wait`, `--wait-merge` | available |
 | `itm merge` | Merge an own pull request, only if every control passes | available |
 | `itm review` | Publish a review, anchored to the reviewed commit | available |
