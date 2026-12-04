@@ -296,8 +296,9 @@ def environment(root, folder, spec, args):
     variables, n = testenv.with_instance(work, Path(root), name, variables, args.instance)
     if n:
         info("against instance %d of %s" % (n, name))
-    reasons = [testenv.serial_reason(work, repo, t.get("folder", "."), t["command"])
-               for t in spec["tests"].values()]
+    used = {m.get("test") for m in spec.get("mutations") or []}
+    reasons = [testenv.serial_reason(work, repo, testenv.relative_folder(root, t.get("folder", ".")), t["command"])
+               for name_, t in spec["tests"].items() if name_ in used]
     return variables, _Both(testenv.whole_suite_lock(work, repo, reasons, "itm mutate", args.wait),
                             testenv.suite_lock(work, repo, n, "itm mutate", args.wait))
 
@@ -492,7 +493,8 @@ def run_test(cwd, command, limit, variables=None):
 
 def _shown(output, variables):
     """The output of a test without the values of its environment."""
-    return instances.hide(output.decode("utf-8", "replace"), list((variables or {}).values()))
+    return instances.redact(output.decode("utf-8", "replace"), list((variables or {}).values()),
+                            testenv.always_hidden(variables))
 
 
 def classify(code, output, hung, no_compile=None):
@@ -656,7 +658,9 @@ def execute(args):
         warn(warning)
     variables, suites = environment(root, folder, spec, args)
     results = []
-    with lock(root, folder), suites:
+    # The suites first: waiting for them does not hold the mutate lock, which
+    # stops itm commit and the cleanup of this copy.
+    with suites, lock(root, folder):
         path, handle = new_output(os.path.join(folder, "itm", "outputs"))
 
         def save(title, output):

@@ -21,7 +21,13 @@ without its instance is refused, and so is --instance with another number.
 The clone runs with the default environment.
 
 The command does not go through a shell: each argument arrives as it is (a
--run "A|B" of go test is not split). It exits with the code of the command.
+-run "A|B" of go test is not split). A bare name is looked up in PATH only; a
+name with a path, relative to the folder where it runs. A .cmd or .bat goes
+through cmd.exe, which interprets & | < > ^ % ! even quoted: an argument with
+one of them is refused. It exits with the code of the command; after
+--timeout seconds (an hour by default) the command is stopped, with whatever
+it launched, and it exits with 124. If itm is interrupted, the command is
+stopped too before the locks are released.
 
 On screen goes little: if it passes, its last lines (where suites leave
 their totals); if it fails, the lines that lead to the error and the end.
@@ -38,8 +44,10 @@ hour without a number) it waits for it, up to that limit.
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -55,6 +63,8 @@ FAILURE_LINES = 30
 END_IF_FAILS = 10
 END_IF_PASSES = 5
 KEPT_OUTPUTS = 20
+# What cmd.exe interprets in the arguments of a .cmd or .bat, even quoted.
+CMD_METACHARACTERS = set('&|<>^%"!')
 
 
 def configure(parser):
@@ -66,6 +76,8 @@ def configure(parser):
     parser.add_argument("--wait", nargs="?", type=locks.wait_seconds, const=locks.DEFAULT_WAIT, default=0,
                         metavar="SECONDS", help="with the suite held by another run, wait for it up to that limit "
                                                 "(without a number, %d)" % locks.DEFAULT_WAIT)
+    parser.add_argument("--timeout", type=int, default=3600, metavar="SECONDS",
+                        help="stop the command after that many seconds (default 3600)")
     parser.add_argument("command", nargs="+", help="the command and its arguments, after --")
 
 
@@ -88,21 +100,96 @@ def new_output(root, name):
             target, n = place / ("%s-%d.log" % (base, n)), n + 1
 
 
-def run(cwd, command, variables, write):
+def find_program(name, cwd):
+    """The program to run: a name with a path is taken relative to the folder
+    where it runs (cwd); a bare name is looked up only in PATH, never in the
+    folder of itm (on Windows, shutil.which would look there first)."""
+    if "/" in name or "\\" in name:
+        path = Path(cwd) / name
+        return str(path) if path.is_file() else name
+    extensions = [""]
+    if os.name == "nt":
+        extensions = [e.lower() for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]
+        if os.path.splitext(name)[1].lower() in extensions:
+            extensions = [""]
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        if not folder or not os.path.isabs(folder):
+            continue
+        for extension in extensions:
+            candidate = os.path.join(folder, name + extension)
+            if os.path.isfile(candidate) and (os.name == "nt" or os.access(candidate, os.X_OK)):
+                return candidate
+    return name
+
+
+def _check_cmd(program, arguments):
+    """A .cmd or .bat runs through cmd.exe, which interprets &, |, <, >, ^, %
+    and ! even in quoted arguments: such an argument would not arrive as it
+    is, so it is refused."""
+    if os.path.splitext(program)[1].lower() in (".cmd", ".bat"):
+        bad = [a for a in arguments if CMD_METACHARACTERS & set(a)]
+        if bad:
+            raise ItmError("%s runs through cmd.exe, which would interpret %s: it is not run. Use the program it "
+                           "calls (node, python...) directly." % (os.path.basename(program), bad[0]))
+
+
+def _kill_tree(proc):
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+    else:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+def run(cwd, command, variables, write, timeout=3600):
     """Run the command with the variables on top of the environment of itm,
     and give each line of its output, already hidden, to `write`. Returns its
-    exit code."""
-    executable = shutil.which(command[0]) or command[0]
+    exit code, or None if it was stopped at the time limit. The command and
+    whatever it launched are stopped too if itm is interrupted: the locks
+    are not released with tests still writing to the instance."""
+    program = find_program(command[0], cwd)
+    _check_cmd(program, command[1:])
     env = dict(os.environ, **variables)
+    apart = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     try:
-        proc = subprocess.Popen([executable] + list(command[1:]), cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen([program] + list(command[1:]), cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **apart)
     except OSError as error:
         raise ItmError("%s could not run: %s." % (command[0], error.strerror or error))
-    values = list(variables.values())
-    for raw in proc.stdout:
-        write(instances.redact(raw.decode("utf-8", "replace").rstrip("\r\n"), values))
-    return proc.wait()
+    values, always = list(variables.values()), testenv.always_hidden(variables)
+    stopped = []
+
+    def stop():
+        stopped.append(True)
+        _kill_tree(proc)
+
+    # A SIGTERM (an agent that stops itm) goes through the finally below, as
+    # Ctrl+C does.
+    previous = None
+    if os.name != "nt" and threading.current_thread() is threading.main_thread():
+        def interrupted(signum, frame):
+            raise KeyboardInterrupt()
+        previous = signal.signal(signal.SIGTERM, interrupted)
+    timer = threading.Timer(timeout, stop)
+    timer.daemon = True
+    timer.start()
+    finished = False
+    try:
+        for raw in proc.stdout:
+            write(instances.redact(raw.decode("utf-8", "replace").rstrip("\r\n"), values, always))
+        code = proc.wait()
+        finished = True
+    finally:
+        timer.cancel()
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+        if not finished:
+            _kill_tree(proc)
+            proc.wait()
+    return None if stopped else code
 
 
 def execute(args):
@@ -115,9 +202,12 @@ def execute(args):
     copy = resolve_repo(root, args.repo)
     name = args.repo
     repo = testenv.repo_of(name)
-    cwd = (copy / args.folder).resolve()
-    if not cwd.is_dir() or (cwd != copy and copy not in cwd.parents):
+    folder = testenv.relative_folder(copy, args.folder)
+    cwd = copy / folder
+    if not cwd.is_dir():
         raise ItmError("%s is not a folder inside %s." % (args.folder, name))
+    if not 1 <= args.timeout <= 86400:
+        raise ItmError("--timeout goes from 1 to 86400 seconds.")
     variables = testenv.read(root, repo)
     if variables is None:
         raise ItmError("%s is missing: without the test environment of %s, its tests that need a database or a "
@@ -128,7 +218,7 @@ def execute(args):
     if n:
         info("against instance %d of %s" % (n, name))
     sys.stdout.flush()
-    reason = testenv.serial_reason(root, repo, args.folder, command)
+    reason = testenv.serial_reason(root, repo, folder, command)
     with testenv.whole_suite_lock(root, repo, [reason], "itm test", args.wait), \
             testenv.suite_lock(root, repo, n, "itm test", args.wait):
         return _run_and_summarize(root, args, cwd, name, command, variables)
@@ -145,9 +235,12 @@ def _run_and_summarize(root, args, cwd, name, command, variables):
             print(line, flush=True)
 
     try:
-        code = run(cwd, command, variables, write)
+        code = run(cwd, command, variables, write, args.timeout)
     finally:
         handle.close()
+    if code is None:
+        info("Stopped: it took more than %d s (--timeout)." % args.timeout)
+        code = 124
     if not args.full:
         summary(code, lines)
     info("Whole output: %s" % path)

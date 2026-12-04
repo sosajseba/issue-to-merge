@@ -16,17 +16,24 @@ ports win over the default ones.
 Locks (locks.py), so that two runs do not step on each other's data:
 
   suite         one test run at a time per instance: the lock of the repo
-                for the default environment, <repo>-instance<N> for an
+                for the default environment, <repo>@instance<N> for an
                 instance. Two worktrees with different instances run at once.
-  suite-whole   a whole suite of a folder listed in catalog/serial-suites.tsv
+  wholesuite    a whole suite of a folder listed in catalog/serial-suites.tsv
                 runs one at a time per repo, even across instances: what an
                 instance does not isolate (roles of a database server, a
                 global queue) still collides there. The row says why.
 
 A whole suite is a command that runs in the listed folder, inside it or above
 it, and is not a single-test filter: `go test -run`, `pytest -k` or a pytest
-node id (`path::test`), `jest`/`vitest` with `-t` or `--testNamePattern`.
-Anything else counts as the whole suite: the check fails closed.
+node id (`path::test`, not the value of --deselect or --ignore),
+`jest`/`vitest` with `-t` or `--testNamePattern`. A filter that matches
+everything (empty, ".", ".*") is none, and a line with a command inside
+another (backticks, $(...)) cannot be read. Anything else counts as the
+whole suite: the check fails closed.
+
+Values of the test environment are hidden in what is shown: those long
+enough to be a secret, and those of a sensitive name (PASSWORD, TOKEN, KEY...)
+whatever their length.
 """
 import os
 import re
@@ -39,6 +46,12 @@ from .config import STATE_DIR
 from .repos import REPO_NAME_RE, WORKTREE_NAME_RE
 
 SERIAL_SUITES = "catalog/serial-suites.tsv"
+# A variable with one of these in its name is hidden whatever the length of
+# its value (from MIN_SENSITIVE characters): a short password is still one.
+SENSITIVE_NAME = re.compile(r"PASS|PWD|SECRET|TOKEN|KEY|CREDENTIAL|AUTH|PRIVATE", re.IGNORECASE)
+MIN_SENSITIVE = 3
+# Locks of a whole suite: a kind no repo name can collide with.
+WHOLE_KIND = "wholesuite"
 _LINE = re.compile(r"^(?:export\s+)?(?P<key>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?P<value>.*)$")
 # What separates one command from another in a shell line, outside quotes.
 _SEPARATORS = "();<>|&"
@@ -74,6 +87,11 @@ def read(root, repo):
     return values
 
 
+def always_hidden(variables):
+    """The values hidden whatever their length: those of a sensitive name."""
+    return [v for k, v in (variables or {}).items() if SENSITIVE_NAME.search(k) and len(v) >= MIN_SENSITIVE]
+
+
 # --- the instance of a copy -------------------------------------------------
 
 def repo_of(name):
@@ -99,8 +117,9 @@ def with_instance(root, copy_dir, name, variables, requested=None):
 
 
 def suite_lock_name(repo, n):
-    """The name of the suite lock: one per instance."""
-    return repo if not n else "%s-instance%d" % (repo, n)
+    """The name of the suite lock: one per instance. "@instance" cannot be a
+    repo name nor a worktree (<repo>@<digits>): no collision."""
+    return repo if not n else "%s@instance%d" % (repo, n)
 
 
 def suite_lock(root, repo, n, what, wait=0):
@@ -163,19 +182,47 @@ def _segments(command):
     return [words for words in segments + [current] if words]
 
 
+# A filter that matches everything is no filter.
+_MATCHES_ALL = ("", ".", ".*", "^.*$", "*")
+# pytest options whose value is a path or a node id, not a selection.
+_PYTEST_VALUE_OPTIONS = ("--deselect", "--ignore", "--ignore-glob", "--rootdir", "-c", "-p", "--confcutdir",
+                         "--basetemp", "-o", "--override-ini")
+
+
+def _option_value(words, names):
+    """The values given to any of the options `names` (-o v, -o=v)."""
+    values = []
+    for i, w in enumerate(words):
+        for name in names:
+            if w == name and i + 1 < len(words):
+                values.append(words[i + 1])
+            elif w.startswith(name + "="):
+                values.append(w[len(name) + 1:])
+    return values
+
+
+def _real(values):
+    return bool(values) and all(v.strip() not in _MATCHES_ALL for v in values)
+
+
 def _filters(words):
-    """True if these words are one test runner with a single-test filter."""
+    """True if these words are one test runner with a single-test filter that
+    does not match everything."""
     names = [os.path.basename(w.replace("\\", "/")).lower() for w in words]
     for i, name in enumerate(names):
         rest = words[i + 1:]
         if name in ("go", "go.exe") and names[i + 1:i + 2] == ["test"]:
-            return any(w in ("-run", "--run", "-test.run") or w.startswith(("-run=", "--run=", "-test.run="))
-                       for w in rest)
+            return _real(_option_value(rest, ("-run", "--run", "-test.run")))
         if name in ("pytest", "py.test") or (name == "-m" and names[i + 1:i + 2] == ["pytest"]):
-            return any(w == "-k" or w.startswith("-k") or "::" in w for w in rest)
+            if name == "-m":
+                rest = rest[1:]
+            keywords = _option_value(rest, ("-k",)) + [w[2:] for w in rest if w.startswith("-k") and len(w) > 2
+                                                       and not w.startswith("-k=")]
+            nodes = [w for j, w in enumerate(rest) if "::" in w and not w.startswith("-")
+                     and not (j and rest[j - 1] in _PYTEST_VALUE_OPTIONS)]
+            return _real(keywords) or bool(nodes)
         if name in ("jest", "vitest"):
-            return any(w in ("-t", "--testNamePattern") or w.startswith(("-t=", "--testNamePattern="))
-                       for w in rest)
+            return _real(_option_value(rest, ("-t", "--testNamePattern")))
     return False
 
 
@@ -184,19 +231,34 @@ def single_test(command):
     test runner with a single-test filter. Anything else, or a line that
     cannot be read, is a whole suite."""
     line = command if isinstance(command, str) else " ".join(shlex.quote(w) for w in command)
+    if isinstance(command, str) and ("`" in line or "$(" in line):
+        return False  # a command inside another one: it cannot be read
     segments = _segments(line)
     return bool(segments) and all(_filters(words) for words in segments)
 
 
+def relative_folder(copy, folder):
+    """The folder where a command runs, relative to the copy, as it really
+    is: resolved (links, ..) and inside the copy, or ItmError."""
+    copy = Path(os.path.realpath(str(copy)))
+    target = Path(os.path.realpath(str(copy / folder)))
+    if target != copy and copy not in target.parents:
+        raise ItmError("%s is not a folder inside %s." % (folder, copy.name))
+    return target.relative_to(copy).as_posix() if target != copy else "."
+
+
 def serial_reason(root, repo, folder, command):
     """The reason, if the command runs the whole suite of a listed folder of
-    the repo (in that folder, inside it or above it); otherwise None."""
+    the repo (in that folder, inside it or above it); otherwise None.
+    `folder` is relative to the copy and already resolved (relative_folder);
+    the comparison does not tell case apart, as the file system of Windows
+    and macOS does not."""
     rows = load_serial(root).get(repo)
     if not rows or single_test(command):
         return None
-    here = _parts(folder)
+    here = tuple(p.lower() for p in _parts(folder))
     for listed, reason in rows:
-        mark = _parts(listed)
+        mark = tuple(p.lower() for p in _parts(listed))
         short = min(len(here), len(mark))
         if here[:short] == mark[:short]:
             return reason
@@ -217,4 +279,4 @@ def whole_suite_lock(root, repo, reasons, what, wait=0):
     reasons = [r for r in reasons if r]
     if not reasons:
         return _Nothing()
-    return locks.take(root, repo, "suite-whole", what=what, reason=reasons[0], wait=wait)
+    return locks.take(root, repo, WHOLE_KIND, what=what, reason=reasons[0], wait=wait)

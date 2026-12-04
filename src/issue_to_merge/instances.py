@@ -238,21 +238,22 @@ def _secrets(values):
     return found
 
 
-def hide(text, values):
+def hide(text, values, always=()):
     """The text without the values of an instance: the long ones, and the
-    password of a URL even if it shows alone."""
-    for value in sorted(_secrets(values), key=len, reverse=True):
+    password of a URL even if it shows alone. `always`: values hidden
+    whatever their length (those of a sensitive name: testenv.py)."""
+    for value in sorted(_secrets(values) | {v for v in always if v}, key=len, reverse=True):
         text = text.replace(value, "<hidden>")
     return text
 
 
-def redact(text, values=()):
+def redact(text, values=(), always=()):
     """What a script printed, fit to show: without the values of the instance
     (hide), and with every line that looks like a credential hidden (as in
     itm ci --log), including a URL with a password and a PEM block."""
     from .commands.ci import CREDENTIAL, PEM_BEGIN, PEM_END, SENSITIVE_ASSIGNMENT
     lines, in_pem = [], False
-    for line in hide(text, values).replace("\r", "").split("\n"):
+    for line in hide(text, values, always).replace("\r", "").split("\n"):
         starts = bool(PEM_BEGIN.search(line))
         secret = (in_pem or starts or bool(CREDENTIAL.search(line)) or bool(SENSITIVE_ASSIGNMENT.search(line))
                   or bool(URL_PASSWORD.search(line)))

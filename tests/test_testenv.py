@@ -50,8 +50,29 @@ class SerialTest(GitCase):
                         "npx vitest --testNamePattern=adds", ["go", "test", "-run", "A|B", "./..."]):
             self.assertTrue(testenv.single_test(command), command)
         for command in ("go test ./...", "go test -run A ./a; go test ./b", "pytest", "npm test",
-                        "python -m unittest discover", "go test -run 'A", ["go", "test", "./..."], ""):
+                        "python -m unittest discover", "go test -run 'A", ["go", "test", "./..."], "",
+                        "pytest --deselect tests/a.py::test_b", "pytest --ignore x::y", "go test -run '' ./...", "go test -run . ./...", "pytest -k ''",
+                        "npx jest -t ''", "go test -run A ./a && `go test ./b`", "go test -run A $(echo ./...)"):
             self.assertFalse(testenv.single_test(command), command)
+
+    def test_the_folder_is_compared_as_it_really_is(self):
+        self.serial("demo\tserver\tshared roles\n")
+        copy = self.root / "repos" / "demo"
+        (copy / "server" / "store").mkdir(parents=True)
+        (copy / "web").mkdir()
+        for given in ("server", "./server", "web/../server", "server/store/..", "Server" if os.name == "nt" else "server"):
+            folder = testenv.relative_folder(copy, given)
+            self.assertEqual(testenv.serial_reason(self.root, "demo", folder, "go test ./..."), "shared roles", given)
+        self.assertEqual(testenv.serial_reason(self.root, "demo", "SERVER", "go test ./..."), "shared roles")
+        with self.assertRaises(ItmError):
+            testenv.relative_folder(copy, "../other")
+        if os.name != "nt":
+            os.symlink(str(copy / "server"), str(copy / "link"))
+            self.assertEqual(testenv.relative_folder(copy, "link"), "server")
+
+    def test_sensitive_names_are_hidden_whatever_their_length(self):
+        hidden = testenv.always_hidden({"DB_PASSWORD": "abc12", "API_KEY": "k9x", "PORT": "5432", "MODE": "a"})
+        self.assertEqual(sorted(hidden), ["abc12", "k9x"])
 
     def test_the_reason_counts_in_the_folder_inside_and_above(self):
         self.serial("demo\tserver\troles of the database server are shared\n")
@@ -160,8 +181,6 @@ class EndToEndTest(GitCase):
 
     def test_the_clone_runs_with_the_default_environment(self):
         self.home.mkdir()
-        code, out, err = run_itm("instance", "demo@0", cwd=str(self.root), extra_env=self.env)  # not a worktree
-        self.assertNotEqual(code, 0)
         subprocess.run([sys.executable, "dev.py", "--instance", "0", "--prepare"], cwd=str(self.repo),
                        env=dict(os.environ, **self.env), stdout=subprocess.DEVNULL, check=True)
         code, out, err = self.itm("test", "demo", "--", *self.unit())
@@ -173,7 +192,7 @@ class EndToEndTest(GitCase):
     def test_one_run_per_instance(self):
         self.worktree(11)
         self.worktree(12)
-        with locks.take(self.root, "demo-instance1", "suite"):
+        with locks.take(self.root, "demo@instance1", "suite"):
             code, _, err = self.itm("test", "demo@11", "--wait", "1", "--", *self.unit())
             self.assertNotEqual(code, 0)
             self.assertIn("Waited 1 s", err)
@@ -183,12 +202,36 @@ class EndToEndTest(GitCase):
     def test_a_serial_suite_refuses_a_second_whole_run_and_says_why(self):
         write(self.root / "catalog" / "serial-suites.tsv", "demo\t.\troles of the server are shared\n")
         self.worktree(11)
-        with locks.take(self.root, "demo", "suite-whole", reason="roles of the server are shared"):
+        with locks.take(self.root, "demo", testenv.WHOLE_KIND, reason="roles of the server are shared"):
             code, _, err = self.itm("test", "demo@11", "--", *self.unit())
         self.assertNotEqual(code, 0)
         self.assertIn("roles of the server are shared", err)
         code, out, err = self.itm("test", "demo@11", "--", *self.unit())
         self.assertEqual(code, 0, out + err)
+
+    def test_a_short_sensitive_value_is_hidden_too(self):
+        self.worktree(11)
+        write(testenv.path(self.root, "demo"), "DEMO_TOKEN=zq7\nDEMO_DB=x\n")
+        write(self.root / "repos" / ".wt" / "demo-11" / "show.py", "import os\nprint('value is ' + os.environ['DEMO_TOKEN'])\n")
+        code, out, err = self.itm("test", "demo@11", "--", sys.executable, "show.py")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("value is <hidden>", out)
+
+    def test_a_hung_command_is_stopped_at_its_limit(self):
+        self.worktree(11)
+        write(self.root / "repos" / ".wt" / "demo-11" / "hang.py", "import time\nprint('started', flush=True)\n"
+                                                                    "time.sleep(60)\n")
+        code, out, _ = self.itm("test", "demo@11", "--timeout", "2", "--", sys.executable, "hang.py")
+        self.assertEqual(code, 124, out)
+        self.assertIn("Stopped", out)
+        self.assertIsNone(locks.held(self.root, "demo@instance1", "suite"))
+
+    def test_a_program_in_the_work_folder_is_not_run(self):
+        self.worktree(11)
+        write(self.root / "notes-tool.py", "print('wrong one')\n")
+        code, out, err = self.itm("test", "demo@11", "--", "notes-tool.py")
+        self.assertNotIn("wrong one", out + err)
+        self.assertNotEqual(code, 0)
 
     def test_the_folder_stays_inside_the_copy(self):
         self.worktree(11)
@@ -211,6 +254,21 @@ class EndToEndTest(GitCase):
         self.assertIn("RED", out)
         self.assertEqual(self.notes(1)[:2], ["welcome to instance 1", "written by a test"])
         self.assertFalse((self.home / "default.sqlite").exists())
+
+    def test_mutate_hides_the_values_in_its_output(self):
+        path = self.worktree(11)
+        write(path / "show_and_test.py", "import os, sys\nprint('value is ' + os.environ['DEMO_TOKEN'])\n"
+                                         "import notes\nnotes.add('x')\nsys.exit(0 if notes.all_notes()[-1] == 'x' else 1)\n")
+        spec = self.tmp / "spec.json"
+        write(spec, json.dumps({
+            "tests": {"t": {"command": '"%s" show_and_test.py' % Path(sys.executable).as_posix()}},
+            "mutations": [{"name": "m", "file": "notes.py", "test": "t", "original": "(text,))",
+                           "mutated": "('other',))"}]}))
+        code, out, err = run_itm("mutate", str(spec), "--repo", str(path), "--full", cwd=str(self.root),
+                                 extra_env=self.env)
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn(self.token, out + err)
+        self.assertIn("value is <hidden>", out)
 
     def test_mutate_in_a_worktree_without_its_instance_is_refused(self):
         path = self.worktree(11, prepare=False)

@@ -9,8 +9,8 @@ in use:
           second mutation run, or a commit, on it is refused.
   suite   while the tests of a repo run: two runs at once step on each
           other's data. It goes by the repo (or by its instance,
-          <repo>-instance<N>: testenv.py), not by the worktree.
-  suite-whole while a whole suite listed in catalog/serial-suites.tsv runs.
+          <repo>@instance<N>: testenv.py), not by the worktree.
+  wholesuite while a whole suite listed in catalog/serial-suites.tsv runs.
   instance while a reservation of an instance of the local environment of a
           repo is chosen and written (instances.py).
 
@@ -42,7 +42,7 @@ DESCRIPTIONS = {
     "suite": "the test suite of %s is running",
     "instance": "an instance of %s is being reserved",
     "instance-prepare": "the instance of %s is being prepared or removed",
-    "suite-whole": "a whole suite of %s that runs one at a time is running",
+    "wholesuite": "a whole suite of %s that runs one at a time is running",
 }
 PROCESS = re.compile(r"^process (\d+)")
 NAME_RE = re.compile(r"^[A-Za-z0-9_.@-]+$")
