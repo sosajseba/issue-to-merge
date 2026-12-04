@@ -1,0 +1,64 @@
+# AGENTS.md
+
+Instructions for any coding agent (and any person) working on this
+repository. `CLAUDE.md` only points here.
+
+## What this is
+
+issue-to-merge is a command line tool (`issue-to-merge`, short form `itm`)
+that gives coding agents a guarded delivery circuit: work branch, commit,
+push, pull request, CI and merge, with controls that fail closed. It is
+being ported, module by module, from a private workspace; each part arrives
+as one issue and one pull request.
+
+| Path | What is there |
+| --- | --- |
+| `src/issue_to_merge/cli.py` | Entry point: dispatches each command to its module |
+| `src/issue_to_merge/commands/` | One module per command |
+| `src/issue_to_merge/base.py` | Shared basics: `ItmError`, output encoding |
+| `tests/` | Unit and end-to-end tests (`unittest`) |
+| `.github/workflows/test.yml` | CI: Linux and Windows, Python 3.8 and the newest |
+
+## Rules for the code
+
+- **Python 3.8+ and the standard library only.** No runtime dependencies. No
+  syntax or library calls newer than 3.8 (`str.removeprefix`, `list[str]`,
+  `match`, `importlib.resources.files`...).
+- **One module per command** in `commands/`: its docstring is the long help,
+  `configure(parser)` adds the options and `execute(args)` returns the exit
+  code. Register it in `COMMANDS` in `cli.py`. Expected failures raise
+  `ItmError`; the CLI prints the message and exits with 1.
+- **Controls fail closed.** When a check cannot decide (a file it cannot read,
+  an answer it does not understand), it refuses; it never lets the operation
+  through.
+- **git always with its arguments as a list**, never through a shell.
+- **English** in code, messages, help and docs. `README.es.md` is the
+  Spanish translation of `README.md`: change both together.
+- **Credentials are never shown, copied, passed as arguments or written to a
+  file**, not even in tests: tests use fake tokens and fake servers.
+
+## Tests
+
+```sh
+PYTHONPATH=src python -m unittest discover -s tests -t . -v
+```
+
+(On Windows PowerShell: `$env:PYTHONPATH="src"; python -m unittest discover -s tests -t . -v`.)
+
+- Every change comes with its tests, and a test that is meant to catch a bug
+  must fail without the fix.
+- **Neutral fixtures:** no real people, organizations, repositories, e-mails
+  or local paths. Use `example.invalid`, `octo-org/demo` and temporary
+  folders.
+- Tests never reach the network and never touch a real repository: they build
+  disposable repos, remotes and servers in a temporary folder.
+- Code that only exists on Windows is tested on Windows: the CI runs both.
+
+## Branches and pull requests
+
+- Never commit to `main`. Work on `feature/<slug>` or `fix/<slug>`, and every
+  change reaches `main` through a pull request with a green CI.
+- One issue, one pull request. The pull request says `Closes #<n>`.
+- Changes to `.github/` are reviewed and merged by a maintainer.
+- The CI only runs on GitHub-hosted runners. This repository is public: never
+  add a self-hosted runner.
