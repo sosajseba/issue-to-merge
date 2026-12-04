@@ -15,7 +15,11 @@ as one issue and one pull request.
 | --- | --- |
 | `src/issue_to_merge/cli.py` | Entry point: dispatches each command to its module |
 | `src/issue_to_merge/commands/` | One module per command |
-| `src/issue_to_merge/base.py` | Shared basics: `ItmError`, output encoding |
+| `src/issue_to_merge/base.py` | Shared basics: `ItmError`, output encoding, reading a text (`read_text`) |
+| `src/issue_to_merge/config.py` | The work folder (`itm.env` marks it) and its configuration (`itm.env`, `.itm/config.env`) |
+| `src/issue_to_merge/policy.py` | The content policy: credentials, local paths, leak phrases and agent configuration paths; profiles per repo |
+| `src/issue_to_merge/mask.py` | The allow-list mask of configuration files, Terraform state and outputs |
+| `src/issue_to_merge/credstore.py` | The credential store: Windows Credential Manager, `systemd-creds --user` on Linux |
 | `tests/` | Unit and end-to-end tests (`unittest`) |
 | `.github/workflows/test.yml` | CI: Linux and Windows, Python 3.8 and the newest (3.8 on Linux, in a container) |
 

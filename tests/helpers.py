@@ -7,12 +7,24 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
 
 
-def run_itm(*args, cwd=None):
-    """Run `python -m issue_to_merge <args>` and return (code, stdout, stderr)."""
+def run_itm(*args, cwd=None, stdin=None):
+    """Run `python -m issue_to_merge <args>` and return (code, stdout, stderr).
+    `stdin` (bytes) is the standard input; without it, the input is closed."""
     env = dict(os.environ)
     env["PYTHONPATH"] = SRC + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     proc = subprocess.run(
         [sys.executable, "-m", "issue_to_merge"] + list(args),
         cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        **({"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL})
     )
     return proc.returncode, proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
+
+
+def write(path, content):
+    """Write a text file with LF line endings (text mode on Windows would
+    write CRLF), creating its folders."""
+    folder = os.path.dirname(str(path))
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    with open(str(path), "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(content)

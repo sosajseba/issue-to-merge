@@ -12,8 +12,9 @@ and the merge, done with the same guarantees every time, no matter which agent
 in git hooks and in a command line tool, not in a prompt: the tool decides
 whether the next step is allowed, not the model.
 
-> **Status: under construction.** This is the skeleton of the first version:
-> the package, `itm init` and the CI. The commands below are being ported, one
+> **Status: under construction.** The first version has the package,
+> `itm init`, `itm show-config`, the policy engine, the masking, the credential
+> store and the CI. The rest of the commands below are being ported, one
 > pull request at a time, from a private workspace that has shipped a real
 > product with agents every day. See the [roadmap](#roadmap).
 
