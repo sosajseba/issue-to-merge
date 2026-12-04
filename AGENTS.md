@@ -26,6 +26,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/hooks.py` | The git hooks: the controls, the profile by real location, and the scripts `itm hooks` writes in `.itm/hooks/` |
 | `src/issue_to_merge/locks.py` | Locks between sessions in `.itm/locks/`, with stale ones detected |
 | `src/issue_to_merge/cleanup.py` | Cleanup of merged work branches, local and remote, and of their worktrees |
+| `src/issue_to_merge/catalog.py` | The catalog of repos of the work folder (`catalog/repos.tsv`) |
 | `src/issue_to_merge/rules/` | The base rules that ship with the package (`AGENTS.md` and `flows/`): `itm init` copies them to `.itm/rules/` of the work folder |
 | `tests/` | Unit and end-to-end tests (`unittest`) |
 | `.github/workflows/test.yml` | CI: Linux and Windows, Python 3.8 and the newest (3.8 on Linux, in a container) |

@@ -80,7 +80,11 @@ does not pass unmutated.
 
 Only one itm mutate runs at a time on a repository (or worktree): a second
 one is refused, and a lock left by a process that no longer exists is
-reported with the file to delete.
+reported with the file to delete. In a repo of a work folder the lock is the
+shared one of .itm/locks/ (mutate-<repo>.lock, or mutate-<repo>@<n>.lock for
+a worktree): meanwhile itm commit refuses that repo, and the cleanup keeps
+its worktree. Outside a work folder it lives in the git folder of the copy
+(itm/locks/).
 
 With every mutation red, the run is recorded for itm merge (in the git
 configuration of the branch, branch.<name>.itmmutated = the commit) only if
@@ -99,6 +103,7 @@ import sys
 import tempfile
 import time
 
+from .. import config, locks, repos
 from ..base import ItmError, info, warn
 
 LIMIT = 300
@@ -204,72 +209,29 @@ def _record(root):
 
 # --- the lock: one itm mutate at a time per working copy
 
-def process_alive(pid):
-    """True if the process exists. On Windows os.kill with signal 0 would
-    terminate it: OpenProcess is asked instead."""
-    if os.name == "nt":
-        import ctypes
-        kernel = ctypes.windll.kernel32
-        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            return kernel.GetLastError() == 5  # no right to look at it, but it exists
-        code = ctypes.c_ulong()
-        read = kernel.GetExitCodeProcess(handle, ctypes.byref(code))
-        kernel.CloseHandle(handle)
-        return bool(read) and code.value == 259  # STILL_ACTIVE
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    return True
+# The name of the lock of a working copy outside any work folder: its lock
+# lives in its own git folder.
+OUTSIDE_NAME = "repo"
 
 
-class Lock:
-    """An exclusive file in the git folder of the working copy. Taken with
-    O_EXCL, so two runs cannot both get it; released on exit, also after an
-    error. A lock that is already there refuses, and says whether its process
-    is still alive and which file to delete if it is not."""
+def lock_place(root, folder):
+    """(work folder, name, where) of the mutate lock of the working copy
+    `root`, whose git folder is `folder`. A repo of a work folder (repos/<repo>
+    or the worktree <repo>@<n>) shares the lock of the work folder, in
+    .itm/locks/: while it is held, itm commit refuses that repo and the
+    cleanup keeps its worktree. Any other repo takes it in its git folder."""
+    work = config.find_root(root)
+    if work is not None and repos.child_of(work, root):
+        return work, repos.display_name(work, root), None
+    return None, OUTSIDE_NAME, os.path.join(folder, "itm", "locks")
 
-    def __init__(self, folder):
-        self.path = os.path.join(folder, "itm-mutate.lock")
-        self.taken = False
 
-    def __enter__(self):
-        try:
-            fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            raise ItmError(self._refusal())
-        except OSError as error:
-            raise ItmError("The lock %s could not be created: %s." % (self.path, error.strerror or error))
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write("process %d, since %s\n" % (os.getpid(), time.strftime("%Y-%m-%d %H:%M:%S")))
-        self.taken = True
-        return self
-
-    def __exit__(self, *exc):
-        if self.taken:
-            try:
-                os.unlink(self.path)
-            except OSError:
-                pass
-            self.taken = False
-        return False
-
-    def _refusal(self):
-        try:
-            with open(self.path, encoding="utf-8") as handle:
-                text = handle.read().strip()
-        except OSError:
-            text = ""
-        match = re.match(r"process (\d+)", text)
-        if match and process_alive(int(match.group(1))):
-            return ("Another itm mutate is running on this repository (%s): wait for it to finish." % text)
-        return ("A lock of itm mutate was left by a process that no longer exists (%s). If no other run is "
-                "going on, delete %s and run again." % (text or "it does not say which", self.path))
+def lock(root, folder):
+    """The mutate lock of the working copy: a second run is refused, and a
+    lock left by a process that no longer exists is reported with the file
+    to delete (locks.py)."""
+    work, name, where = lock_place(root, folder)
+    return locks.take(work, name, "mutate", what="another itm mutate", where=where)
 
 
 # --- the output file
@@ -619,7 +581,7 @@ def execute(args):
     if warning:
         warn(warning)
     results = []
-    with Lock(folder):
+    with lock(root, folder):
         path, handle = new_output(os.path.join(folder, "itm", "outputs"))
 
         def save(title, output):

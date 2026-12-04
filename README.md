@@ -16,7 +16,9 @@ whether the next step is allowed, not the model.
 > `itm init`, the base rules, `itm show-config`, the policy engine, the
 > masking, the credential store, the git hooks (`itm hooks`), the git and
 > GitHub clients, locks, branch cleanup, the extras (`itm mutate`,
-> `itm local`, `itm pdf`, `itm terraform-state`, `itm usage`) and the CI. The
+> `itm local`, `itm pdf`, `itm terraform-state`, `itm usage`), the git side of
+> the circuit (`itm catalog`, `itm clone`, `itm branch`, `itm commit`,
+> `itm push`, `itm sync-main`, `itm update-repos`, `itm audit`) and the CI. The
 > rest of the commands below
 > are being ported, one
 > pull request at a time, from a private workspace that has shipped a real
@@ -84,8 +86,8 @@ First version, without the autopilot:
 
 1. **Base library (done):** policy engine, masking, credential store, git hooks, git
    and GitHub clients, locks and cleanup.
-2. **The circuit:** branch, commit, push, CI, merge, sync with main, review,
-   issue, comment, read and API.
+2. **The circuit:** branch, commit, push, sync with main, update and audit
+   (done); CI, merge, review, issue, comment, read and API.
 3. **Extras:** mutation checks, local HTTP, PDF text, Terraform state and
    token usage (done); page load measurement (with Playwright), doctor, setup
    and credentials.

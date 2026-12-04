@@ -18,7 +18,7 @@ import shutil
 from pathlib import Path
 
 from . import gitutil as git
-from .base import ItmError
+from .base import ItmError, info
 from .config import STATE_DIR, require_config
 from .policy import Checks, checks_for_profile, load_profiles
 
@@ -35,6 +35,8 @@ NATIVE_HOOKS_KEY = "itm.nativeHooksPath"
 WORKTREE_NAME_RE = re.compile(r"^(?P<repo>[A-Za-z0-9_.-]+)@(?P<n>[0-9]+)$")
 WORKTREE_DIR_RE = re.compile(r"^(?P<repo>[A-Za-z0-9_.-]+)-(?P<n>[0-9]+)$")
 REPO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+# A work branch whose slug starts with an issue number: fix/12-short-name.
+ISSUE_BRANCH_RE = re.compile(r"^(feature|fix|hotfix)/(?P<n>[0-9]+)-\S+$")
 
 
 def repos_dir(root):
@@ -135,6 +137,17 @@ def display_name(root, repo_dir):
     return Path(repo_dir).name
 
 
+def issue_number(branch):
+    """The issue number the slug of the branch starts with (fix/12-x gives
+    "12"), or None."""
+    m = ISSUE_BRANCH_RE.match(branch or "")
+    return m.group("n") if m else None
+
+
+def worktree_dir(root, repo, n):
+    return worktrees_dir(root) / ("%s-%s" % (repo, n))
+
+
 def worktrees(repo_dir):
     """The worktrees of a repo according to git, without the main one: dicts
     with path, branch (None if detached) and prunable (its folder is gone)."""
@@ -175,7 +188,10 @@ def resolve_repo(root, name):
     else:
         raise ItmError("%r is not a repo name: use the name of a folder in %s, or <repo>@<n>." % (name, REPOS))
     if not folder.is_dir():
-        raise ItmError("There is no repo %s in %s." % (name, folder.parent))
+        if m:
+            raise ItmError("There is no worktree %s (%s). It is created with itm branch %s --branch fix/%s-<slug> "
+                           "--task ... --worktree." % (name, folder, m.group("repo"), m.group("n")))
+        raise ItmError("There is no repo %s in %s. Clone it with itm clone %s." % (name, folder.parent, name))
     top = git.out(["-C", folder, "rev-parse", "--show-toplevel"])
     if not top or not same_path(top, folder):
         raise ItmError("%s is not the top of a git repository." % folder)
@@ -218,6 +234,29 @@ def identity_state(repo_dir, cfg):
         if name != cfg.git_name:
             return 'user.name="%s"' % (name or "<empty>")
     return "ok"
+
+
+def ensure_repo_config(root, repo_dir, cfg):
+    """Put identity, hooks and SSH in order, and say what changed. The
+    commands that operate a repo call it, so a husky that rewrote
+    core.hooksPath is fixed on the next use. The hooks are written first if
+    they are missing: core.hooksPath never points to an empty folder."""
+    from .hooks import hooks_written, write_hooks
+    require_config(cfg)
+    name = display_name(root, repo_dir)
+    if not hooks_written(root):
+        write_hooks(root)
+    state = identity_state(repo_dir, cfg)
+    if state != "ok":
+        apply_identity(repo_dir, cfg)
+        info("Identity applied in %s (it was: %s)." % (name, state))
+    state = hooks_state(root, repo_dir)
+    if state != "ok":
+        install_hooks(root, repo_dir)
+        info("issue-to-merge hooks turned on in %s (it was: %s)." % (name, state))
+    if ssh_state(repo_dir, cfg) == "missing":
+        apply_ssh(repo_dir, cfg)
+        info("SSH with the agent set in %s." % name)
 
 
 def apply_identity(repo_dir, cfg):
@@ -312,3 +351,70 @@ def tracked_changes(repo_dir):
     a branch switch does not overwrite those (git refuses if one collides), so
     they do not count as uncommitted changes."""
     return git.out(["-C", repo_dir, "status", "--porcelain", "--untracked-files=no"])
+
+
+def default_branch(repo_dir):
+    """The default branch of the remote: origin/HEAD or, if the clone does not
+    know it, main or master. None if the remote has no branches yet."""
+    head = git.out(["-C", repo_dir, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
+    if head and git.ok(["-C", repo_dir, "show-ref", "--verify", "--quiet", "refs/remotes/" + head]):
+        return head[len("origin/"):] if head.startswith("origin/") else head
+    for candidate in ("main", "master"):
+        if git.ok(["-C", repo_dir, "show-ref", "--verify", "--quiet", "refs/remotes/origin/" + candidate]):
+            return candidate
+    return None
+
+
+def require_default_branch(repo_dir):
+    """The branch a work branch comes from and its pull request goes back
+    to, or ItmError if the remote has none."""
+    base = default_branch(repo_dir)
+    if not base:
+        raise ItmError("%s has no default branch on origin (no origin/HEAD, main or master). A new repo is started "
+                       "by pushing main (flows/branches.md, \"An empty repo\")." % Path(repo_dir).name)
+    return base
+
+
+def flow_summary(repo_dir):
+    base = default_branch(repo_dir)
+    if base:
+        return "work branches from %s, pull requests to %s" % (base, base)
+    return "remote without branches yet (started by pushing main)"
+
+
+def current_branch(repo_dir):
+    branch = git.out(["-C", repo_dir, "symbolic-ref", "--quiet", "--short", "HEAD"])
+    if not branch:
+        raise ItmError("%s is not on a local branch (detached HEAD)." % repo_dir)
+    return branch
+
+
+def require_work_branch(repo_dir):
+    """The current branch, if it is a work branch; otherwise ItmError."""
+    branch = current_branch(repo_dir)
+    if branch_is_protected(branch):
+        raise ItmError("Nothing is committed or pushed on %s. Use a work branch feature/*, fix/* or hotfix/* "
+                       "(itm branch)." % branch)
+    if not branch_is_allowed_work(branch):
+        raise ItmError("%s is not an allowed work branch: use feature/*, fix/* or hotfix/*." % branch)
+    return branch
+
+
+def untracked_files(repo_dir):
+    """The untracked files (not the ignored ones)."""
+    listing = git.out(["-C", repo_dir, "ls-files", "--others", "--exclude-standard"])
+    if listing is None:
+        raise ItmError("The untracked files of %s could not be listed." % repo_dir)
+    return [line for line in listing.splitlines() if line]
+
+
+def require_clean(repo_dir, allow_untracked=False):
+    """Refuse if there are uncommitted changes (or the state cannot be
+    read). With allow_untracked, untracked files do not count."""
+    if allow_untracked:
+        dirty = tracked_changes(repo_dir)
+    else:
+        dirty = git.out(["-C", repo_dir, "status", "--porcelain"])
+    if dirty is None or dirty:
+        raise ItmError("%s has uncommitted changes (or its state could not be read). Leave it clean first."
+                       % repo_dir)
