@@ -16,9 +16,10 @@ whether the next step is allowed, not the model.
 > `itm init`, the base rules, `itm show-config`, the policy engine, the
 > masking, the credential store, the git hooks (`itm hooks`), the git and
 > GitHub clients, locks, branch cleanup, the extras (`itm mutate`,
-> `itm local`, `itm pdf`, `itm terraform-state`, `itm usage`), the git side of
-> the circuit (`itm catalog`, `itm clone`, `itm branch`, `itm commit`,
-> `itm push`, `itm sync-main`, `itm update-repos`, `itm audit`) and the CI. The
+> `itm local`, `itm pdf`, `itm terraform-state`, `itm usage`, `itm measure`),
+> `itm setup`, `itm credentials`, `itm doctor`, the git side of the circuit
+> (`itm catalog`, `itm clone`, `itm branch`, `itm commit`, `itm push`,
+> `itm sync-main`, `itm update-repos`, `itm audit`) and the CI. The
 > rest of the commands below
 > are being ported, one
 > pull request at a time, from a private workspace that has shipped a real
@@ -65,6 +66,9 @@ You get two commands: `issue-to-merge` and its short form, `itm`.
 ```sh
 itm init my-work
 cd my-work
+itm setup                          # your git identity and GitHub account
+itm credentials set github-pat     # in your own terminal, never from an agent
+itm doctor                         # the state of everything, without network
 ```
 
 `itm init` creates your **work folder**: the place where you and your agents
@@ -89,8 +93,8 @@ First version, without the autopilot:
 2. **The circuit:** branch, commit, push, sync with main, update and audit
    (done); CI, merge, review, issue, comment, read and API.
 3. **Extras:** mutation checks, local HTTP, PDF text, Terraform state and
-   token usage (done); page load measurement (with Playwright), doctor, setup
-   and credentials.
+   token usage, page load measurement (with Playwright), doctor, setup and
+   credentials (done).
 4. **Base rules (done):** the generic `AGENTS.md` and the flows that agents
    follow, in `.itm/rules/` of every work folder.
 
