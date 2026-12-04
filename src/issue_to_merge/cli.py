@@ -1,0 +1,75 @@
+"""Entry point of issue-to-merge (and itm): dispatches each command to its
+module in commands/.
+
+Each module in commands/ has a docstring (the long help), configure(parser)
+for its options and execute(args), which returns the exit code. Only the
+module of the requested command is imported, so every command starts fast.
+"""
+import argparse
+import importlib
+import os
+import sys
+
+from . import __version__
+from .base import ItmError, prepare_output
+
+# name: (module, one-line help). The order is the one of --help.
+COMMANDS = {
+    "init": ("init", "create a work folder: local rules, catalog, knowledge and journal"),
+}
+
+
+def _prog():
+    name = os.path.basename(sys.argv[0]) if sys.argv and sys.argv[0] else ""
+    name = os.path.splitext(name)[0]
+    return name if name in ("itm", "issue-to-merge") else "itm"
+
+
+def _usage(prog):
+    lines = ["Usage: %s <command> [options]   (%s <command> --help for details)" % (prog, prog),
+             "", "Commands:"]
+    width = max(len(name) for name in COMMANDS)
+    for name, (_, summary) in COMMANDS.items():
+        lines.append("  %s  %s" % (name.ljust(width), summary))
+    lines += ["", "Options:", "  --version  print the version and exit"]
+    return "\n".join(lines)
+
+
+def main(argv):
+    prepare_output()
+    prog = _prog()
+
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(_usage(prog))
+        return 0 if argv else 1
+    if argv[0] == "--version":
+        print("issue-to-merge %s" % __version__)
+        return 0
+
+    name = argv[0]
+    if name not in COMMANDS:
+        print("Error: unknown command: %s\n" % name, file=sys.stderr)
+        print(_usage(prog), file=sys.stderr)
+        return 1
+
+    module = importlib.import_module(".commands." + COMMANDS[name][0], __package__)
+    parser = argparse.ArgumentParser(
+        prog="%s %s" % (prog, name),
+        description=module.__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    module.configure(parser)
+    args = parser.parse_args(argv[1:])
+    try:
+        return module.execute(args)
+    except ItmError as error:
+        print("Error: %s" % error, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Interrupted.", file=sys.stderr)
+        return 130
+
+
+def run():
+    """Console script entry point (issue-to-merge, itm)."""
+    sys.exit(main(sys.argv[1:]))

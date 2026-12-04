@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "issue-to-merge"
+dynamic = ["version"]
+description = "Guarded delivery for coding agents: from an issue to a merged pull request, with controls that fail closed."
+readme = "README.md"
+requires-python = ">=3.8"
+authors = [{ name = "Juan Sosa" }]
+keywords = ["agents", "ai", "git", "github", "pull-request", "ci", "hooks"]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/sosajseba/issue-to-merge"
+Issues = "https://github.com/sosajseba/issue-to-merge/issues"
+
+[project.scripts]
+issue-to-merge = "issue_to_merge.cli:run"
+itm = "issue_to_merge.cli:run"
+
+[tool.setuptools.dynamic]
+version = { attr = "issue_to_merge.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
