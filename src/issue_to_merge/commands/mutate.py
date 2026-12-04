@@ -86,6 +86,16 @@ a worktree): meanwhile itm commit refuses that repo, and the cleanup keeps
 its worktree. Outside a work folder it lives in the git folder of the copy
 (itm/locks/).
 
+In a repo of a work folder the tests run with its test environment, as with
+itm test: the variables of .itm/test-env/<repo>.env (if it has one) and, in a
+worktree of a repo declared in catalog/instances.tsv, those of its instance
+on top (--instance N must be its own; a worktree without one is refused).
+The values never show: they are hidden in the output. Meanwhile it holds the
+suite lock of that instance and, if a test of the spec is the whole suite of
+a folder of catalog/serial-suites.tsv, the suite-whole lock of the repo: if
+another run holds them it is refused, and with --wait [SECONDS] (half an
+hour without a number) it waits.
+
 With every mutation red, the run is recorded for itm merge (in the git
 configuration of the branch, branch.<name>.itmmutated = the commit) only if
 everything is committed on a branch: otherwise what was tested is no commit.
@@ -103,7 +113,9 @@ import sys
 import tempfile
 import time
 
-from .. import config, locks, repos
+from pathlib import Path
+
+from .. import config, instances, locks, repos, testenv
 from ..base import ItmError, info, warn
 
 LIMIT = 300
@@ -144,6 +156,12 @@ def configure(parser):
                         help="seconds per test before calling it hung (default %d)" % LIMIT)
     parser.add_argument("--full", action="store_true",
                         help="also show the whole output of every run, besides saving it to the file")
+    parser.add_argument("--instance", type=instances.number,
+                        help="run the tests against that instance of the local environment (1 to 9; without it, "
+                             "the copy's own)")
+    parser.add_argument("--wait", nargs="?", type=locks.wait_seconds, const=locks.DEFAULT_WAIT, default=0,
+                        metavar="SECONDS", help="with the suite held by another run, wait for it up to that limit "
+                                                "(without a number, %d)" % locks.DEFAULT_WAIT)
 
 
 # --- git, always with a list of arguments
@@ -232,6 +250,57 @@ def lock(root, folder):
     to delete (locks.py)."""
     work, name, where = lock_place(root, folder)
     return locks.take(work, name, "mutate", what="another itm mutate", where=where)
+
+
+# --- the test environment and the instance
+
+class _Both:
+    """Two context managers, the first taken first and released last."""
+
+    def __init__(self, first, second):
+        self.first, self.second = first, second
+
+    def __enter__(self):
+        self.first.__enter__()
+        try:
+            self.second.__enter__()
+        except BaseException:
+            self.first.__exit__(None, None, None)
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self.second.__exit__(*exc)
+        finally:
+            self.first.__exit__(*exc)
+        return False
+
+
+def environment(root, folder, spec, args):
+    """(variables, locks) of the run. In a repo of a work folder: its test
+    environment (.itm/test-env/<repo>.env, if it has one), with the copy's
+    instance on top, and the suite locks of itm test (testenv.py): one run of
+    tests at a time per instance, and a whole suite listed in
+    catalog/serial-suites.tsv one at a time per repo. Outside a work folder,
+    none: --instance is refused there."""
+    work, name, _ = lock_place(root, folder)
+    if work is None:
+        if args.instance is not None:
+            raise ItmError("--instance goes with a repo of a work folder: %s is not one." % root)
+        return {}, testenv.whole_suite_lock(None, None, [], "")
+    repo = testenv.repo_of(name)
+    variables = testenv.read(work, repo)
+    if variables is not None:
+        info("with the test environment of %s: %d variable(s)" % (repo, len(variables)))
+    variables, n = testenv.with_instance(work, Path(root), name, variables, args.instance)
+    if n:
+        info("against instance %d of %s" % (n, name))
+    used = {m.get("test") for m in spec.get("mutations") or []}
+    reasons = [testenv.serial_reason(work, repo, testenv.relative_folder(root, t.get("folder", ".")), t["command"])
+               for name_, t in spec["tests"].items() if name_ in used]
+    return variables, _Both(testenv.whole_suite_lock(work, repo, reasons, "itm mutate", args.wait),
+                            testenv.suite_lock(work, repo, n, "itm mutate", args.wait))
 
 
 # --- the output file
@@ -390,7 +459,7 @@ def _kill_tree(process):
             pass
 
 
-def run_test(cwd, command, limit):
+def run_test(cwd, command, limit, variables=None):
     """(exit code, output, hung). The command goes through the shell: it is a
     text of the spec, with whatever it needs (npx, go, variables).
 
@@ -403,22 +472,29 @@ def run_test(cwd, command, limit):
     extra = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     pyc = tempfile.mkdtemp(prefix="itm-mutate-pyc-")
     try:
-        env = dict(os.environ, PYTHONPYCACHEPREFIX=pyc)
+        env = dict(os.environ, **(variables or {}))
+        env["PYTHONPYCACHEPREFIX"] = pyc
         process = subprocess.Popen(command, cwd=cwd, shell=True, stdin=subprocess.DEVNULL, env=env,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **extra)
         try:
             output, _ = process.communicate(timeout=limit)
-            return process.returncode, output.decode("utf-8", "replace"), False
+            return process.returncode, _shown(output, variables), False
         except subprocess.TimeoutExpired:
             _kill_tree(process)
             output, _ = process.communicate()
-            return None, output.decode("utf-8", "replace"), True
+            return None, _shown(output, variables), True
         except KeyboardInterrupt:
             _kill_tree(process)
             process.communicate()
             raise
     finally:
         shutil.rmtree(pyc, ignore_errors=True)
+
+
+def _shown(output, variables):
+    """The output of a test without the values of its environment."""
+    return instances.redact(output.decode("utf-8", "replace"), list((variables or {}).values()),
+                            testenv.always_hidden(variables))
 
 
 def classify(code, output, hung, no_compile=None):
@@ -457,14 +533,14 @@ def _why(output):
     return lines
 
 
-def _baseline(root, spec, mutations, limit, show, full=False, save=None):
+def _baseline(root, spec, mutations, limit, show, full=False, save=None, variables=None):
     """Each test used by the mutations runs once unmutated, and it has to
     pass. One that does not would give RED to every mutation without proving
     anything: if one does not pass, nothing is mutated."""
     errors = []
     for name in dict.fromkeys(m["test"] for m in mutations):
         test = spec["tests"][name]
-        code, output, hung = run_test(_inside(root, test.get("folder", ".")), test["command"], limit)
+        code, output, hung = run_test(_inside(root, test.get("folder", ".")), test["command"], limit, variables)
         if save:
             save("unmutated: test %s" % name, output)
         if full:
@@ -481,7 +557,7 @@ def _baseline(root, spec, mutations, limit, show, full=False, save=None):
                        "does not come from the mutation.\n  " + "\n  ".join(errors))
 
 
-def _mutate(root, m, test, limit):
+def _mutate(root, m, test, limit, variables=None):
     path = m["path"]
     with open(path, "rb") as handle:
         original = handle.read()
@@ -494,7 +570,7 @@ def _mutate(root, m, test, limit):
     try:
         with open(path, "wb") as handle:
             handle.write(text.replace(m["original"], m["mutated"], 1).encode("utf-8"))
-        code, output, hung = run_test(_inside(root, test.get("folder", ".")), test["command"], limit)
+        code, output, hung = run_test(_inside(root, test.get("folder", ".")), test["command"], limit, variables)
     finally:
         with open(path, "wb") as handle:
             handle.write(original)
@@ -518,7 +594,7 @@ def _go_without_cache(spec, show):
     return dict(spec, tests=tests)
 
 
-def run(root, spec, limit=LIMIT, show=info, full=False, save=None):
+def run(root, spec, limit=LIMIT, show=info, full=False, save=None, variables=None):
     """Run the mutations of the spec on the root and return a list with the
     name, the state and the failure lines of each one. Before, each test runs
     once unmutated (_baseline). `save(title, output)` gets the whole output
@@ -526,7 +602,7 @@ def run(root, spec, limit=LIMIT, show=info, full=False, save=None):
     output also goes whole."""
     mutations = _prepare(root, spec)
     spec = _go_without_cache(spec, show)
-    _baseline(root, spec, [m for m in mutations if not m["no_change"]], limit, show, full, save)
+    _baseline(root, spec, [m for m in mutations if not m["no_change"]], limit, show, full, save, variables)
     results = []
     for m in mutations:
         if m["no_change"]:
@@ -535,7 +611,7 @@ def run(root, spec, limit=LIMIT, show=info, full=False, save=None):
             show("== %s: NO CHANGE (converted to the line ending of %s, the mutated text is equal to the "
                  "original; to change the line breaks, \"newlines\": \"%s\")" % (m["name"], m["file"], NEWLINES_AS_IS))
             continue
-        state, lines, output = _mutate(root, m, spec["tests"][m["test"]], limit)
+        state, lines, output = _mutate(root, m, spec["tests"][m["test"]], limit, variables)
         results.append({"name": m["name"], "state": state, "lines": lines})
         if save:
             save("%s: %s" % (m["name"], state), output)
@@ -580,8 +656,11 @@ def execute(args):
     warning = not_recorded_warning(root)
     if warning:
         warn(warning)
+    variables, suites = environment(root, folder, spec, args)
     results = []
-    with lock(root, folder):
+    # The suites first: waiting for them does not hold the mutate lock, which
+    # stops itm commit and the cleanup of this copy.
+    with suites, lock(root, folder):
         path, handle = new_output(os.path.join(folder, "itm", "outputs"))
 
         def save(title, output):
@@ -589,7 +668,7 @@ def execute(args):
             handle.flush()
 
         try:
-            results = run(root, spec, args.limit, full=args.full, save=save)
+            results = run(root, spec, args.limit, full=args.full, save=save, variables=variables)
         except KeyboardInterrupt:
             info("\nInterrupted. If a mutation was in progress, its file was restored.")
             return 130

@@ -65,6 +65,14 @@ Rules for the script:
   in the worktree, with the output in `.itm/outputs/`, and marks the
   reservation prepared. If preparing fails, the reservation stays and the
   next run prepares the same number.
+- `itm test <repo>@<n> -- <command>`: runs the tests with the test
+  environment of the repo (`.itm/test-env/<repo>.env`, written by the person)
+  and the variables of `--env` on top. One run of tests at a time per
+  instance; `itm mutate` does the same.
+- `catalog/serial-suites.tsv` (repo, folder, reason): a whole suite of that
+  folder runs one at a time per repo, even across instances, for what an
+  instance does not isolate. A single-test filter (`go test -run`,
+  `pytest -k` or `path::test`, `jest`/`vitest -t`) is not a whole suite.
 - `itm verify <repo>@<n> <path>`: brings the copy's app up if it is down
   (`--status`, `--up`), captures the page with the repo's Playwright (widths,
   themes, steps, accessibility) and brings it down at the end. Half up, or
@@ -88,7 +96,8 @@ Rules for the script:
 Whatever is shared by the whole server: roles or users of a database server,
 global queues, a process that only one copy can run. If two instances still
 collide there, the tests of that repo should name those things with the
-instance, or run one at a time.
+instance, or run one at a time: a row in `catalog/serial-suites.tsv`, with
+its reason, until the repo fixes it.
 
 ## An example
 

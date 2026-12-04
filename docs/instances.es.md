@@ -67,6 +67,14 @@ Reglas para el script:
   `--prepare` en el worktree, con la salida en `.itm/outputs/`, y marca la
   reserva como preparada. Si preparar falla, la reserva queda y la próxima
   corrida prepara el mismo número.
+- `itm test <repo>@<n> -- <comando>`: corre los tests con el entorno de
+  prueba del repo (`.itm/test-env/<repo>.env`, que escribe la persona) y las
+  variables de `--env` encima. Una corrida de tests a la vez por instancia;
+  `itm mutate` hace lo mismo.
+- `catalog/serial-suites.tsv` (repo, carpeta, motivo): la suite entera de esa
+  carpeta corre de a una por repo, aunque sean instancias distintas, por lo
+  que una instancia no aísla. Un filtro de un solo test (`go test -run`,
+  `pytest -k` o `ruta::test`, `jest`/`vitest -t`) no es la suite entera.
 - `itm verify <repo>@<n> <ruta>`: levanta la app de la copia si está abajo
   (`--status`, `--up`), captura la página con el Playwright del repo (anchos,
   temas, pasos, accesibilidad) y la baja al terminar. Si está a medias, o es
@@ -90,7 +98,8 @@ Reglas para el script:
 Lo que es de todo el servidor: roles o usuarios de un servidor de base,
 colas globales, un proceso que solo puede correr una copia. Si dos
 instancias igual chocan ahí, los tests de ese repo tienen que nombrar esas
-cosas con la instancia, o correr de a uno.
+cosas con la instancia, o correr de a uno: una fila en
+`catalog/serial-suites.tsv`, con su motivo, hasta que el repo lo arregle.
 
 ## Un ejemplo
 
