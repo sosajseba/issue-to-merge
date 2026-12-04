@@ -1,0 +1,100 @@
+"""Create an issue in a GitHub repo (of ITM_GITHUB_OWNER), with the content
+policy applied to the title and the body, and check it after creating it.
+
+  itm issue <repo> --title <title> --body-file <file> [--label <label> ...] [--dry-run]
+
+Before creating it stops if:
+  - the title or the body is empty;
+  - they do not pass the content policy of the repos (credentials, leak
+    phrases, local paths of the work folder);
+  - a label does not exist in the repo: a new label is created apart, with
+    confirmation (itm api repos/<account>/<repo>/labels -X POST -f name=...);
+  - there is already an open issue with the same title: running again a batch
+    that was cut halfway does not duplicate the ones already created.
+It creates the issue with its labels, reads it back and checks that the
+published title, body and labels are the ones asked for. It prints the number
+and the link.
+
+--dry-run runs every check and creates nothing: it serves to check the text
+before asking for the confirmation.
+
+Creating an issue is an action outside: it is confirmed with the person, with
+the title and the labels in view (one OK covers a batch proposed together),
+before running it without --dry-run.
+"""
+from .. import config, github
+from ..base import ItmError, info, read_text
+from ..published import check_policy, plain, repo_name
+
+
+def configure(parser):
+    parser.add_argument("repo")
+    parser.add_argument("--title", required=True, help="the title of the issue")
+    parser.add_argument("--body-file", required=True,
+                        help='the file with the body of the issue; "-" reads the standard input')
+    parser.add_argument("--label", action="append", default=[], help="a label that already exists in the repo; repeat it")
+    parser.add_argument("--dry-run", action="store_true", help="run every check without creating anything")
+
+
+def create(gh, root, owner, repo, title, body, labels, dry_run=False):
+    """Check and, unless dry_run, create the issue. Returns the created issue
+    (None in a dry run)."""
+    title, body = (title or "").strip(), plain(body)
+    if not title:
+        raise ItmError("The title of the issue is empty.")
+    if not body.strip():
+        raise ItmError("The body of the issue is empty.")
+    labels = list(dict.fromkeys(label.strip() for label in labels if label.strip()))
+
+    # 1. The same policy a pull request gets.
+    check_policy(root, [(title, "issue title"), (body, "issue body")], "The title or the body of the issue")
+
+    base = "repos/%s/%s" % (owner, repo)
+
+    # 2. The labels have to exist: creating one changes the repo, and goes apart.
+    existing = {label.get("name") for label in gh.paginate(base + "/labels")}
+    missing = [label for label in labels if label not in existing]
+    if missing:
+        raise ItmError("These labels do not exist in %s/%s: %s. They are created apart, with confirmation."
+                       % (owner, repo, ", ".join(missing)))
+
+    # 3. No duplicates: an open issue with the same title already counts.
+    open_issues = [i for i in gh.paginate(base + "/issues", {"state": "open"}) if "pull_request" not in i]
+    repeated = next((i for i in open_issues if (i.get("title") or "").strip() == title), None)
+    if repeated:
+        raise ItmError("There is already an open issue with that title: #%s %s"
+                       % (repeated.get("number"), repeated.get("html_url")))
+
+    info("issue in %s/%s: %s" % (owner, repo, title))
+    info("labels: %s" % (", ".join(labels) or "none"))
+    info("policy: no findings")
+    if dry_run:
+        info("dry run: nothing was created.")
+        return None
+
+    # 4. Create and read back: what was published has to be what was asked.
+    created = gh.post(base + "/issues", {"title": title, "body": body, "labels": labels}) or {}
+    num = created.get("number")
+    if not num:
+        raise ItmError("GitHub did not return the number of the issue: check it on GitHub.")
+    info("issue #%s: %s" % (num, created.get("html_url")))
+    published = gh.get("%s/issues/%s" % (base, num)) or {}
+    if (published.get("title") or "").strip() != title or plain(published.get("body")) != body:
+        raise ItmError("The issue #%s was created but its title or body differs from what was asked: "
+                       "check it on GitHub." % num)
+    if sorted(label.get("name") for label in published.get("labels") or []) != sorted(labels):
+        raise ItmError("The issue #%s was created but its labels differ from the ones asked for: check it on GitHub."
+                       % num)
+    info("published title, body and labels identical to what was asked")
+    return created
+
+
+def execute(args):
+    repo = repo_name(args.repo)
+    body = read_text(args.body_file, "the body of the issue")
+    root = config.require_root()
+    cfg = config.load(root)
+    config.require_config(cfg)
+    owner = config.require_github_owner(cfg)
+    create(github.client(cfg), root, owner, repo, args.title, body, args.label, dry_run=args.dry_run)
+    return 0
