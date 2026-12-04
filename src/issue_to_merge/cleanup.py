@@ -1,0 +1,216 @@
+"""Automatic cleanup of the work branches that are already merged.
+
+A work branch (feature/*, fix/*, hotfix/*) that was pushed and whose work is
+already on the default branch of the remote is deleted on its own, locally
+and on the remote: there is nothing to lose and nothing to ask.
+
+It counts as merged if:
+  - its tip is already in origin/<default> (merge commit or fast-forward), or
+  - its remote branch no longer exists and GitHub says that a pull request
+    of that branch was merged with that same tip (squash or rebase, which
+    rewrite the commits).
+
+A branch that was never pushed (work just started), one with commits that are
+not on the default branch, and the current branch with uncommitted changes
+are never touched (untracked files do not count: a branch switch does not
+overwrite them). The remote copy is deleted only if it is still where the
+last fetch saw it (--force-with-lease): if someone pushed to it since, it
+stays.
+
+A merged branch in use in a worktree per issue (repos/.wt/) is deleted only
+if the worktree is clean (no changes, no untracked files and no ignored
+ones, which would be lost) and no mutate lock is held on it: first the worktree is removed, and
+only then the local and remote branches. If the worktree is dirty or cannot
+be removed, nothing is touched.
+
+A branch left only on the remote, with no local copy, is deleted if GitHub
+says that a pull request of that branch was merged with that same tip
+(clean_merged_remote). Being contained in the default branch is not enough: a
+branch someone just pushed to start working is contained too.
+
+On the remote, branches are deleted only in a repo of the own account
+(ITM_GITHUB_OWNER, by the origin remote): in another account's repo where the
+person collaborates, the branches may be other people's. There only the local
+copies go, and clean_merged_remote touches nothing. If the owner of the remote
+is not known (it is not GitHub), nothing is deleted there either.
+"""
+from . import github, locks
+from . import gitutil as git
+from .base import ItmError
+from .repos import branch_is_allowed_work, same_path, tracked_changes, worktree_of, worktrees
+
+
+def _candidates(repo):
+    """(branch, upstream, state) of the local work branches that follow a
+    remote one."""
+    listing = git.out(["-C", repo, "for-each-ref",
+                       "--format=%(refname:short)%09%(upstream:short)%09%(upstream:track)", "refs/heads"]) or ""
+    result = []
+    for line in listing.splitlines():
+        name, upstream, track = (line.split("\t") + ["", ""])[:3]
+        if branch_is_allowed_work(name) and upstream:
+            result.append((name, upstream, track))
+    return result
+
+
+def merged_on_github(repo, cfg, branch, tip):
+    """True if a pull request of that branch was merged with that tip. Only
+    for GitHub remotes; without a token or network it is not known, and the
+    branch stays."""
+    if not github.is_github_remote(repo):
+        return False
+    try:
+        owner, name = github.repo_slug(repo)
+        pulls = github.client(cfg).get("repos/%s/%s/pulls" % (owner, name),
+                                       {"state": "closed", "head": "%s:%s" % (owner, branch), "per_page": 20})
+    except ItmError:
+        return False
+    return any(p.get("merged_at") and (p.get("head") or {}).get("sha") == tip
+               for p in pulls or [] if isinstance(p, dict))
+
+
+def _is_merged(repo, cfg, branch, track, target):
+    tip = git.out(["-C", repo, "rev-parse", "refs/heads/" + branch])
+    if not tip:
+        return False
+    if git.ok(["-C", repo, "merge-base", "--is-ancestor", tip, target]):
+        return True
+    return track == "[gone]" and merged_on_github(repo, cfg, branch, tip)
+
+
+def own_remote(repo, cfg):
+    """True if origin is a GitHub repo of the own account (ITM_GITHUB_OWNER).
+    Without an account configured or with a remote that is not recognized,
+    False: nothing is deleted on the remote."""
+    if not cfg.github_owner or not github.is_github_remote(repo):
+        return False
+    try:
+        owner, _ = github.repo_slug(repo)
+    except ItmError:
+        return False
+    return owner.lower() == cfg.github_owner.lower()
+
+
+def _delete_remote(repo, cfg, remote_branch, remote_tip):
+    """Delete the branch on origin only if it is still at remote_tip. False
+    without network or permission."""
+    pushed = git.run(git.net_args(cfg) + ["-C", repo, "push", "--quiet",
+                                          "--force-with-lease=%s:%s" % (remote_branch, remote_tip),
+                                          "origin", "--delete", remote_branch], env=git.quiet_env())
+    return pushed.returncode == 0
+
+
+def current_is_merged(repo, cfg, main):
+    """True if the current branch is a work branch, was pushed and is already
+    merged into origin/<main>, with the criteria of clean_merged. Touches
+    nothing."""
+    target = "refs/remotes/origin/" + main
+    if not git.ok(["-C", repo, "show-ref", "--verify", "--quiet", target]):
+        return False
+    current = git.out(["-C", repo, "symbolic-ref", "--quiet", "--short", "HEAD"])
+    for branch, _, track in _candidates(repo):
+        if branch == current:
+            return _is_merged(repo, cfg, branch, track, target)
+    return False
+
+
+def clean_merged(root, repo, cfg, main, allow_switch=False, only_worktrees=False):
+    """Delete the work branches already merged into origin/<main>, locally and
+    on the remote. With allow_switch, if the current branch is merged and has
+    no changes, switch to <main> before deleting it. With only_worktrees, only
+    those in use in a worktree per issue (with their worktree): the rest of
+    the clone is not touched, for when it is skipped because of uncommitted
+    changes or a detached HEAD. Returns the deleted branches."""
+    target = "refs/remotes/origin/" + main
+    if not git.ok(["-C", repo, "show-ref", "--verify", "--quiet", target]):
+        return []
+    current = git.out(["-C", repo, "symbolic-ref", "--quiet", "--short", "HEAD"])
+    # A worktree whose folder is gone has nothing to lose: without pruning it,
+    # git does not let its branch be deleted.
+    git.run(["-C", repo, "worktree", "prune"])
+    in_worktree = {w["branch"]: w["path"] for w in worktrees(repo)
+                   if w["branch"] and not same_path(w["path"], repo)}
+    removed = []
+    own = own_remote(repo, cfg)
+    for branch, upstream, track in _candidates(repo):
+        if only_worktrees and (branch == current or branch not in in_worktree):
+            continue
+        tip = git.out(["-C", repo, "rev-parse", "refs/heads/" + branch])
+        if not tip or not _is_merged(repo, cfg, branch, track, target):
+            continue
+
+        if branch == current:
+            changes = tracked_changes(repo) if allow_switch else None
+            if changes is None or changes:
+                continue  # not allowed, status unreadable, or changes that would be lost
+            if not git.ok(["-C", repo, "switch", "--quiet", main]):
+                continue
+        elif branch in in_worktree:
+            if not remove_worktree(root, repo, in_worktree[branch]):
+                continue
+
+        remote_tip = git.out(["-C", repo, "rev-parse", "--verify", "--quiet", "refs/remotes/" + upstream])
+        remote_branch = upstream[len("origin/"):] if upstream.startswith("origin/") else None
+        # Only its own copy on the remote, and only a work branch: a local
+        # branch that tracks origin/main never deletes main.
+        if remote_tip and own and remote_branch == branch and branch_is_allowed_work(remote_branch):
+            if remote_tip == tip or git.ok(["-C", repo, "merge-base", "--is-ancestor", remote_tip, target]):
+                if not _delete_remote(repo, cfg, remote_branch, remote_tip):
+                    continue  # no network or no permission: tried again next time
+        # Deleted only if it is still at the tip that was found merged: a
+        # commit made in the meantime is not lost.
+        if git.run(["-C", repo, "update-ref", "-d", "refs/heads/" + branch, tip]).returncode == 0:
+            removed.append(branch)
+    return removed
+
+
+def remove_worktree(root, repo, path):
+    """Remove the worktree of a merged branch if it is clean and nobody is
+    using it (a mutate lock held). True if it was removed; otherwise nothing
+    is touched."""
+    found = worktree_of(root, path)
+    if found and locks.held(root, "%s@%s" % found, "mutate") is not None:
+        return False
+    # --ignored: git worktree remove deletes ignored files (.env, local
+    # settings) without asking; a worktree that has any is kept.
+    state = git.run(["-C", path, "status", "--porcelain", "--ignored"])
+    if state.returncode != 0 or state.stdout.strip():
+        return False
+    # Without --force: git refuses by itself if something would be lost.
+    return git.ok(["-C", repo, "worktree", "remove", str(path)])
+
+
+def _remote_only(repo):
+    """(branch, tip) of the work branches of origin that no local branch has
+    as a copy (neither with the same name nor as upstream)."""
+    local = git.out(["-C", repo, "for-each-ref", "--format=%(refname:short)%09%(upstream:short)", "refs/heads"]) or ""
+    known = set()
+    for line in local.splitlines():
+        name, upstream = (line.split("\t") + [""])[:2]
+        known.add(name)
+        if upstream.startswith("origin/"):
+            known.add(upstream[len("origin/"):])
+    listing = git.out(["-C", repo, "for-each-ref", "--format=%(refname)%09%(objectname)", "refs/remotes/origin"]) or ""
+    result = []
+    for line in listing.splitlines():
+        ref, tip = (line.split("\t") + [""])[:2]
+        branch = ref[len("refs/remotes/origin/"):]
+        if branch_is_allowed_work(branch) and branch not in known:
+            result.append((branch, tip))
+    return result
+
+
+def clean_merged_remote(repo, cfg, only=None):
+    """Delete on origin the work branches with no local copy that GitHub says
+    were merged with their current tip (with only, just that one). Returns the
+    deleted ones. Without a token, without network, with a remote that is not
+    GitHub or of another account, it deletes none."""
+    removed = []
+    if not own_remote(repo, cfg):
+        return removed
+    for branch, tip in _remote_only(repo):
+        if only is not None and branch != only:
+            continue
+        if merged_on_github(repo, cfg, branch, tip) and _delete_remote(repo, cfg, branch, tip):
+            removed.append(branch)
+    return removed

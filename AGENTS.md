@@ -20,6 +20,12 @@ as one issue and one pull request.
 | `src/issue_to_merge/policy.py` | The content policy: credentials, local paths, leak phrases and agent configuration paths; profiles per repo |
 | `src/issue_to_merge/mask.py` | The allow-list mask of configuration files, Terraform state and outputs |
 | `src/issue_to_merge/credstore.py` | The credential store: Windows Credential Manager, `systemd-creds --user` on Linux |
+| `src/issue_to_merge/gitutil.py` | Running git, always with its arguments as a list |
+| `src/issue_to_merge/github.py` | The GitHub API client: token from the store, never sent to another origin; answers that are not JSON are not shown |
+| `src/issue_to_merge/repos.py` | The repos of the work folder (`repos/`, worktrees in `repos/.wt/`), identity, hooks path, SSH and branch policy |
+| `src/issue_to_merge/hooks.py` | The git hooks: the controls, the profile by real location, and the scripts `itm hooks` writes in `.itm/hooks/` |
+| `src/issue_to_merge/locks.py` | Locks between sessions in `.itm/locks/`, with stale ones detected |
+| `src/issue_to_merge/cleanup.py` | Cleanup of merged work branches, local and remote, and of their worktrees |
 | `src/issue_to_merge/rules/` | The base rules that ship with the package (`AGENTS.md` and `flows/`): `itm init` copies them to `.itm/rules/` of the work folder |
 | `tests/` | Unit and end-to-end tests (`unittest`) |
 | `.github/workflows/test.yml` | CI: Linux and Windows, Python 3.8 and the newest (3.8 on Linux, in a container) |

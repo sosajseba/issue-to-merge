@@ -1,0 +1,314 @@
+"""The repos of a work folder: where they live, their identity, their hooks,
+their SSH command and the branch policy.
+
+Each subfolder of repos/ with a .git is an independent repo. The hooks are
+not copied into the repo: core.hooksPath points to .itm/hooks/ of the work
+folder, written by `itm hooks`. If the repo already had hooks of its own
+(husky, for example), their path is kept in itm.nativeHooksPath and the
+dispatcher runs them after the controls.
+
+A work branch per issue can live in its own worktree, repos/.wt/<repo>-<n>: it
+shares the configuration of the clone (identity, hooks, SSH) and the commands
+name it <repo>@<n>. The profile of the repo is looked up by the repo; locks go
+by the worktree.
+"""
+import os
+import re
+import shutil
+from pathlib import Path
+
+from . import gitutil as git
+from .base import ItmError
+from .config import STATE_DIR, require_config
+from .policy import Checks, checks_for_profile, load_profiles
+
+# Branch policy: commits only on work branches, and everything reaches the
+# default branch through a pull request.
+PROTECTED_BRANCHES = ("main", "master", "develop")
+WORK_BRANCH_RE = re.compile(r"^(feature|fix|hotfix)/\S+$")
+
+REPOS = "repos"
+WORKTREES = ".wt"
+# The local git setting that keeps the repo's own hooks path.
+NATIVE_HOOKS_KEY = "itm.nativeHooksPath"
+
+WORKTREE_NAME_RE = re.compile(r"^(?P<repo>[A-Za-z0-9_.-]+)@(?P<n>[0-9]+)$")
+WORKTREE_DIR_RE = re.compile(r"^(?P<repo>[A-Za-z0-9_.-]+)-(?P<n>[0-9]+)$")
+REPO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def repos_dir(root):
+    return Path(root) / REPOS
+
+
+def worktrees_dir(root):
+    return Path(root) / REPOS / WORKTREES
+
+
+def hooks_dir(root):
+    return Path(root) / STATE_DIR / "hooks"
+
+
+def norm(path):
+    """A comparable form of a path: absolute, without links and, on Windows,
+    without telling case or slash kinds apart."""
+    return os.path.normcase(os.path.realpath(str(path)))
+
+
+def same_path(a, b):
+    return norm(a) == norm(b)
+
+
+# --- Where a repo is --------------------------------------------------------
+
+def worktree_of(root, top):
+    """(repo, number) if `top` is a worktree of a repo of the work folder: it
+    lives in repos/.wt/<repo>-<n> and git says it belongs to repos/<repo>.
+    None otherwise. The folder name alone is not enough."""
+    if not top:
+        return None
+    top = Path(top)
+    if not same_path(top.parent, worktrees_dir(root)):
+        return None
+    m = WORKTREE_DIR_RE.match(top.name)
+    if not m:
+        return None
+    common = git.out(["-C", top, "rev-parse", "--git-common-dir"])
+    if not common or not same_path(top / common, repos_dir(root) / m.group("repo") / ".git"):
+        return None
+    return m.group("repo"), m.group("n")
+
+
+def child_of(root, top):
+    """The name of the repo of the work folder that `top` is (repos/<name>, or
+    a worktree of it), recognized by its real location: no variable can fake
+    it. None if it is not one."""
+    if not top:
+        return None
+    if same_path(Path(top).parent, repos_dir(root)):
+        return Path(top).name
+    found = worktree_of(root, top)
+    return found[0] if found else None
+
+
+def is_work_folder(root, top):
+    """True if `top` is the work folder's own repo or a worktree of it. A
+    worktree is recognized on disk, as git builds it: its .git is a file
+    "gitdir: <root>/.git/worktrees/<n>", and that folder points back to
+    top/.git. git is not asked: GIT_DIR or GIT_COMMON_DIR in the environment
+    would change its answer."""
+    if not top:
+        return False
+    if same_path(top, root):
+        return True
+    marker = Path(top) / ".git"
+    try:
+        line = marker.read_text(encoding="utf-8", errors="replace").strip() if marker.is_file() else ""
+    except OSError:
+        return False
+    if not line.startswith("gitdir:"):
+        return False
+    gitdir = Path(top, line[len("gitdir:"):].strip())
+    if not same_path(gitdir.parent, Path(root) / ".git" / "worktrees"):
+        return False
+    try:
+        back = (gitdir / "gitdir").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return False
+    return same_path(Path(back), marker)
+
+
+def checks_for_child(root, top):
+    """The families that apply to the CONTENT and the paths of a repo of the
+    work folder: those of its profile (catalog/profiles.tsv), or all of them.
+    ValueError if the list is malformed: it fails closed for every repo."""
+    table = load_profiles(root)
+    name = child_of(root, top)
+    return checks_for_profile(table.get(name)) if name else Checks()
+
+
+def display_name(root, repo_dir):
+    """<repo>@<n> for a worktree per issue, or the name of the repo."""
+    found = worktree_of(root, repo_dir)
+    if found:
+        return "%s@%s" % found
+    return Path(repo_dir).name
+
+
+def worktrees(repo_dir):
+    """The worktrees of a repo according to git, without the main one: dicts
+    with path, branch (None if detached) and prunable (its folder is gone)."""
+    listing = git.out(["-C", repo_dir, "worktree", "list", "--porcelain"]) or ""
+    result = []
+    for block in listing.replace("\r", "").split("\n\n"):
+        entry = {"path": None, "branch": None, "prunable": False}
+        for line in block.splitlines():
+            if line.startswith("worktree "):
+                entry["path"] = Path(line[len("worktree "):])
+            elif line.startswith("branch refs/heads/"):
+                entry["branch"] = line[len("branch refs/heads/"):]
+            elif line == "prunable" or line.startswith("prunable "):
+                entry["prunable"] = True
+        if entry["path"] is not None:
+            result.append(entry)
+    return result[1:]
+
+
+def list_repos(root):
+    folder = repos_dir(root)
+    if not folder.is_dir():
+        return []
+    # A link inside repos/ could point anywhere: it is not a repo of the work
+    # folder.
+    return sorted(d for d in folder.iterdir() if d.is_dir() and not d.is_symlink() and (d / ".git").exists())
+
+
+def resolve_repo(root, name):
+    """The top level of the repo `name` (repos/<name>) or of the worktree
+    <repo>@<n> (repos/.wt/<repo>-<n>). Fails if it does not exist or is not a
+    repo of the work folder."""
+    m = WORKTREE_NAME_RE.match(name or "")
+    if m:
+        folder = worktrees_dir(root) / ("%s-%s" % (m.group("repo"), m.group("n")))
+    elif REPO_NAME_RE.match(name or "") and name not in (".", ".."):
+        folder = repos_dir(root) / name
+    else:
+        raise ItmError("%r is not a repo name: use the name of a folder in %s, or <repo>@<n>." % (name, REPOS))
+    if not folder.is_dir():
+        raise ItmError("There is no repo %s in %s." % (name, folder.parent))
+    top = git.out(["-C", folder, "rev-parse", "--show-toplevel"])
+    if not top or not same_path(top, folder):
+        raise ItmError("%s is not the top of a git repository." % folder)
+    if not m and not same_path(Path(top).parent, repos_dir(root)):
+        raise ItmError("%s is not directly inside %s." % (folder, repos_dir(root)))
+    if m and not worktree_of(root, top):
+        raise ItmError("%s is not a worktree of repos/%s." % (folder, m.group("repo")))
+    return Path(top).resolve()
+
+
+# --- Identity and hooks -----------------------------------------------------
+
+def email_matches(left, right):
+    return bool(left) and left.lower() == (right or "").lower()
+
+
+def hooks_target(root):
+    """The value of core.hooksPath for the work folder: an absolute path with
+    forward slashes, which git understands on Windows and everywhere else."""
+    return hooks_dir(root).resolve().as_posix()
+
+
+def hooks_state(root, repo_dir):
+    """"ok", "missing" or "other:<path>"."""
+    current = git.out(["-C", repo_dir, "config", "--local", "--get", "core.hooksPath"]) or ""
+    if not current:
+        return "missing"
+    if current.lower() == hooks_target(root).lower():
+        return "ok"
+    return "other:" + current
+
+
+def identity_state(repo_dir, cfg):
+    """"ok" or a description of what is off."""
+    email = git.out(["-C", repo_dir, "config", "--local", "--get", "user.email"]) or ""
+    if not email_matches(email, cfg.git_email):
+        return 'user.email="%s"' % (email or "<empty>")
+    if cfg.git_name:
+        name = git.out(["-C", repo_dir, "config", "--local", "--get", "user.name"]) or ""
+        if name != cfg.git_name:
+            return 'user.name="%s"' % (name or "<empty>")
+    return "ok"
+
+
+def apply_identity(repo_dir, cfg):
+    require_config(cfg)
+    git.must(["-C", repo_dir, "config", "--local", "user.email", cfg.git_email])
+    if cfg.git_name:
+        git.must(["-C", repo_dir, "config", "--local", "user.name", cfg.git_name])
+
+
+def install_hooks(root, repo_dir):
+    target = hooks_target(root)
+    current = git.out(["-C", repo_dir, "config", "--local", "--get", "core.hooksPath"]) or ""
+    # A path of the repo's own (husky writes it again on every npm install) is
+    # kept to chain it, never dropped.
+    if current and current.lower() != target.lower():
+        git.must(["-C", repo_dir, "config", "--local", NATIVE_HOOKS_KEY, current])
+    git.must(["-C", repo_dir, "config", "--local", "core.hooksPath", target])
+
+
+def uninstall_hooks(root, repo_dir):
+    """Give the repo back its own hooks path. A hooks path that is not ours is
+    left as it is."""
+    if hooks_state(root, repo_dir) != "ok":
+        return
+    native = git.out(["-C", repo_dir, "config", "--local", "--get", NATIVE_HOOKS_KEY]) or ""
+    if native:
+        git.must(["-C", repo_dir, "config", "--local", "core.hooksPath", native])
+        git.run(["-C", repo_dir, "config", "--local", "--unset", NATIVE_HOOKS_KEY])
+    else:
+        git.run(["-C", repo_dir, "config", "--local", "--unset", "core.hooksPath"])
+
+
+# --- SSH --------------------------------------------------------------------
+#
+# On Windows, the ssh of Git for Windows does not talk to the Windows
+# ssh-agent, the one that keeps the key between reboots: each repo uses
+# Windows' OpenSSH. Elsewhere the system ssh is used, which reaches the agent
+# through SSH_AUTH_SOCK. Both go in core.sshCommand of each repo: the global
+# git configuration is not touched. In batch mode, without the key in the
+# agent it fails at once instead of waiting for a passphrase nobody will type.
+
+SSH_OPTIONS = "-o BatchMode=yes -o ConnectTimeout=15"
+
+
+def system_ssh():
+    """Windows' OpenSSH, or outside Windows the ssh of the PATH. None if there
+    is none."""
+    if os.name == "nt":
+        exe = Path(os.environ.get("SystemRoot", "C:\\Windows")) / "System32" / "OpenSSH" / "ssh.exe"
+        return exe if exe.is_file() else None
+    found = shutil.which("ssh")
+    return Path(found) if found else None
+
+
+def ssh_command():
+    """The value of core.sshCommand, or None if it does not apply."""
+    exe = system_ssh()
+    return "%s %s" % (exe.as_posix(), SSH_OPTIONS) if exe else None
+
+
+def ssh_state(repo_dir, cfg):
+    """"ok", "missing", "own:<value>" (another value, respected) or "n/a"
+    (https, or no ssh on the machine)."""
+    wanted = ssh_command()
+    if cfg.git_protocol != "ssh" or not wanted:
+        return "n/a"
+    current = git.out(["-C", repo_dir, "config", "--local", "--get", "core.sshCommand"]) or ""
+    if not current:
+        return "missing"
+    return "ok" if current == wanted else "own:" + current
+
+
+def apply_ssh(repo_dir, cfg):
+    """Set the ssh command in the repo, if it applies and it has none of its
+    own."""
+    if ssh_state(repo_dir, cfg) == "missing":
+        git.must(["-C", repo_dir, "config", "--local", "core.sshCommand", ssh_command()])
+
+
+# --- Branches ---------------------------------------------------------------
+
+def branch_is_protected(branch):
+    return branch in PROTECTED_BRANCHES
+
+
+def branch_is_allowed_work(branch):
+    return bool(WORK_BRANCH_RE.match(branch or ""))
+
+
+def tracked_changes(repo_dir):
+    """What is modified or staged, without untracked files: a fast-forward or
+    a branch switch does not overwrite those (git refuses if one collides), so
+    they do not count as uncommitted changes."""
+    return git.out(["-C", repo_dir, "status", "--porcelain", "--untracked-files=no"])
