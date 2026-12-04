@@ -13,8 +13,10 @@ persona) esté al teclado. issue-to-merge es esa capa. Las reglas viven en
 hooks de git y en una herramienta de línea de comandos, no en un prompt: si el
 próximo paso está permitido lo decide la herramienta, no el modelo.
 
-> **Estado: en construcción.** Este es el esqueleto de la primera versión: el
-> paquete, `itm init`, las reglas base y el CI. Los comandos de abajo se están portando, un pull
+> **Estado: en construcción.** La primera versión ya tiene el paquete,
+> `itm init`, las reglas base, `itm show-config`, el motor de políticas, la
+> máscara, el almacén de credenciales y el CI. El resto de los comandos de
+> abajo se están portando, un pull
 > request a la vez, desde un workspace privado con el que se construye todos
 > los días un producto real con agentes. Ver la [hoja de ruta](#hoja-de-ruta).
 
