@@ -16,7 +16,9 @@ próximo paso está permitido lo decide la herramienta, no el modelo.
 > **Estado: en construcción.** La primera versión ya tiene el paquete,
 > `itm init`, las reglas base, `itm show-config`, el motor de políticas, la
 > máscara, el almacén de credenciales, los hooks de git (`itm hooks`), los
-> clientes de git y de GitHub, los candados, la limpieza de ramas y el CI. El resto de los comandos de
+> clientes de git y de GitHub, los candados, la limpieza de ramas, los extras
+> (`itm mutate`, `itm local`, `itm pdf`, `itm terraform-state`, `itm usage`) y
+> el CI. El resto de los comandos de
 > abajo se están portando, un pull
 > request a la vez, desde un workspace privado con el que se construye todos
 > los días un producto real con agentes. Ver la [hoja de ruta](#hoja-de-ruta).
@@ -90,8 +92,9 @@ Primera versión, sin el autopiloto:
    hooks de git, clientes de git y de GitHub, candados y limpieza.
 2. **El circuito:** rama, commit, push, CI, merge, traer `main`, review, issue,
    comentario, lectura y API.
-3. **Extras:** mutaciones, medición de carga de páginas (con Playwright), HTTP local, texto de
-   PDFs, estado de Terraform, consumo de tokens, doctor, setup y credenciales.
+3. **Extras:** mutaciones, HTTP local, texto de PDFs, estado de Terraform y
+   consumo de tokens (hecho); medición de carga de páginas (con Playwright),
+   doctor, setup y credenciales.
 4. **Reglas base (hecho):** el `AGENTS.md` genérico y los flujos que siguen
    los agentes, en `.itm/rules/` de cada carpeta de trabajo.
 

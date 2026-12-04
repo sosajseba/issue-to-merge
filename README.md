@@ -15,7 +15,9 @@ whether the next step is allowed, not the model.
 > **Status: under construction.** The first version has the package,
 > `itm init`, the base rules, `itm show-config`, the policy engine, the
 > masking, the credential store, the git hooks (`itm hooks`), the git and
-> GitHub clients, locks, branch cleanup and the CI. The rest of the commands below
+> GitHub clients, locks, branch cleanup, the extras (`itm mutate`,
+> `itm local`, `itm pdf`, `itm terraform-state`, `itm usage`) and the CI. The
+> rest of the commands below
 > are being ported, one
 > pull request at a time, from a private workspace that has shipped a real
 > product with agents every day. See the [roadmap](#roadmap).
@@ -84,8 +86,9 @@ First version, without the autopilot:
    and GitHub clients, locks and cleanup.
 2. **The circuit:** branch, commit, push, CI, merge, sync with main, review,
    issue, comment, read and API.
-3. **Extras:** mutation checks, page load measurement (with Playwright), local HTTP, PDF text,
-   Terraform state, token usage, doctor, setup and credentials.
+3. **Extras:** mutation checks, local HTTP, PDF text, Terraform state and
+   token usage (done); page load measurement (with Playwright), doctor, setup
+   and credentials.
 4. **Base rules (done):** the generic `AGENTS.md` and the flows that agents
    follow, in `.itm/rules/` of every work folder.
 

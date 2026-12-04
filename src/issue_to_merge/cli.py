@@ -18,6 +18,11 @@ COMMANDS = {
     "init": ("init", "create a work folder: local rules, catalog, knowledge and journal"),
     "hooks": ("hooks", "install the git hooks, identity and SSH in the repos, or show their state"),
     "show-config": ("show_config", "show configuration files with their values masked by an allow-list"),
+    "mutate": ("mutate", "prove that a test catches a change: mutate a text, run the test, restore the file"),
+    "local": ("local", "an HTTP request to this machine only (localhost, 127.0.0.1), instead of curl"),
+    "pdf": ("pdf", "the text of a PDF, page by page, or the pages where a text appears"),
+    "terraform-state": ("terraform_state", "Terraform state and outputs with the allow-list mask"),
+    "usage": ("usage", "tokens consumed per model, day, project or session, from local transcripts"),
 }
 
 

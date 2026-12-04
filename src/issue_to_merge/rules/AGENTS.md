@@ -61,11 +61,11 @@ the same confirmations.
 | `itm comment` | Comment on an issue or a pull request | coming (#5) |
 | `itm read` | Read a repo or a pull request without cloning it, with configuration masked | coming (#5) |
 | `itm api` | Read the GitHub API with the stored token; a write asks for confirmation | coming (#5) |
-| `itm mutate` | Prove that a test catches a change: mutate, run, classify, restore | coming (#6) |
-| `itm local` | An HTTP request to this machine only, instead of curl | coming (#6) |
-| `itm pdf` | The text of a PDF, page by page, or where a text appears | coming (#6) |
-| `itm terraform-state` | Terraform state and outputs with the allow-list mask | coming (#6) |
-| `itm usage` | Tokens consumed per model, day, project or session, without network | coming (#6) |
+| `itm mutate` | Prove that a test catches a change: mutate, run, classify, restore | available |
+| `itm local` | An HTTP request to this machine only, instead of curl | available |
+| `itm pdf` | The text of a PDF, page by page, or where a text appears | available |
+| `itm terraform-state` | Terraform state and outputs with the allow-list mask | available |
+| `itm usage` | Tokens consumed per model, day, project or session, without network | available |
 | `itm setup` | Identity and GitHub account of the work folder | coming (#7) |
 | `itm credentials` | Which credentials exist; load one (the person, in their own terminal); verify them | coming (#7) |
 | `itm doctor` | The state of the work folder, its repos, hooks, worktrees and locks, without network | coming (#7) |
