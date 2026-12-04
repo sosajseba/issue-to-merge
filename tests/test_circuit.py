@@ -93,6 +93,7 @@ class CircuitCase(GitCase):
 
 # --- catalog ----------------------------------------------------------------
 
+@needs_git
 class CatalogTest(CircuitCase):
     def setUp(self):
         super().setUp()
