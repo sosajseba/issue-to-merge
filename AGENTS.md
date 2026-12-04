@@ -17,7 +17,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/commands/` | One module per command |
 | `src/issue_to_merge/base.py` | Shared basics: `ItmError`, output encoding |
 | `tests/` | Unit and end-to-end tests (`unittest`) |
-| `.github/workflows/test.yml` | CI: Linux and Windows, Python 3.8 and the newest |
+| `.github/workflows/test.yml` | CI: Linux and Windows, Python 3.8 and the newest (3.8 on Linux, in a container) |
 
 ## Rules for the code
 

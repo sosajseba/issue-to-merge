@@ -28,6 +28,11 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         # The oldest supported version and the newest one.
         python: ["3.8", "3.x"]
+        exclude:
+          # setup-python has no 3.8 for the newest Ubuntu: that one runs in
+          # the linux-python-3-8 job, in a container.
+          - os: ubuntu-latest
+            python: "3.8"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -47,6 +52,32 @@ jobs:
 
       - name: install and run
         shell: bash
+        run: |
+          python -m pip install --quiet .
+          itm --version
+          issue-to-merge --help
+          itm init "$RUNNER_TEMP/work"
+          test -f "$RUNNER_TEMP/work/itm.env"
+
+  linux-python-3-8:
+    name: ubuntu-latest / Python 3.8 (container)
+    runs-on: ubuntu-latest
+    container: python:3.8-slim
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: python
+        run: python -c 'import sys; assert sys.version_info[:2] == (3, 8), sys.version'
+
+      - name: unit tests
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -t . -v
+
+      - name: install and run
         run: |
           python -m pip install --quiet .
           itm --version
