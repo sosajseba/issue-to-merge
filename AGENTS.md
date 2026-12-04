@@ -26,6 +26,9 @@ as one issue and one pull request.
 | `src/issue_to_merge/repos.py` | The repos of the work folder (`repos/`, worktrees in `repos/.wt/`), identity, hooks path, SSH and branch policy |
 | `src/issue_to_merge/hooks.py` | The git hooks: the controls, the profile by real location, and the scripts `itm hooks` writes in `.itm/hooks/` |
 | `src/issue_to_merge/locks.py` | Locks between sessions in `.itm/locks/`, with stale ones detected |
+| `src/issue_to_merge/ssh.py` | git over SSH: the state of the agent and which account GitHub recognizes the key as |
+| `src/issue_to_merge/proxy.py` | The proxy of `itm measure`: connects only to public addresses that are not of this machine |
+| `src/issue_to_merge/measure.mjs` | The browser part of `itm measure` (Playwright, run by node) |
 | `src/issue_to_merge/cleanup.py` | Cleanup of merged work branches, local and remote, and of their worktrees |
 | `src/issue_to_merge/rules/` | The base rules that ship with the package (`AGENTS.md` and `flows/`): `itm init` copies them to `.itm/rules/` of the work folder |
 | `tests/` | Unit and end-to-end tests (`unittest`) |
@@ -70,6 +73,9 @@ PYTHONPATH=src python -m unittest discover -s tests -t . -v
 - Tests never reach the network and never touch a real repository: they build
   disposable repos, remotes and servers in a temporary folder.
 - Code that only exists on Windows is tested on Windows: the CI runs both.
+- The real-browser test of `itm measure` runs only with node and
+  `ITM_TEST_PLAYWRIGHT=<folder of an installed playwright package>` (with its
+  Chromium); run it when you change `proxy.py` or `measure.mjs`.
 
 ## Branches and pull requests
 

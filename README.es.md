@@ -17,10 +17,10 @@ próximo paso está permitido lo decide la herramienta, no el modelo.
 > `itm init`, las reglas base, `itm show-config`, el motor de políticas, la
 > máscara, el almacén de credenciales, los hooks de git (`itm hooks`), los
 > clientes de git y de GitHub, los candados, la limpieza de ramas, los extras
-> (`itm mutate`, `itm local`, `itm pdf`, `itm terraform-state`, `itm usage`),
-> el lado GitHub del circuito (`itm ci`, `itm merge`, `itm review`,
-> `itm issue`, `itm comment`, `itm read`, `itm api`) y el CI. El resto de los
-> comandos de
+> (`itm mutate`, `itm local`, `itm pdf`, `itm terraform-state`, `itm usage`,
+> `itm measure`), `itm setup`, `itm credentials`, `itm doctor`, el lado GitHub
+> del circuito (`itm ci`, `itm merge`, `itm review`, `itm issue`,
+> `itm comment`, `itm read`, `itm api`) y el CI. El resto de los comandos de
 > abajo se están portando, un pull
 > request a la vez, desde un workspace privado con el que se construye todos
 > los días un producto real con agentes. Ver la [hoja de ruta](#hoja-de-ruta).
@@ -67,6 +67,9 @@ Quedan dos comandos: `issue-to-merge` y su forma corta, `itm`.
 ```sh
 itm init mi-trabajo
 cd mi-trabajo
+itm setup                          # tu identidad de git y tu cuenta de GitHub
+itm credentials set github-pat     # en tu propia terminal, nunca desde un agente
+itm doctor                         # el estado de todo, sin red
 ```
 
 `itm init` crea tu **carpeta de trabajo**: el lugar desde donde vos y tus
@@ -95,8 +98,8 @@ Primera versión, sin el autopiloto:
 2. **El circuito:** el lado GitHub, CI, merge, review, issue, comentario,
    lectura y API (hecho); rama, commit, push y traer `main`.
 3. **Extras:** mutaciones, HTTP local, texto de PDFs, estado de Terraform y
-   consumo de tokens (hecho); medición de carga de páginas (con Playwright),
-   doctor, setup y credenciales.
+   consumo de tokens, medición de carga de páginas (con Playwright), doctor,
+   setup y credenciales (hecho).
 4. **Reglas base (hecho):** el `AGENTS.md` genérico y los flujos que siguen
    los agentes, en `.itm/rules/` de cada carpeta de trabajo.
 

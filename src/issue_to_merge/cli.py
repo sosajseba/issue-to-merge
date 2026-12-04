@@ -30,6 +30,10 @@ COMMANDS = {
     "pdf": ("pdf", "the text of a PDF, page by page, or the pages where a text appears"),
     "terraform-state": ("terraform_state", "Terraform state and outputs with the allow-list mask"),
     "usage": ("usage", "tokens consumed per model, day, project or session, from local transcripts"),
+    "setup": ("setup", "identity and GitHub account of the work folder, in .itm/config.env"),
+    "credentials": ("credentials", "which credentials exist, load one (in your own terminal) and verify them"),
+    "doctor": ("doctor", "the state of the work folder, its repos, hooks, worktrees and locks, without network"),
+    "measure": ("measure", "page load of a public site, desktop and mobile, first and second visit"),
 }
 
 

@@ -27,6 +27,7 @@ version = { attr = "issue_to_merge.__version__" }
 where = ["src"]
 
 # The base rules ship inside the package: itm init copies them to the work
-# folder. A new folder of rules needs its pattern here.
+# folder. A new folder of rules needs its pattern here. measure.mjs is the
+# browser part of itm measure.
 [tool.setuptools.package-data]
-issue_to_merge = ["rules/*.md", "rules/flows/*.md"]
+issue_to_merge = ["rules/*.md", "rules/flows/*.md", "*.mjs"]
