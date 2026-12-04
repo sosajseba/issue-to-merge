@@ -1,17 +1,17 @@
 # issue-to-merge
 
 [![test](https://github.com/sosajseba/issue-to-merge/actions/workflows/test.yml/badge.svg)](https://github.com/sosajseba/issue-to-merge/actions/workflows/test.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/sosajseba/issue-to-merge/blob/main/LICENSE)
 ![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-blue.svg)
 
-[Leer en castellano](README.es.md)
+[Leer en castellano](https://github.com/sosajseba/issue-to-merge/blob/main/README.es.md)
 
 **Guarded delivery for coding agents.** From an issue to a merged pull
 request, behind controls that fail closed and that no agent can talk its way
 around.
 
 <p align="center">
-  <img src="docs/demo/circuit.svg" alt="itm in a terminal: a work branch, a commit the hooks refuse because it has a token, the fixed commit, the push with its pull request, a merge refused while the CI runs, the green CI and the merge" width="100%">
+  <img src="https://raw.githubusercontent.com/sosajseba/issue-to-merge/main/docs/demo/circuit.svg" alt="itm in a terminal: a work branch, a commit the hooks refuse because it has a token, the fixed commit, the push with its pull request, a merge refused while the CI runs, the green CI and the merge" width="100%">
 </p>
 
 <sub>Recorded from the real <code>itm</code>, against a local remote and a fake GitHub API:
@@ -51,7 +51,7 @@ time.
 - **Parallel sessions.** One worktree per issue and, if the repo has one, one
   instance of the local environment per worktree (database, ports), so
   several agents work on the same repo without stepping on each other. See
-  [docs/instances.md](docs/instances.md).
+  [docs/instances.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/instances.md).
 - **Evidence.** `itm verify` captures an interface change in a real browser
   (with an accessibility check), `itm measure` the page load of a site, and
   `itm usage` the tokens each model consumed.
@@ -62,12 +62,12 @@ install besides git and Python. The CI tests it on Linux and Windows.
 
 ## Install
 
-Until the first release on PyPI, from the repository:
+From [PyPI](https://pypi.org/project/issue-to-merge/):
 
 ```sh
-pipx install git+https://github.com/sosajseba/issue-to-merge
+pipx install issue-to-merge
 # or
-uv tool install git+https://github.com/sosajseba/issue-to-merge
+uv tool install issue-to-merge
 ```
 
 You get two commands: `issue-to-merge` and its short form, `itm`.
@@ -114,9 +114,9 @@ an upgrade. Your own rules go in `AGENTS.md`.
 ## Roadmap
 
 The first version is complete: the hooks, the whole circuit, the GitHub
-commands, the checks and parallel sessions with their instances. Next:
+commands, the checks and parallel sessions with their instances, published
+on PyPI. Next:
 
-- the first release on PyPI;
 - an autopilot that takes the issues you open to merge on its own, one
   session per issue, behind the same controls.
 
@@ -125,8 +125,8 @@ commands, the checks and parallel sessions with their instances. Next:
 This project is developed with coding agents, under the same rules it ships:
 every change after the first commit arrived through an issue, a work branch, a pull request with a
 green CI and a guarded merge. Contributions made with
-agents are welcome: see [CONTRIBUTING](CONTRIBUTING.md).
+agents are welcome: see [CONTRIBUTING](https://github.com/sosajseba/issue-to-merge/blob/main/CONTRIBUTING.md).
 
 ## License
 
-[MIT](LICENSE) © Juan Sosa
+[MIT](https://github.com/sosajseba/issue-to-merge/blob/main/LICENSE) © Juan Sosa
