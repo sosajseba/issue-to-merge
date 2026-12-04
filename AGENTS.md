@@ -39,7 +39,8 @@ as one issue and one pull request.
 | `docs/demo/` | The demo of the README: `demo.py` runs the real circuit against a local remote and the fake GitHub of the tests and draws `circuit.svg`; `tests/test_demo.py` checks it is up to date |
 | `examples/` | Minimal repos that meet those contracts, used by the tests |
 | `tests/` | Unit and end-to-end tests (`unittest`) |
-| `.github/workflows/test.yml` | CI: Linux and Windows, Python 3.8 and the newest (3.8 on Linux, in a container) |
+| `.github/workflows/test.yml` | CI: Linux and Windows, Python 3.8 and the newest (3.8 on Linux, in a container), and the package (sdist and wheel) installed in a clean environment |
+| `.github/workflows/publish.yml` | Publishes the package on PyPI when a release `v<version>` is published, with trusted publishing (environment `pypi`) |
 
 ## Rules for the code
 
@@ -95,3 +96,11 @@ PYTHONPATH=src python -m unittest discover -s tests -t . -v
 - Changes to `.github/` are reviewed and merged by a maintainer.
 - The CI only runs on GitHub-hosted runners. This repository is public: never
   add a self-hosted runner.
+
+## Releases
+
+- The version lives in `src/issue_to_merge/__init__.py` and changes through a
+  pull request like any other change.
+- A release is published on GitHub with the tag `v<version>`;
+  `.github/workflows/publish.yml` builds it and publishes it on PyPI. A tag
+  that is not the version of the package is refused.

@@ -95,3 +95,44 @@ jobs:
           issue-to-merge --help
           itm init "$RUNNER_TEMP/work"
           test -f "$RUNNER_TEMP/work/itm.env"
+
+  package:
+    name: package (sdist and wheel)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+
+      # The same build that publish.yml uploads to PyPI.
+      - name: build
+        run: |
+          python -m pip install --quiet build
+          python -m build --outdir "$RUNNER_TEMP/dist"
+          ls -l "$RUNNER_TEMP/dist"
+
+      # Each one in its own virtual environment, run from outside the checkout
+      # so nothing is imported from src/: what a user gets from PyPI. The
+      # package must bring the base rules (itm init copies them) and the
+      # browser scripts of itm verify and itm measure.
+      - name: install each one in a clean environment
+        working-directory: ${{ runner.temp }}
+        run: |
+          for dist in dist/*.whl dist/*.tar.gz; do
+            name=$(basename "$dist")
+            echo "== $name"
+            python -m venv "venv-$name"
+            "venv-$name/bin/python" -m pip install --quiet "$dist"
+            "venv-$name/bin/itm" --version
+            "venv-$name/bin/itm" --help > /dev/null
+            "venv-$name/bin/issue-to-merge" --help > /dev/null
+            "venv-$name/bin/itm" init "work-$name"
+            test -f "work-$name/.itm/rules/AGENTS.md"
+            test -f "work-$name/.itm/rules/flows/request.md"
+            "venv-$name/bin/python" -c 'import os, sys, issue_to_merge as m; d = os.path.dirname(m.__file__); assert "site-packages" in d, d; missing = [f for f in ("measure.mjs", "verify.mjs") if not os.path.isfile(os.path.join(d, f))]; sys.exit("missing: " + ", ".join(missing) if missing else 0)'
+          done

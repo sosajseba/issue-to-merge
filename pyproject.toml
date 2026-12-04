@@ -8,12 +8,29 @@ dynamic = ["version"]
 description = "Guarded delivery for coding agents: from an issue to a merged pull request, with controls that fail closed."
 readme = "README.md"
 requires-python = ">=3.8"
+# The license goes in its classifier, and the LICENSE file is included on its
+# own. The SPDX form (license = "MIT") needs setuptools 77, which no longer
+# runs on Python 3.8, and the table form stops working in setuptools in 2027.
 authors = [{ name = "Juan Sosa" }]
 keywords = ["agents", "ai", "git", "github", "pull-request", "ci", "hooks"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.8",
+    "Topic :: Software Development :: Build Tools",
+    "Topic :: Software Development :: Version Control :: Git",
+]
 dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/sosajseba/issue-to-merge"
+Source = "https://github.com/sosajseba/issue-to-merge"
 Issues = "https://github.com/sosajseba/issue-to-merge/issues"
 
 [project.scripts]
