@@ -14,6 +14,10 @@ The contract (docs/instances.md):
   <script> --instance N --remove    delete everything of instance N; it
                                     succeeds when there is nothing to delete
   <script> --instance N --seed      optional: apply what comes on stdin
+  <script> --instance N --up|--down|--status
+                                    optional, for itm verify: bring the
+                                    environment up, down, or say if it is up
+                                    (0), down (3) or anything else
 
 N goes from 1 to 9; 0 is the default environment, the one of the clone. A
 script that ends in .sh runs with bash, one that ends in .py with the Python
@@ -60,7 +64,8 @@ MIN_HIDDEN = 8
 # Seconds each call of the script may take before it is stopped: a hung call
 # (a database server that does not answer) must not hang itm, nor the
 # cleanup that runs --remove.
-TIMEOUTS = {"--env": 120, "--remove": 900, "--prepare": 3600, "--seed": 1800}
+TIMEOUTS = {"--env": 120, "--remove": 900, "--prepare": 3600, "--seed": 1800, "--status": 60, "--up": 1800,
+            "--down": 300}
 HIDDEN_LINE = "[possible credential, line hidden]"
 # user:password@ inside a URL.
 URL_PASSWORD = re.compile(r"://[^/\s:@]+:[^@\s]+@")

@@ -40,6 +40,8 @@ environment, the one the clone uses.
 | `--instance N --env` | yes | Print, one per line, `KEY=value` with what the tests and the app of instance N need (the database URL, the ports, the app address). It creates nothing. |
 | `--instance N --remove` | yes | Delete everything of instance N. It succeeds when there is nothing to delete: itm runs it before every `--prepare`, to clean what an earlier copy with the same number left. It works from any copy of the repo: after a merge, the cleanup runs it from the clone, once the worktree is gone. |
 | `--instance N --seed` | no | Apply what comes on its standard input (a SQL script, fixtures) to instance N. Used by `itm seed`. |
+| `--instance N --up` / `--down` | no | Bring the app of instance N up in the background (and return when it answers), or bring it down. `--up` fails if it is already up: whoever calls it then knows it brought it up, and only then brings it down. Used by `itm verify`. |
+| `--instance N --status` | no | Exit 0 if the app of instance N is up, 3 if it is down, anything else if it is half up or its port is taken by something else. Used by `itm verify`. |
 
 Rules for the script:
 
@@ -71,6 +73,10 @@ Rules for the script:
   folder runs one at a time per repo, even across instances, for what an
   instance does not isolate. A single-test filter (`go test -run`,
   `pytest -k` or `path::test`, `jest`/`vitest -t`) is not a whole suite.
+- `itm verify <repo>@<n> <path>`: brings the copy's app up if it is down
+  (`--status`, `--up`), captures the page with the repo's Playwright (widths,
+  themes, steps, accessibility) and brings it down at the end. Half up, or
+  someone else's, it stops without touching it.
 - `itm seed <repo>@<n> <file>`: runs `--seed` with the file on its standard
   input, against the copy's instance.
 - From then on, every command that uses the environment of a copy takes its

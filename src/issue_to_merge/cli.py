@@ -44,6 +44,7 @@ COMMANDS = {
     "instance": ("instance", "choose, reserve and prepare the instance of the local environment of a worktree"),
     "seed": ("seed", "apply a file to the instance of the local environment of a copy, with the repo's --seed"),
     "test": ("test", "run a repo's tests with its local test environment and the copy's instance"),
+    "verify": ("verify", "see an interface change in the browser, on the local environment of a copy"),
     "measure": ("measure", "page load of a public site, desktop and mobile, first and second visit"),
 }
 

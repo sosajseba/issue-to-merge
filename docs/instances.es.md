@@ -41,6 +41,8 @@ siempre, el que usa el clon.
 | `--instance N --env` | sí | Imprime, una por línea, `CLAVE=valor` con lo que necesitan los tests y la app de la instancia N (la URL de la base, los puertos, la dirección de la app). No crea nada. |
 | `--instance N --remove` | sí | Borra todo lo de la instancia N. Sale bien si no hay nada para borrar: itm la corre antes de cada `--prepare`, para limpiar lo que dejó otra copia con el mismo número. Anda desde cualquier copia del repo: después de un merge, la limpieza la corre desde el clon, cuando el worktree ya no está. |
 | `--instance N --seed` | no | Aplica a la instancia N lo que llega por la entrada estándar (un SQL, datos de prueba). La usa `itm seed`. |
+| `--instance N --up` / `--down` | no | Levanta la app de la instancia N en segundo plano (y vuelve cuando contesta), o la baja. `--up` falla si ya está arriba: así quien la llama sabe que la levantó él, y solo entonces la baja. La usa `itm verify`. |
+| `--instance N --status` | no | Sale con 0 si la app de la instancia N está arriba, con 3 si está abajo, y con otro código si está a medias o su puerto lo tiene otro. La usa `itm verify`. |
 
 Reglas para el script:
 
@@ -73,6 +75,10 @@ Reglas para el script:
   carpeta corre de a una por repo, aunque sean instancias distintas, por lo
   que una instancia no aísla. Un filtro de un solo test (`go test -run`,
   `pytest -k` o `ruta::test`, `jest`/`vitest -t`) no es la suite entera.
+- `itm verify <repo>@<n> <ruta>`: levanta la app de la copia si está abajo
+  (`--status`, `--up`), captura la página con el Playwright del repo (anchos,
+  temas, pasos, accesibilidad) y la baja al terminar. Si está a medias, o es
+  de otro, frena sin tocarla.
 - `itm seed <repo>@<n> <archivo>`: corre `--seed` con el archivo en la
   entrada estándar, contra la instancia de la copia.
 - Desde ahí, cada comando que usa el entorno de una copia toma su instancia

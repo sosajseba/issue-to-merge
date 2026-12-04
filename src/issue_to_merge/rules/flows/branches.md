@@ -52,11 +52,13 @@ or brings the app up uses its own: `itm instance <repo>@<n>`, once per
 worktree, chooses the number, reserves it and prepares it. Never pick the
 number by hand: two sessions that look at the same time pick the same one.
 From then on the commands take the copy's instance by themselves (`itm test`,
-`itm mutate`, `itm seed`), and the cleanup removes it with the worktree.
-Tests run with `itm test`, never with the variables on the command line:
-the test environment of a repo is `.itm/test-env/<repo>.env`, which the
+`itm mutate`, `itm seed`, `itm verify`), and the cleanup removes it with the
+worktree. Tests run with `itm test`, never with the variables on the command
+line: the test environment of a repo is `.itm/test-env/<repo>.env`, which the
 person writes. A whole suite listed in `catalog/serial-suites.tsv` runs one
-at a time, with the reason of its row. A pull request closed without a merge:
+at a time, with the reason of its row. An interface change is seen with
+`itm verify <repo>@<n> <path>`, on the copy's own app; open the images
+before taking them as evidence. A pull request closed without a merge:
 `itm instance <repo>@<n> --remove`. The contract a repo meets is in the
 package's `docs/instances.md`.
 

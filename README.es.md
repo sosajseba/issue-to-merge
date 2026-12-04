@@ -22,7 +22,7 @@ próximo paso está permitido lo decide la herramienta, no el modelo.
 > entero (`itm catalog`, `itm clone`, `itm branch`, `itm commit`, `itm push`,
 > `itm sync-main`, `itm update-repos`, `itm audit`, `itm ci`, `itm merge`,
 > `itm review`, `itm issue`, `itm comment`, `itm read`, `itm api`), el CI y
-> las instancias del entorno local (`itm instance`, `itm seed`, `itm test`, ver
+> las instancias del entorno local (`itm instance`, `itm seed`, `itm test`, `itm verify`, ver
 > [docs/instances.es.md](docs/instances.es.md)). El resto de los comandos de
 > abajo se están portando, un pull
 > request a la vez, desde un workspace privado con el que se construye todos
@@ -108,7 +108,7 @@ Primera versión, sin el autopiloto:
 
 Lo próximo: sesiones en paralelo con un entorno local por worktree. El
 contrato e `itm instance` están hechos ([docs/instances.es.md](docs/instances.es.md));
-`itm test` también; `itm verify` viene. Después: un autopiloto que lleva los issues
+`itm test` e `itm verify` también. Después: un autopiloto que lleva los issues
 hasta el merge solo.
 
 ## Hecho con agentes

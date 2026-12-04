@@ -29,6 +29,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/ssh.py` | git over SSH: the state of the agent and which account GitHub recognizes the key as |
 | `src/issue_to_merge/proxy.py` | The proxy of `itm measure`: connects only to public addresses that are not of this machine |
 | `src/issue_to_merge/measure.mjs` | The browser part of `itm measure` (Playwright, run by node) |
+| `src/issue_to_merge/verify.mjs` | The browser part of `itm verify` (the repo's Playwright, run by node) |
 | `src/issue_to_merge/instances.py` | Instances of the local environment: the declarations of `catalog/instances.tsv`, the repo's script and the reservations in `.itm/instances/` |
 | `src/issue_to_merge/testenv.py` | The test environment of a repo (`.itm/test-env/<repo>.env`), the copy's instance on top, and the suite locks (`catalog/serial-suites.tsv`) |
 | `src/issue_to_merge/cleanup.py` | Cleanup of merged work branches, local and remote, and of their worktrees |
@@ -80,7 +81,10 @@ PYTHONPATH=src python -m unittest discover -s tests -t . -v
 - Code that only exists on Windows is tested on Windows: the CI runs both.
 - The real-browser test of `itm measure` runs only with node and
   `ITM_TEST_PLAYWRIGHT=<folder of an installed playwright package>` (with its
-  Chromium); run it when you change `proxy.py` or `measure.mjs`.
+  Chromium); run it when you change `proxy.py` or `measure.mjs`. The same
+  variable runs the real-browser test of `itm verify` (with
+  `@axe-core/playwright` next to it for the accessibility check); run it
+  when you change `verify.mjs` or `commands/verify.py`.
 
 ## Branches and pull requests
 

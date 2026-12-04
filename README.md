@@ -21,7 +21,7 @@ whether the next step is allowed, not the model.
 > `itm clone`, `itm branch`, `itm commit`, `itm push`, `itm sync-main`,
 > `itm update-repos`, `itm audit`, `itm ci`, `itm merge`, `itm review`,
 > `itm issue`, `itm comment`, `itm read`, `itm api`), the CI, and the
-> instances of the local environment (`itm instance`, `itm seed`, `itm test`, see
+> instances of the local environment (`itm instance`, `itm seed`, `itm test`, `itm verify`, see
 > [docs/instances.md](docs/instances.md)). The
 > rest of the commands below
 > are being ported, one
@@ -103,7 +103,7 @@ First version, without the autopilot:
 
 Next: parallel sessions with one local environment per worktree. The
 contract and `itm instance` are done ([docs/instances.md](docs/instances.md));
-`itm test` too; `itm verify` is coming. Later: an autopilot that takes issues
+`itm test` and `itm verify` too. Later: an autopilot that takes issues
 to merge on its own.
 
 ## Built with agents

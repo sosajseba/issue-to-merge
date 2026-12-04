@@ -73,7 +73,7 @@ the same confirmations.
 | `itm instance` | Choose, reserve and prepare the instance of the local environment of a worktree | available |
 | `itm seed` | Apply a file to the instance of a copy, with the repo's own `--seed` | available |
 | `itm test` | Run a repo's tests with its test environment and its instance | available |
-| `itm verify` | See an interface change in the browser, on the copy's instance | coming (#19) |
+| `itm verify` | See an interface change in the browser, on the copy's instance | available |
 
 `git` directly also works (`git -C repos/<repo> ...`): the hooks apply the
 same. The commands add the order, the checks before acting and the repair of
