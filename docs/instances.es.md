@@ -24,9 +24,11 @@ columnas separadas por TAB.
 my-app	dev.sh	APP_URL
 ```
 
-- **script**: una ruta dentro del repo, con barras normales. Un `.sh` corre
-  con bash, un `.py` con el Python que corre itm, y cualquier otro de forma
-  directa. Corre con la copia del repo (el worktree) como carpeta actual.
+- **script**: una ruta dentro del repo, con barras normales (un enlace que
+  apunta afuera se niega). Un `.sh` corre con bash (en Windows, el de Git
+  for Windows, nunca el de WSL), un `.py` con el Python que corre itm, y
+  cualquier otro de forma directa. Corre con la copia del repo como carpeta
+  actual, con un tiempo límite por llamada.
 - **variable de la URL**: la variable de `--env` que tiene la dirección de
   la app, para los comandos que la abren en un navegador; `-` si no hay.
 
@@ -37,7 +39,7 @@ siempre, el que usa el clon.
 | --- | --- | --- |
 | `--instance N --prepare` | sí | Crea, migra y siembra lo que necesita la instancia N: una base `<nombre>_N`, buckets con `-N`, puertos corridos según N. Sale con 0 cuando está lista. |
 | `--instance N --env` | sí | Imprime, una por línea, `CLAVE=valor` con lo que necesitan los tests y la app de la instancia N (la URL de la base, los puertos, la dirección de la app). No crea nada. |
-| `--instance N --remove` | sí | Borra todo lo de la instancia N. Sale bien si no hay nada para borrar: itm la corre antes de cada `--prepare`, para limpiar lo que dejó otra copia con el mismo número. |
+| `--instance N --remove` | sí | Borra todo lo de la instancia N. Sale bien si no hay nada para borrar: itm la corre antes de cada `--prepare`, para limpiar lo que dejó otra copia con el mismo número. Anda desde cualquier copia del repo: después de un merge, la limpieza la corre desde el clon, cuando el worktree ya no está. |
 | `--instance N --seed` | no | Aplica a la instancia N lo que llega por la entrada estándar (un SQL, datos de prueba). La usa `itm seed`. |
 
 Reglas para el script:
@@ -49,7 +51,9 @@ Reglas para el script:
 - Nunca toca el entorno de siempre desde una llamada con `N` del 1 al 9.
 - `--env` imprime valores que pueden ser secretos (una URL con clave): itm
   los lee dentro de su proceso, nunca los imprime ni los pasa en una línea
-  de comandos.
+  de comandos. Lo que el script imprime en las otras llamadas se muestra
+  sin esos valores y sin las líneas que parecen una credencial; la salida
+  entera queda en `.itm/outputs/`, en esta máquina.
 - Sale con algo distinto de 0 cuando falla, con el motivo en la salida de
   errores.
 
@@ -65,9 +69,12 @@ Reglas para el script:
   entrada estándar, contra la instancia de la copia.
 - Desde ahí, cada comando que usa el entorno de una copia toma su instancia
   solo. Una copia nunca corre contra la instancia de otra: un `--instance`
-  que no es el suyo se niega.
-- Cuando la limpieza quita un worktree ya mergeado, antes corre su
-  `--remove` y borra la reserva. Un PR cerrado sin merge:
+  que no es el suyo se niega. Un worktree sin su instancia también se niega:
+  nunca cae en el entorno de siempre, que es del clon y de todas las demás
+  sesiones.
+- Cuando la limpieza quita un worktree ya mergeado, después corre
+  `--remove` desde el clon y borra la reserva; si falla, la reserva queda y
+  la próxima copia que tome el número empieza con un `--remove`. Un PR cerrado sin merge:
   `itm instance <repo>@<n> --remove`.
 - `itm doctor` lista las reservas y marca las que perdieron su worktree;
   `itm instance --list` también las lista.

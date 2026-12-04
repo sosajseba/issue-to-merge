@@ -39,6 +39,7 @@ DESCRIPTIONS = {
     "mutate": "a mutation run is changing %s",
     "suite": "the test suite of %s is running",
     "instance": "an instance of %s is being reserved",
+    "instance-prepare": "the instance of %s is being prepared or removed",
 }
 PROCESS = re.compile(r"^process (\d+)")
 NAME_RE = re.compile(r"^[A-Za-z0-9_.@-]+$")

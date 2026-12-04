@@ -11,8 +11,10 @@ sqlite3, an HTTP call) is the repo's business.
 
 The instance is the copy's own prepared one, or the one asked for with
 --instance N (which must be the copy's own); in the clone, the default
-environment (0). Before seeding, --env is read to know the instance's values:
-they are hidden in what is shown. Exits with the code of the script.
+environment (0). A worktree without its instance is refused: it never falls
+back to the default environment. Before seeding, --env is read to know the
+instance's values: they are hidden in what is shown, and so is every line
+that looks like a credential. Exits with the code of the script.
 """
 from pathlib import Path
 
@@ -46,7 +48,7 @@ def execute(args):
     info("seeding %s into %s of %s" % (Path(args.file).name, where, args.repo))
     proc = instances.run(copy, declaration, n, "--seed", stdin=content)
     output = (proc.stdout or b"").decode("utf-8", "replace") + (proc.stderr or b"").decode("utf-8", "replace")
-    for line in instances.hide(output, values).splitlines():
+    for line in instances.redact(output, values).splitlines():
         info("  " + line)
     if proc.returncode != 0:
         info("Not seeded (exit %d): %s --seed failed." % (proc.returncode, declaration.script))

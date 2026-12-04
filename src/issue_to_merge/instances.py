@@ -32,11 +32,13 @@ database URL carries a user and a password.
 """
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from . import locks
 from .base import ItmError
@@ -46,12 +48,22 @@ from .repos import REPO_NAME_RE, WORKTREE_NAME_RE, worktree_dir
 DECLARATIONS = "catalog/instances.tsv"
 MAXIMUM = 9
 RESERVED, PREPARED = "reserved", "prepared"
+# The lock kind held on a copy (<repo>@<n>) while its instance is prepared or
+# removed: the cleanup does not remove a worktree that holds it.
+PREPARING_LOCK = "instance-prepare"
 # The wait for the lock of a reservation: it is held while a few files are
 # read, not while an instance is prepared.
 RESERVE_WAIT = 60
 # A value shorter than this is not hidden in an output: a user name like
 # "demo" would hide every path that has it. itm never prints them anyway.
 MIN_HIDDEN = 8
+# Seconds each call of the script may take before it is stopped: a hung call
+# (a database server that does not answer) must not hang itm, nor the
+# cleanup that runs --remove.
+TIMEOUTS = {"--env": 120, "--remove": 900, "--prepare": 3600, "--seed": 1800}
+HIDDEN_LINE = "[possible credential, line hidden]"
+# user:password@ inside a URL.
+URL_PASSWORD = re.compile(r"://[^/\s:@]+:[^@\s]+@")
 
 
 def number(text):
@@ -74,7 +86,7 @@ class Declaration:
 
 
 def _valid_script(script):
-    if not script or "\\" in script or script.startswith("/") or ":" in script:
+    if not script or "\\" in script or script.startswith(("/", "-")) or ":" in script:
         return False
     parts = script.split("/")
     return all(p and p not in (".", "..") for p in parts)
@@ -133,25 +145,51 @@ def command(copy, declaration):
     if not script.is_file():
         raise ItmError("%s has no %s: the script declared in %s." % (Path(copy).name, declaration.script,
                                                                      DECLARATIONS))
+    real, inside = script.resolve(), Path(copy).resolve()
+    if inside != real and inside not in real.parents:
+        raise ItmError("%s of %s points outside the repo (a link): it is not run." % (declaration.script,
+                                                                                   Path(copy).name))
     if declaration.script.endswith(".sh"):
-        bash = shutil.which("bash")
-        if not bash:
-            raise ItmError("bash was not found: %s needs it." % declaration.script)
-        return [bash, declaration.script]
+        return [find_bash(), declaration.script]
     if declaration.script.endswith(".py"):
         return [sys.executable, declaration.script]
     return [str(script)]
 
 
-def run(copy, declaration, n, verb, stdin=None, stdout=None):
+def find_bash():
+    """The bash that runs a .sh. On Windows, the one of Git for Windows: the
+    bash of System32 is WSL, another machine with other paths and another
+    localhost."""
+    if os.name == "nt":
+        git = shutil.which("git")
+        if git:
+            base = Path(git).resolve().parent.parent
+            for candidate in (base / "bin" / "bash.exe", base / "usr" / "bin" / "bash.exe"):
+                if candidate.is_file():
+                    return str(candidate)
+        raise ItmError("The bash of Git for Windows was not found (next to git): a .sh script needs it. The bash "
+                       "of System32 is WSL, and it is not used.")
+    bash = shutil.which("bash")
+    if not bash:
+        raise ItmError("bash was not found: a .sh script needs it.")
+    return bash
+
+
+def run(copy, declaration, n, verb, stdin=None, stdout=None, timeout=None):
     """Run `<script> --instance N <verb>` in the copy. Returns the finished
-    process; with stdout given (a file), the output goes there."""
+    process; with stdout given (a file), the output goes there. A call that
+    takes longer than its limit (TIMEOUTS) is stopped: ItmError."""
     argv = command(copy, declaration) + ["--instance", str(n), verb]
+    limit = timeout or TIMEOUTS.get(verb, 600)
     try:
         return subprocess.run(argv, cwd=str(copy), input=stdin,
                               stdin=None if stdin is not None else subprocess.DEVNULL,
                               stdout=stdout if stdout is not None else subprocess.PIPE,
-                              stderr=subprocess.STDOUT if stdout is not None else subprocess.PIPE)
+                              stderr=subprocess.STDOUT if stdout is not None else subprocess.PIPE,
+                              timeout=limit)
+    except subprocess.TimeoutExpired:
+        raise ItmError("%s --instance %d %s took more than %d s and was stopped." % (declaration.script, n, verb,
+                                                                                    limit))
     except OSError as error:
         raise ItmError("%s could not run: %s." % (declaration.script, error.strerror or error))
 
@@ -174,7 +212,8 @@ def env(copy, name, declaration, n):
     script wrote to its standard error, never its output: it has the values."""
     proc = run(copy, declaration, n, "--env")
     if proc.returncode != 0:
-        error = proc.stderr.decode("utf-8", "replace").strip()
+        error = redact(proc.stderr.decode("utf-8", "replace"),
+                       parse_env(proc.stdout.decode("utf-8", "replace")).values()).strip()
         raise ItmError("%s --instance %d --env failed in %s (exit %d)%s"
                        % (declaration.script, n, name, proc.returncode, (": " + error[-500:]) if error else "."))
     values = parse_env(proc.stdout.decode("utf-8", "replace"))
@@ -183,11 +222,43 @@ def env(copy, name, declaration, n):
     return values
 
 
+def _secrets(values):
+    """The values to hide: each one long enough, and the password of a URL
+    among them, also as it is written in the URL (percent-encoded)."""
+    found = set()
+    for value in values:
+        if len(value) >= MIN_HIDDEN:
+            found.add(value)
+        try:
+            password = urlsplit(value).password if "://" in value else None
+        except ValueError:
+            password = None
+        if password:
+            found.update({password, unquote(password)})
+    return found
+
+
 def hide(text, values):
-    """The text without the values that are long enough to be a secret."""
-    for value in sorted({v for v in values if len(v) >= MIN_HIDDEN}, key=len, reverse=True):
+    """The text without the values of an instance: the long ones, and the
+    password of a URL even if it shows alone."""
+    for value in sorted(_secrets(values), key=len, reverse=True):
         text = text.replace(value, "<hidden>")
     return text
+
+
+def redact(text, values=()):
+    """What a script printed, fit to show: without the values of the instance
+    (hide), and with every line that looks like a credential hidden (as in
+    itm ci --log), including a URL with a password and a PEM block."""
+    from .commands.ci import CREDENTIAL, PEM_BEGIN, PEM_END, SENSITIVE_ASSIGNMENT
+    lines, in_pem = [], False
+    for line in hide(text, values).replace("\r", "").split("\n"):
+        starts = bool(PEM_BEGIN.search(line))
+        secret = (in_pem or starts or bool(CREDENTIAL.search(line)) or bool(SENSITIVE_ASSIGNMENT.search(line))
+                  or bool(URL_PASSWORD.search(line)))
+        in_pem = (in_pem or starts) and not PEM_END.search(line)
+        lines.append(HIDDEN_LINE if secret else line)
+    return "\n".join(lines)
 
 
 # --- reservations -----------------------------------------------------------
@@ -233,10 +304,24 @@ def reservations(root, repo=None):
 def _write(root, repo, n, copy, state):
     path = folder(root) / ("%s-%d" % (repo, n))
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name("%s.%d.tmp" % (path.name, os.getpid()))
     tmp.write_text("copy %s\nstate %s\nsince %s\n" % (copy, state, time.strftime("%Y-%m-%d %H:%M:%S")),
                    encoding="utf-8")
-    os.replace(str(tmp), str(path))
+    # On Windows, replacing a file another process is reading fails for a
+    # moment: a few tries before giving up.
+    for attempt in range(20):
+        try:
+            os.replace(str(tmp), str(path))
+            return
+        except PermissionError:
+            time.sleep(0.05 * (attempt + 1))
+        except OSError:
+            break
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+    raise ItmError("The reservation %s could not be written." % path)
 
 
 def alive(root, copy):
@@ -282,7 +367,12 @@ def reserve(root, repo, copy, wait=RESERVE_WAIT):
 
 
 def mark_prepared(root, repo, n, copy):
+    """Mark the copy's reservation of n prepared, only if it is still there:
+    one released meanwhile (itm instance --remove) is not brought back."""
     with locks.take(root, repo, "instance", what="another itm instance", wait=RESERVE_WAIT):
+        if of_copy(root, copy) != (n, RESERVED) and of_copy(root, copy) != (n, PREPARED):
+            raise ItmError("The reservation of instance %d for %s is gone while it was being prepared: "
+                           "itm instance %s again." % (n, copy, copy))
         _write(root, repo, n, copy, PREPARED)
 
 
@@ -300,13 +390,18 @@ def release(root, copy):
 
 
 def choose(root, copy, requested=None):
-    """The instance a command uses in the copy (0, the default one).
+    """The instance a command uses in the copy, of a declared repo: 0, the
+    default one, for the clone; the copy's own for a worktree, which must
+    have one (it never falls back to the default environment).
 
     The copy's own prepared instance is used without asking. Asking for
     another one is refused: what is in that copy belongs to its own. Asking
     for one the copy has not prepared is refused too: its tests need it
     created and migrated, and --env creates nothing."""
     own, state = of_copy(root, copy)
+    if requested is None and WORKTREE_NAME_RE.match(copy or "") and not own:
+        raise ItmError("%s has no instance: a worktree does not use the default environment, which is the "
+                       "clone's and every other session's. itm instance %s prepares its own." % (copy, copy))
     if requested is None:
         if own and state != PREPARED:
             raise ItmError("Instance %d of %s is reserved but not prepared: itm instance %s prepares it."

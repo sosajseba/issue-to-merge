@@ -28,14 +28,17 @@ first.
 From then on, itm seed (and the commands that run tests) use the copy's
 instance by themselves. The contract a repo meets: docs/instances.md.
 """
+import os
 import time
 from pathlib import Path
 
-from .. import config, instances
+from .. import config, instances, locks
 from ..base import ItmError, info
 from ..repos import WORKTREE_NAME_RE, resolve_repo
 
 KEPT_OUTPUTS = 20
+# The kind of the lock held while a copy's instance is prepared or removed.
+PREPARING = instances.PREPARING_LOCK
 
 
 def configure(parser):
@@ -58,25 +61,33 @@ def new_output(root, name):
             pass
     base = "instance-%s-%s" % (name.replace("@", "-"), time.strftime("%Y%m%d-%H%M%S"))
     path, n = place / (base + ".log"), 2
-    while path.exists():
-        path, n = place / ("%s-%d.log" % (base, n)), n + 1
-    return path
+    while True:
+        try:
+            return path, os.fdopen(os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY), "wb")
+        except FileExistsError:
+            path, n = place / ("%s-%d.log" % (base, n)), n + 1
 
 
 def _tail(path, lines=15):
-    text = path.read_text(encoding="utf-8", errors="replace").rstrip().splitlines()
+    """The last lines of the output, fit to show: what looks like a
+    credential is hidden (the file keeps it whole, on this machine only)."""
+    text = instances.redact(path.read_text(encoding="utf-8", errors="replace")).rstrip().splitlines()
     return "\n".join("  " + line for line in text[-lines:])
 
 
 def run_logged(root, copy, name, declaration, n, verbs):
     """Run each verb in order, all into one output file; stop at the first
     that fails (ItmError with its last lines)."""
-    path = new_output(root, name)
-    with open(str(path), "wb") as handle:
+    path, handle = new_output(root, name)
+    with handle:
         for verb in verbs:
             handle.write(("$ %s --instance %d %s\n" % (declaration.script, n, verb)).encode("utf-8"))
             handle.flush()
-            proc = instances.run(copy, declaration, n, verb, stdout=handle)
+            try:
+                proc = instances.run(copy, declaration, n, verb, stdout=handle)
+            except ItmError as error:
+                handle.close()
+                raise ItmError("%s The output so far: %s" % (error, path))
             if proc.returncode != 0:
                 handle.close()
                 raise ItmError("%s --instance %d %s failed in %s (exit %d). The end:\n%s\nThe whole output: %s"
@@ -115,15 +126,22 @@ def execute(args):
     copy = resolve_repo(root, args.repo)
     repo, name = m.group("repo"), args.repo
     declaration = instances.declared(root, repo)
-    if args.remove:
-        return _remove(root, copy, name, declaration)
+    # One itm instance at a time per copy: two that prepare (or one that
+    # prepares and one that removes) the same number would step on each other.
+    with locks.take(root, name, PREPARING, what="another itm instance on %s" % name):
+        if args.remove:
+            return _remove(root, copy, name, declaration)
+        return _reserve_and_prepare(root, copy, repo, name, declaration, args.no_prepare)
+
+
+def _reserve_and_prepare(root, copy, repo, name, declaration, no_prepare):
     n, state = instances.reserve(root, repo, name)
     if state == instances.PREPARED:
         info("%s already has instance %d, prepared: nothing to do. If its migrations changed, itm instance %s "
              "--remove and again." % (name, n, name))
         return 0
     info("instance %d reserved for %s" % (n, name))
-    if args.no_prepare:
+    if no_prepare:
         info("not prepared: itm instance %s prepares it" % name)
         return 0
     info("preparing instance %d (%s --instance %d --prepare)..." % (n, declaration.script, n))

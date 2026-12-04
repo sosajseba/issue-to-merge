@@ -23,9 +23,11 @@ columns separated by TAB.
 my-app	dev.sh	APP_URL
 ```
 
-- **script**: a path inside the repo, with forward slashes. A `.sh` runs
-  with bash, a `.py` with the Python that runs itm, anything else directly.
-  It runs with the copy of the repo (the worktree) as its current folder.
+- **script**: a path inside the repo, with forward slashes (a link that
+  points outside is refused). A `.sh` runs with bash (on Windows, the one of
+  Git for Windows, never the WSL one), a `.py` with the Python that runs
+  itm, anything else directly. It runs with the copy of the repo as its
+  current folder, with a time limit per call.
 - **URL variable**: the variable of `--env` that holds the address of the
   app, for the commands that open it in a browser; `-` if there is none.
 
@@ -36,7 +38,7 @@ environment, the one the clone uses.
 | --- | --- | --- |
 | `--instance N --prepare` | yes | Create, migrate and seed what instance N needs: a database `<name>_N`, buckets with `-N`, ports shifted by N. Exit 0 when it is ready. |
 | `--instance N --env` | yes | Print, one per line, `KEY=value` with what the tests and the app of instance N need (the database URL, the ports, the app address). It creates nothing. |
-| `--instance N --remove` | yes | Delete everything of instance N. It succeeds when there is nothing to delete: itm runs it before every `--prepare`, to clean what an earlier copy with the same number left. |
+| `--instance N --remove` | yes | Delete everything of instance N. It succeeds when there is nothing to delete: itm runs it before every `--prepare`, to clean what an earlier copy with the same number left. It works from any copy of the repo: after a merge, the cleanup runs it from the clone, once the worktree is gone. |
 | `--instance N --seed` | no | Apply what comes on its standard input (a SQL script, fixtures) to instance N. Used by `itm seed`. |
 
 Rules for the script:
@@ -47,7 +49,9 @@ Rules for the script:
 - Never touch the default environment from a call with `N` between 1 and 9.
 - `--env` prints values that may be secrets (a URL with a password): itm
   reads them inside its process and never prints them, nor passes them on a
-  command line.
+  command line. What the script prints in other calls is shown with those
+  values, and every line that looks like a credential, hidden; the whole
+  output stays in `.itm/outputs/`, on this machine.
 - Exit with something other than 0 when it fails, with the reason on the
   standard error.
 
@@ -63,9 +67,12 @@ Rules for the script:
   input, against the copy's instance.
 - From then on, every command that uses the environment of a copy takes its
   instance by itself. A copy never runs against another copy's instance: an
-  `--instance` that is not its own is refused.
-- When the cleanup removes a merged worktree, it runs its `--remove` first
-  and drops the reservation. A pull request closed without a merge:
+  `--instance` that is not its own is refused. A worktree without its
+  instance is refused too: it never falls back to the default environment,
+  which belongs to the clone and to every other session.
+- When the cleanup removes a merged worktree, it then runs `--remove` from
+  the clone and drops the reservation; if that fails, the reservation stays
+  and the next copy that takes the number starts with a `--remove`. A pull request closed without a merge:
   `itm instance <repo>@<n> --remove`.
 - `itm doctor` lists the reservations and flags those whose worktree is
   gone; `itm instance --list` lists them too.
