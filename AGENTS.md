@@ -16,6 +16,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/cli.py` | Entry point: dispatches each command to its module |
 | `src/issue_to_merge/commands/` | One module per command |
 | `src/issue_to_merge/base.py` | Shared basics: `ItmError`, output encoding |
+| `src/issue_to_merge/rules/` | The base rules that ship with the package (`AGENTS.md` and `flows/`): `itm init` copies them to `.itm/rules/` of the work folder |
 | `tests/` | Unit and end-to-end tests (`unittest`) |
 | `.github/workflows/test.yml` | CI: Linux and Windows, Python 3.8 and the newest (3.8 on Linux, in a container) |
 
@@ -34,6 +35,11 @@ as one issue and one pull request.
 - **git always with its arguments as a list**, never through a shell.
 - **English** in code, messages, help and docs. `README.es.md` is the
   Spanish translation of `README.md`: change both together.
+- **The base rules name only real commands.** The Commands table in
+  `src/issue_to_merge/rules/AGENTS.md` marks each one `available` or
+  `coming (#<issue>)`, and `tests/test_rules.py` checks it against `COMMANDS`:
+  the pull request that adds a command marks it `available`, and one that
+  changes how a command is used updates the rules that describe it.
 - **Credentials are never shown, copied, passed as arguments or written to a
   file**, not even in tests: tests use fake tokens and fake servers.
 

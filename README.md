@@ -13,7 +13,7 @@ in git hooks and in a command line tool, not in a prompt: the tool decides
 whether the next step is allowed, not the model.
 
 > **Status: under construction.** This is the skeleton of the first version:
-> the package, `itm init` and the CI. The commands below are being ported, one
+> the package, `itm init`, the base rules and the CI. The commands below are being ported, one
 > pull request at a time, from a private workspace that has shipped a real
 > product with agents every day. See the [roadmap](#roadmap).
 
@@ -66,6 +66,13 @@ your repos, what you know about them and a journal of requests. Your repos
 are cloned inside it, in `repos/`. The tools and the base rules come from the
 package; the work folder is yours and stays private.
 
+The base rules are what your agent follows: how a request is handled
+(understand, classify, record, execute, close), the branches, what needs your
+confirmation before acting outside, what the hooks control, how credentials
+are kept and how the work folder learns from its mistakes. `itm init` copies
+them to `.itm/rules/` and your `AGENTS.md` points to them; run it again after
+an upgrade to bring them up to date. Your own rules go in `AGENTS.md`.
+
 ## Roadmap
 
 First version, without the autopilot:
@@ -76,7 +83,8 @@ First version, without the autopilot:
    issue, comment, read and API.
 3. **Extras:** mutation checks, page load measurement (with Playwright), local HTTP, PDF text,
    Terraform state, token usage, doctor, setup and credentials.
-4. **Base rules:** the generic `AGENTS.md` and the flows that agents follow.
+4. **Base rules (done):** the generic `AGENTS.md` and the flows that agents
+   follow, in `.itm/rules/` of every work folder.
 
 Later: parallel sessions with one local environment per worktree, and an
 autopilot that takes issues to merge on its own.

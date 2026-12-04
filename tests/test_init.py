@@ -3,7 +3,8 @@ import shutil
 import tempfile
 import unittest
 
-from issue_to_merge.commands.init import LAYOUT, MARKER
+from issue_to_merge import __version__
+from issue_to_merge.commands.init import LAYOUT, MARKER, RULES_REF, RULES_SOURCE, rule_files
 
 from .helpers import run_itm
 
@@ -61,6 +62,82 @@ class InitTest(unittest.TestCase):
         code, _, err = run_itm("init", self.folder)
         self.assertEqual(code, 1)
         self.assertIn("is not a folder", err)
+
+    def read(self, rel):
+        with open(self.path(rel), encoding="utf-8", newline="") as handle:
+            return handle.read()
+
+    def test_copies_the_base_rules(self):
+        code, out, err = run_itm("init", self.folder)
+        self.assertEqual(code, 0, err)
+        self.assertIn("rules    .itm/rules/", out)
+        for rel in rule_files():
+            with open(os.path.join(RULES_SOURCE, *rel.split("/")), encoding="utf-8") as handle:
+                self.assertEqual(self.read(".itm/rules/" + rel), handle.read(), rel)
+        self.assertEqual(self.read(".itm/rules/VERSION"), __version__ + "\n")
+
+    def test_local_files_point_to_the_base_rules(self):
+        run_itm("init", self.folder)
+        self.assertIn(RULES_REF, self.read("AGENTS.md"))
+        self.assertEqual(self.read("CLAUDE.md").splitlines(), ["@" + RULES_REF, "@AGENTS.md"])
+        self.assertTrue(os.path.isfile(self.path(RULES_REF)))
+        self.assertIn(".itm/", self.read(".gitignore").splitlines())
+
+    def test_refreshes_the_rules_and_keeps_local_files(self):
+        run_itm("init", self.folder)
+        with open(self.path(".itm/rules/AGENTS.md"), "w", encoding="utf-8") as handle:
+            handle.write("an old version\n")
+        with open(self.path(".itm/rules/VERSION"), "w", encoding="utf-8") as handle:
+            handle.write("0.0.0\n")
+        local = self.read("AGENTS.md") + "- my rule\n"
+        with open(self.path("AGENTS.md"), "w", encoding="utf-8", newline="") as handle:
+            handle.write(local)
+        code, out, err = run_itm("init", self.folder)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("an old version", self.read(".itm/rules/AGENTS.md"))
+        self.assertEqual(self.read(".itm/rules/VERSION"), __version__ + "\n")
+        self.assertEqual(self.read("AGENTS.md"), local)
+        self.assertNotIn("Warning", out)
+
+    def test_warns_when_kept_files_do_not_point_to_the_rules(self):
+        os.makedirs(self.folder)
+        for rel in ("AGENTS.md", "CLAUDE.md"):
+            with open(self.path(rel), "w", encoding="utf-8") as handle:
+                handle.write("mine\n")
+        code, out, err = run_itm("init", self.folder)
+        self.assertEqual(code, 0, err)
+        self.assertIn("Warning: AGENTS.md does not point to the base rules", out)
+        self.assertIn("Warning: CLAUDE.md does not point to the base rules", out)
+        self.assertEqual(self.read("AGENTS.md"), "mine\n")
+
+    def test_itm_that_is_a_file_stops_before_writing(self):
+        os.makedirs(self.folder)
+        with open(self.path(".itm"), "w", encoding="utf-8") as handle:
+            handle.write("x\n")
+        code, _, err = run_itm("init", self.folder)
+        self.assertEqual(code, 1)
+        self.assertIn(".itm exists and is not a folder", err)
+        self.assertEqual(os.listdir(self.folder), [".itm"])
+
+    def test_rule_that_is_a_folder_stops_before_writing(self):
+        os.makedirs(self.path(".itm/rules/AGENTS.md"))
+        code, _, err = run_itm("init", self.folder)
+        self.assertEqual(code, 1)
+        self.assertIn(".itm/rules/AGENTS.md exists and is not a file", err)
+        self.assertEqual(sorted(os.listdir(self.folder)), [".itm"])
+
+    def test_rules_folder_that_is_a_link_stops_before_writing(self):
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(elsewhere)
+        os.makedirs(self.path(".itm"))
+        try:
+            os.symlink(elsewhere, self.path(".itm/rules"), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symbolic links are not available here")
+        code, _, err = run_itm("init", self.folder)
+        self.assertEqual(code, 1)
+        self.assertIn(".itm/rules is a symbolic link", err)
+        self.assertEqual(os.listdir(elsewhere), [])
 
     def test_layout_has_no_personal_or_absolute_paths(self):
         for rel, content in LAYOUT:

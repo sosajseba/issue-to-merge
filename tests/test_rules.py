@@ -1,0 +1,108 @@
+"""The base rules shipped in the package: every command they name exists or
+is marked as coming, their links resolve, and they ship with the package."""
+import fnmatch
+import os
+import re
+import unittest
+
+from issue_to_merge.cli import COMMANDS
+from issue_to_merge.commands.init import RULES_SOURCE, rule_files
+
+from .helpers import ROOT
+
+# A row of the Commands table of the base AGENTS.md:
+#   | `itm <name>` | what for | available |  or  | ... | coming (#<n>) |
+ROW = re.compile(r"^\| `itm ([a-z][a-z-]*)` \|.*\| ([^|]+?) \|\s*$")
+MENTION = re.compile(r"`itm ([a-z][a-z-]*)")
+LINK = re.compile(r"\]\(([^)#\s]+)(#[^)]*)?\)")
+
+
+def glob_matches(path, pattern):
+    """Like the globs of setuptools: `*` never crosses a `/`."""
+    parts, wanted = path.split("/"), pattern.split("/")
+    return len(parts) == len(wanted) and all(
+        fnmatch.fnmatchcase(part, want) for part, want in zip(parts, wanted))
+
+
+def read(rel):
+    with open(os.path.join(RULES_SOURCE, *rel.split("/")), encoding="utf-8") as handle:
+        return handle.read()
+
+
+def command_table():
+    table = {}
+    for line in read("AGENTS.md").splitlines():
+        match = ROW.match(line)
+        if match:
+            table[match.group(1)] = match.group(2).strip()
+    return table
+
+
+class RulesTest(unittest.TestCase):
+    def test_ships_agents_and_the_flows(self):
+        self.assertEqual(rule_files(), [
+            "AGENTS.md",
+            "flows/branches.md",
+            "flows/development.md",
+            "flows/improvements.md",
+            "flows/models.md",
+            "flows/request.md",
+        ])
+
+    def test_command_table_matches_the_cli(self):
+        table = command_table()
+        self.assertIn("init", table)
+        for name, status in table.items():
+            if name in COMMANDS:
+                self.assertEqual(
+                    status, "available",
+                    "itm %s is available now: mark it `available` in the Commands "
+                    "table of src/issue_to_merge/rules/AGENTS.md" % name)
+            else:
+                self.assertRegex(
+                    status, r"^coming \(#\d+\)$",
+                    "itm %s is not in the package: its status has to be "
+                    "`coming (#<issue>)`" % name)
+        for name in COMMANDS:
+            self.assertIn(name, table,
+                          "itm %s is missing from the Commands table of the base rules" % name)
+
+    def test_every_command_named_is_in_the_table(self):
+        table = command_table()
+        for rel in rule_files():
+            for name in MENTION.findall(read(rel)):
+                self.assertIn(name, table, "%s names `itm %s`, which is not in the "
+                                           "Commands table" % (rel, name))
+
+    def test_relative_links_resolve(self):
+        for rel in rule_files():
+            base = os.path.dirname(os.path.join(RULES_SOURCE, *rel.split("/")))
+            for target, _ in LINK.findall(read(rel)):
+                if "://" in target:
+                    continue
+                path = os.path.normpath(os.path.join(base, *target.split("/")))
+                self.assertTrue(os.path.isfile(path), "%s links to %s" % (rel, target))
+                self.assertTrue(path.startswith(RULES_SOURCE + os.sep),
+                                "%s links outside the rules: %s" % (rel, target))
+
+    def test_no_leftovers_of_the_original_workspace(self):
+        # The rules were ported from a workspace whose tool was `ws` and whose
+        # folders had other names: none of that applies in a work folder.
+        for rel in rule_files():
+            text = read(rel)
+            for old in ("`ws ", "./ws", "registro/", "flujos/", "catalogo/", "conocimiento/"):
+                self.assertNotIn(old, text, "%s: %s" % (rel, old))
+
+    def test_package_data_covers_every_rule(self):
+        with open(os.path.join(ROOT, "pyproject.toml"), encoding="utf-8") as handle:
+            text = handle.read()
+        section = text.split("[tool.setuptools.package-data]", 1)
+        self.assertEqual(len(section), 2, "pyproject.toml has no package-data section")
+        patterns = re.findall(r'"(rules/[^"]+)"', section[1].split("\n[", 1)[0])
+        for rel in rule_files():
+            self.assertTrue(any(glob_matches("rules/" + rel, pattern) for pattern in patterns),
+                            "rules/%s is not in package-data: it would not ship" % rel)
+
+
+if __name__ == "__main__":
+    unittest.main()
