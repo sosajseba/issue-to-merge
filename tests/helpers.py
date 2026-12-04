@@ -17,7 +17,9 @@ def run_itm(*args, cwd=None, stdin=None):
         cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         **({"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL})
     )
-    return proc.returncode, proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
+    # On Windows, print() ends lines with CRLF: the tests compare LF.
+    return (proc.returncode, proc.stdout.decode("utf-8").replace("\r\n", "\n"),
+            proc.stderr.decode("utf-8").replace("\r\n", "\n"))
 
 
 def write(path, content):
