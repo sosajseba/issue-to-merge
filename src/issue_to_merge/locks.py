@@ -20,7 +20,12 @@ A second taker is refused at once or, with `wait` seconds and a live process
 holding the lock, waits up to that limit, looking every WAIT_STEP seconds and
 saying once who holds it. If the process that took it no longer exists (or
 the lock does not say which one it is), there is no waiting: nobody will
-release it.
+release it. A lock that does not say its whole process yet (empty, half
+written, or unreadable while another process deletes it, as Windows does) is
+looked at again for FRESH seconds, counted by the one who waits, before it is
+taken as abandoned: its creator may not have written it yet, or may be
+releasing it. So an abandoned one is refused after that grace, also without
+`wait`.
 
 Locks are released at the end, also on an error or Ctrl+C. A lock says the
 process that took it: if that process died without releasing it, stale()
@@ -46,14 +51,20 @@ DESCRIPTIONS = {
     "environment": "itm verify is using the local environment of %s",
 }
 PROCESS = re.compile(r"^process (\d+)")
+# The whole text of a lock, written at once by take(): "process <pid>, since
+# <time>". Without ", since" the pid may be cut in half.
+COMPLETE = re.compile(r"^process (\d+), since ")
 NAME_RE = re.compile(r"^[A-Za-z0-9_.@-]+$")
 KIND_RE = re.compile(r"^[a-z][a-z-]*$")
 # Seconds between one look and the next while waiting for a lock.
 WAIT_STEP = 5
 # The limit of a wait without a number: half an hour.
 DEFAULT_WAIT = 1800
-# What the creator of a lock may take to write its process into it.
+# What the creator of a lock may take to write its process into it, and what
+# one who waits looks again at a lock that does not say it yet.
 FRESH = 2
+# Seconds between looks at a lock that does not say its process yet.
+FRESH_STEP = 0.05
 
 
 def folder(root):
@@ -112,7 +123,7 @@ def _fresh(lock):
     creates it empty and only then writes the process. Empty and old, it is
     from a process that died in between."""
     try:
-        return time.time() - lock.stat().st_mtime < FRESH
+        return 0 <= time.time() - lock.stat().st_mtime < FRESH  # a future mtime says nothing
     except OSError:
         return False
 
@@ -123,6 +134,7 @@ def _create(root, lock, name, kind, what, reason, wait, where=None):
     what = what or ("another " + kind + " run")
     limit = time.monotonic() + wait
     told = False
+    incomplete_since = None
     while True:
         try:
             return os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -138,14 +150,25 @@ def _create(root, lock, name, kind, what, reason, wait, where=None):
             raise ItmError("The lock %s could not be created: %s." % (lock, error.strerror or error))
         text = held(root, name, kind, where)
         if text is None:
+            incomplete_since = None  # released: the next one gets its own grace
             time.sleep(0.01)
             continue  # released between the attempt and the read
-        if text == "no data" and _fresh(lock):
-            time.sleep(0.05)  # just created by another that has not written its process yet
-            continue
+        if not COMPLETE.match(text):
+            # Empty, half written or unreadable: just created by another that
+            # has not written its process yet, or being released (on Windows a
+            # file being deleted cannot be read nor stat'ed). The grace is
+            # counted here, not by the mtime: a failed stat says nothing.
+            now = time.monotonic()
+            if incomplete_since is None:
+                incomplete_since = now
+            if now - incomplete_since < FRESH or _fresh(lock):
+                time.sleep(FRESH_STEP)
+                continue
+        else:
+            incomplete_since = None
         if not wait or text.startswith("unreadable"):
             raise ItmError(message(root, name, what, kind, reason, where))
-        m = PROCESS.match(text)
+        m = COMPLETE.match(text)
         if not m or not process_alive(int(m.group(1))):
             raise ItmError("Not waiting: the process that took it no longer exists, and it will not release it. "
                            + message(root, name, what, kind, reason, where))

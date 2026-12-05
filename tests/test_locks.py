@@ -101,6 +101,102 @@ class LocksTest(unittest.TestCase):
             with locks.take(self.root, "demo", "mutate", wait=30):
                 pass
 
+    def _released_on_the_next_look(self, lock):
+        """time.sleep of locks that releases the lock at the first look, as
+        the holder does on its own: no thread, no timing."""
+        looks = []
+
+        def sleep(seconds):
+            looks.append(seconds)
+            if lock.is_dir():
+                lock.rmdir()
+            elif lock.exists():
+                lock.unlink()
+
+        return mock.patch.object(locks.time, "sleep", sleep), looks
+
+    def test_an_empty_lock_whose_stat_fails_is_looked_at_again(self):
+        # Issue #27: on Windows a lock being released reads empty and its stat
+        # fails, so it looked old and its holder dead. It is released next.
+        lock = locks.path(self.root, "demo", "instance")
+        lock.parent.mkdir(parents=True)
+        lock.write_text("", encoding="utf-8")
+        patch, looks = self._released_on_the_next_look(lock)
+        for wait in (0, 30):
+            lock.write_text("", encoding="utf-8")
+            looks.clear()
+            with patch, mock.patch.object(locks, "_fresh", return_value=False):
+                with locks.take(self.root, "demo", "instance", wait=wait):
+                    self.assertTrue(locks.held(self.root, "demo", "instance").startswith("process %d," % os.getpid()))
+            self.assertEqual(looks, [locks.FRESH_STEP])
+
+    def test_a_half_written_lock_is_looked_at_again(self):
+        # Read between the creation and the end of the write: the pid may be
+        # cut, and the cut one may be dead.
+        lock = locks.path(self.root, "demo", "instance")
+        lock.parent.mkdir(parents=True)
+        lock.write_text("process %d" % dead_pid(), encoding="utf-8")
+        old = time.time() - 60
+        os.utime(str(lock), (old, old))
+        patch, looks = self._released_on_the_next_look(lock)
+        with patch:
+            with locks.take(self.root, "demo", "instance", wait=30):
+                pass
+        self.assertEqual(looks, [locks.FRESH_STEP])
+
+    def test_a_lock_unreadable_while_it_is_released_is_looked_at_again(self):
+        # On Windows a file being deleted cannot be read either.
+        lock = locks.path(self.root, "demo", "instance")
+        lock.mkdir(parents=True)
+        patch, looks = self._released_on_the_next_look(lock)
+        with patch:
+            with locks.take(self.root, "demo", "instance"):
+                pass
+        self.assertEqual(looks, [locks.FRESH_STEP])
+
+    def test_a_lock_released_and_created_again_gets_a_new_grace(self):
+        # Seen empty, released, and created again by another one later than
+        # FRESH: that new one has not written its process yet either.
+        lock = locks.path(self.root, "demo", "instance")
+        lock.parent.mkdir(parents=True)
+        lock.write_text("", encoding="utf-8")
+        clock = [0.0]
+        texts = iter(["no data", None, "no data"])
+
+        def sleep(seconds):
+            clock[0] += locks.FRESH + 1
+            if clock[0] > 2 * (locks.FRESH + 1):
+                lock.unlink()
+
+        with mock.patch.object(locks.time, "sleep", sleep), \
+                mock.patch.object(locks.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(locks, "_fresh", return_value=False), \
+                mock.patch.object(locks, "held", lambda *a, **k: next(texts)):
+            with locks.take(self.root, "demo", "instance", wait=30):
+                pass
+
+    def test_a_lock_from_the_future_is_not_fresh(self):
+        lock = locks.path(self.root, "demo", "instance")
+        lock.parent.mkdir(parents=True)
+        lock.write_text("", encoding="utf-8")
+        later = time.time() + 3600
+        os.utime(str(lock), (later, later))
+        self.assertFalse(locks._fresh(lock))
+
+    def test_an_empty_lock_is_taken_as_abandoned_only_after_the_grace(self):
+        lock = locks.path(self.root, "demo", "mutate")
+        lock.parent.mkdir(parents=True)
+        lock.write_text("", encoding="utf-8")
+        old = time.time() - 60
+        os.utime(str(lock), (old, old))
+        start = time.monotonic()
+        with self.assertRaises(ItmError) as caught:
+            with locks.take(self.root, "demo", "mutate", wait=30):
+                pass
+        self.assertGreaterEqual(time.monotonic() - start, locks.FRESH)
+        self.assertIn("Not waiting", str(caught.exception))
+        self.assertTrue(lock.exists(), "a stale lock is never deleted on its own")
+
     def test_stale_lists_dead_and_unreadable_holders_only(self):
         folder = locks.folder(self.root)
         folder.mkdir(parents=True)
