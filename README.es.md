@@ -40,8 +40,8 @@ agente y toda persona, cada vez.
   verde y la rama al día. Los cambios a `.github/`, permisos, secretos o
   infraestructura los mergea una persona.
 - **Custodia de credenciales.** El token de GitHub vive en el almacén del
-  sistema operativo (Administrador de credenciales de Windows, `systemd-creds`
-  en Linux) y se lee dentro del proceso de la herramienta. Ningún comando lo
+  sistema operativo (Administrador de credenciales de Windows, el Llavero de
+  macOS, `systemd-creds` en Linux) y se lee dentro del proceso de la herramienta. Ningún comando lo
   imprime; el agente nunca lo ve.
 - **Máscara de secretos.** Los archivos de configuración, los diffs de los
   pull requests y el estado de Terraform se muestran con una máscara por lista
@@ -58,7 +58,7 @@ agente y toda persona, cada vez.
 
 Anda con cualquier agente que lea `AGENTS.md`: Claude Code, Codex, Cursor,
 Copilot y otros. Python 3.8+ solo con la biblioteca estándar: no hay nada que
-instalar aparte de git y Python. El CI lo prueba en Linux y en Windows.
+instalar aparte de git y Python. El CI lo prueba en Linux, macOS y Windows.
 
 ## Instalación
 
@@ -71,6 +71,12 @@ uv tool install issue-to-merge
 ```
 
 Quedan dos comandos: `issue-to-merge` y su forma corta, `itm`.
+
+Anda en Linux, macOS y Windows. El token de GitHub lo guarda el sistema
+operativo: en Linux necesita systemd 256 o más nuevo (`systemd-creds`); en
+macOS va al Llavero de inicio de sesión; en Windows, al Administrador de
+credenciales. Para probarlo por primera vez en una Mac:
+[docs/macos.es.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/macos.es.md).
 
 ## Primeros pasos
 

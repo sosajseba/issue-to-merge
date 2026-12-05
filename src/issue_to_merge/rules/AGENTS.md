@@ -236,12 +236,13 @@ with uncommitted changes.
   **token** for the GitHub API (pull requests, reviews, the catalog,
   `itm api`).
 - The token lives encrypted by the operating system: the Windows Credential
-  Manager, or `systemd-creds --user` on Linux. The tools read it inside their
-  own process; no command prints it. The SSH key is used by git through the
-  agent: nobody reads it.
+  Manager, the macOS Keychain, or `systemd-creds --user` on Linux. The tools
+  read it inside their own process; no command prints it. The SSH key is used
+  by git through the agent: nobody reads it.
 - Never: show them, copy them, pass them as an argument, write them to a file,
-  build URLs with a token, print the URLs of remotes, or read credential or
-  key files (`~/.ssh` included). The key, its passphrase and the agent are
+  build URLs with a token, print the URLs of remotes, read credential or
+  key files (`~/.ssh` included), or ask the Keychain for a password
+  (`security find-generic-password`, `security dump-keychain`). The key, its passphrase and the agent are
   managed by the person.
 - If one is missing, the person loads it in their own terminal with
   `itm credentials`: an agent cannot.

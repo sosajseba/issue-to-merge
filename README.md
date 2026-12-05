@@ -40,7 +40,8 @@ time.
   up to date. Changes to `.github/`, permissions, secrets or infrastructure are
   merged by a person.
 - **Credential custody.** The GitHub token lives in the operating system
-  store (Windows Credential Manager, `systemd-creds` on Linux) and is read
+  store (Windows Credential Manager, the macOS Keychain, `systemd-creds` on
+  Linux) and is read
   inside the tool's own process. No command prints it; the agent never sees
   it.
 - **Secret masking.** Configuration files, pull request diffs and Terraform
@@ -58,7 +59,7 @@ time.
 
 It works with any agent that reads `AGENTS.md`: Claude Code, Codex, Cursor,
 Copilot and others. Python 3.8+ with the standard library only: nothing to
-install besides git and Python. The CI tests it on Linux and Windows.
+install besides git and Python. The CI tests it on Linux, macOS and Windows.
 
 ## Install
 
@@ -71,6 +72,12 @@ uv tool install issue-to-merge
 ```
 
 You get two commands: `issue-to-merge` and its short form, `itm`.
+
+It runs on Linux, macOS and Windows. The GitHub token is kept by the
+operating system: on Linux it needs systemd 256 or newer (`systemd-creds`);
+on macOS it goes to your login Keychain; on Windows, to the Credential
+Manager. Trying it on a Mac for the first time:
+[docs/macos.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/macos.md).
 
 ## Quick start
 

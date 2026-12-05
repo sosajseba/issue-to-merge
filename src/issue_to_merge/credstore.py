@@ -11,8 +11,15 @@ TPM's, and the file is bound to this user on this machine. Copied to another
 one, it does not decrypt. Without systemd-creds, or without its --user
 option, the store does not work: a secret is never stored in clear.
 
-In both cases only this account on this machine can get it back, and it never
-touches a working tree.
+On macOS, each secret is a generic password in the user's default Keychain
+(the login one), with the service "<ITM_CREDSTORE_PREFIX>:<name>", stored and
+read with the system's "security" tool. The value reaches "security" through
+its standard input (its interactive mode), never as an argument, so it does
+not show in the list of processes. It can be seen and removed in the
+"Keychain Access" app.
+
+In the three cases only this account on this machine can get it back, and it
+never touches a working tree.
 
 On purpose there is no command that prints a secret: the consumers (the
 GitHub API client) read it with read_secret inside their own process. That way
@@ -62,18 +69,27 @@ def _windows():
     return sys.platform == "win32"
 
 
+def _macos():
+    return sys.platform == "darwin"
+
+
 def available():
     if _windows():
         return True
+    if _macos():
+        return _security() is not None
     return sys.platform.startswith("linux") and _systemd_creds() is not None
 
 
 def unavailable_reason():
     """Why there is no store on this machine, to show it."""
+    if _macos():
+        return "the credential store on macOS needs the system's security tool, and it was not found"
     if sys.platform.startswith("linux"):
         return ("the credential store on Linux needs systemd-creds (systemd 256 or newer); "
                 "this machine does not have it")
-    return "the credential store works on Windows and on Linux with systemd 256+; this platform has no backend"
+    return ("the credential store works on Windows, on macOS and on Linux with systemd 256+; "
+            "this platform has no backend")
 
 
 def _require_store():
@@ -93,7 +109,7 @@ def _not_loaded(name):
 SYSTEMD_CREDS = None  # the command as a list; None = the one on the PATH
 CRED_DIR = None       # base folder; None = $XDG_CONFIG_HOME/itm or ~/.config/itm
 
-_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
+_NAME = re.compile(r"[A-Za-z0-9._-]+\Z")
 
 
 def _systemd_creds():
@@ -210,6 +226,112 @@ def _linux_remove(name, cfg):
     return True
 
 
+# --- macOS: the Keychain, with security ----------------------------------------
+
+# The tests set these to use a fake security, or the real one against a
+# temporary keychain. Nothing else touches them.
+SECURITY = None   # the command as a list; None = /usr/bin/security or the one on the PATH
+KEYCHAIN = None   # path of a keychain; None = the user's default one (login)
+SECURITY_DEFAULT = "/usr/bin/security"
+
+# The exit code of security when the item is not there (errSecItemNotFound).
+SECURITY_NOT_FOUND = 44
+
+# What a word of the interactive line of security keeps as it is: printable
+# ASCII without spaces, quotes or backslashes, which that line splits on or
+# unescapes. A GitHub token never has them.
+_LINE_WORD = re.compile(r"[!#-&(-\[\]-~]+\Z")
+
+
+def _security():
+    if SECURITY is not None:
+        return list(SECURITY)
+    for exe in (SECURITY_DEFAULT, shutil.which("security")):
+        if exe and os.path.isfile(exe):
+            return [exe]
+    return None
+
+
+def _security_run(args, data=None):
+    command = _security()
+    if command is None:
+        raise ItmError("There is no credential store: %s." % unavailable_reason())
+    try:
+        return subprocess.run(command + args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ItmError("security did not answer: %s" % error)
+
+
+def _item(name, cfg):
+    """The account, the service and, in the tests, the keychain."""
+    return ["-a", name, "-s", _target(name, cfg)], ([KEYCHAIN] if KEYCHAIN is not None else [])
+
+
+def _security_code(result):
+    # Only the code: what security writes on an error is not shown.
+    return "security ended with code %d" % result.returncode
+
+
+def _macos_exists(name, cfg):
+    item, keychain = _item(name, cfg)
+    result = _security_run(["find-generic-password"] + item + keychain)
+    if result.returncode == 0:
+        return True
+    if result.returncode == SECURITY_NOT_FOUND:
+        return False
+    raise ItmError("%s could not be looked up in the Keychain: %s" % (name, _security_code(result)))
+
+
+def _macos_read(name, cfg):
+    item, keychain = _item(name, cfg)
+    result = _security_run(["find-generic-password"] + item + ["-w"] + keychain)
+    if result.returncode == SECURITY_NOT_FOUND:
+        raise _not_loaded(name)
+    if result.returncode != 0:
+        raise ItmError("%s could not be read from the Keychain: %s" % (name, _security_code(result)))
+    try:
+        text = result.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ItmError("%s could not be read from the Keychain: the content is not UTF-8 text." % name)
+    # security ends the password with a newline of its own.
+    return text[:-1] if text.endswith("\n") else text
+
+
+def _macos_write(name, value, cfg):
+    # The value goes on the standard input of "security -i", never as an
+    # argument: the arguments of a process can be seen by any user of the
+    # machine. That line is split on spaces and unescaped, so a value that
+    # would not get there as it is is refused before anything is stored.
+    if not _LINE_WORD.match(value):
+        raise ItmError("%s could not be stored: on macOS the value can only have printable ASCII characters, "
+                       "without spaces, quotes or backslashes (a GitHub token never has them)." % name)
+    item, keychain = _item(name, cfg)
+    for word in item + keychain:
+        if not _LINE_WORD.match(word):
+            raise ItmError("%s could not be stored: %r cannot go in the line of security." % (name, word))
+    line = " ".join(["add-generic-password", "-U"] + item + ["-w", value] + keychain) + "\n"
+    _security_run(["-i"], data=line.encode("ascii"))
+    # security -i does not always end with an error code when the command in
+    # its line fails: what was stored is read back and must be the same.
+    try:
+        same = _macos_read(name, cfg) == value
+    except ItmError:
+        same = False
+    if not same:
+        raise ItmError("%s could not be stored: the Keychain did not give the same value back." % name)
+
+
+def _macos_remove(name, cfg):
+    item, keychain = _item(name, cfg)
+    result = _security_run(["delete-generic-password"] + item + keychain)
+    if result.returncode == 0:
+        return True
+    if result.returncode == SECURITY_NOT_FOUND:
+        return False
+    raise ItmError("%s could not be removed from the Keychain: %s" % (name, _security_code(result)))
+
+
 # --- Windows: Credential Manager -----------------------------------------------
 
 if sys.platform == "win32":
@@ -256,6 +378,8 @@ def _target(name, cfg):
 def secret_exists(name, cfg):
     if not available():
         return False
+    if _macos():
+        return _macos_exists(name, cfg)
     if not _windows():
         return _linux_exists(name, cfg)
     handle = ctypes.POINTER(_CREDENTIAL)()
@@ -270,6 +394,8 @@ def read_secret(name, cfg):
     show it, and never pass it as an argument to another program."""
     require_known(name)
     _require_store()
+    if _macos():
+        return _macos_read(name, cfg)
     if not _windows():
         return _linux_read(name, cfg)
     handle = ctypes.POINTER(_CREDENTIAL)()
@@ -292,6 +418,8 @@ def read_secret(name, cfg):
 def write_secret(name, value, cfg):
     require_known(name)
     _require_store()
+    if _macos():
+        return _macos_write(name, value, cfg)
     if not _windows():
         return _linux_write(name, value, cfg)
     blob = value.encode("utf-16-le")
@@ -318,6 +446,8 @@ def remove_secret(name, cfg):
     """True if it was removed, False if it did not exist."""
     require_known(name)
     _require_store()
+    if _macos():
+        return _macos_remove(name, cfg)
     if not _windows():
         return _linux_remove(name, cfg)
     if _CredDelete(_target(name, cfg), CRED_TYPE_GENERIC, 0):
