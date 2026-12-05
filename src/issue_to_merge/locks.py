@@ -166,9 +166,15 @@ def _create(root, lock, name, kind, what, reason, wait, where=None):
                 continue
         else:
             incomplete_since = None
+        m = COMPLETE.match(text)
+        if (not wait or not m or not process_alive(int(m.group(1)))) and held(root, name, kind, where) != text:
+            # Released (or taken again) between the read and now: its holder
+            # deletes it before it ends, so a dead process with the same text
+            # still there is a lock really left behind.
+            incomplete_since = None
+            continue
         if not wait or text.startswith("unreadable"):
             raise ItmError(message(root, name, what, kind, reason, where))
-        m = COMPLETE.match(text)
         if not m or not process_alive(int(m.group(1))):
             raise ItmError("Not waiting: the process that took it no longer exists, and it will not release it. "
                            + message(root, name, what, kind, reason, where))

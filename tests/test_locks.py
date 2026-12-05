@@ -175,6 +175,28 @@ class LocksTest(unittest.TestCase):
             with locks.take(self.root, "demo", "instance", wait=30):
                 pass
 
+    def test_a_holder_that_releases_and_ends_after_the_read_is_not_dead(self):
+        # The text was whole, but before its process was looked at, the holder
+        # released the lock and ended (CI run 44, windows-latest / 3.8).
+        lock = locks.path(self.root, "demo", "instance")
+        lock.parent.mkdir(parents=True)
+        for wait in (0, 30):
+            lock.write_text("process %d, since now" % dead_pid(), encoding="utf-8")
+            reads = []
+            real_held = locks.held
+
+            def held(*args, **kwargs):
+                text = real_held(*args, **kwargs)
+                reads.append(text)
+                if len(reads) == 1:
+                    lock.unlink()  # it ends right after this read
+                return text
+
+            with mock.patch.object(locks, "held", held):
+                with locks.take(self.root, "demo", "instance", wait=wait):
+                    pass
+            self.assertEqual(reads[1], None)
+
     def test_a_lock_from_the_future_is_not_fresh(self):
         lock = locks.path(self.root, "demo", "instance")
         lock.parent.mkdir(parents=True)
