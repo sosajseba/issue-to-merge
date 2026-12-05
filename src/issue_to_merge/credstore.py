@@ -109,7 +109,7 @@ def _not_loaded(name):
 SYSTEMD_CREDS = None  # the command as a list; None = the one on the PATH
 CRED_DIR = None       # base folder; None = $XDG_CONFIG_HOME/itm or ~/.config/itm
 
-_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
+_NAME = re.compile(r"[A-Za-z0-9._-]+\Z")
 
 
 def _systemd_creds():
@@ -240,7 +240,7 @@ SECURITY_NOT_FOUND = 44
 # What a word of the interactive line of security keeps as it is: printable
 # ASCII without spaces, quotes or backslashes, which that line splits on or
 # unescapes. A GitHub token never has them.
-_LINE_WORD = re.compile(r"^[!#-&(-\[\]-~]+$")
+_LINE_WORD = re.compile(r"[!#-&(-\[\]-~]+\Z")
 
 
 def _security():

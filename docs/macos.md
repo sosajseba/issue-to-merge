@@ -34,8 +34,11 @@ cd ~/itm-try
 itm setup
 ```
 
-`itm setup` asks for your git e-mail and name and your GitHub account. It only
-writes inside `~/itm-try`.
+`itm setup` asks for your git e-mail and name, your GitHub account, how git
+talks to GitHub and the prefix of the credential store, and then asks you to
+confirm. For the protocol, answer `ssh` only if your SSH key is already loaded
+in the agent (`ssh-add -l` lists it); otherwise answer `https`. Keep the
+prefix as it is (`itm`). It only writes inside `~/itm-try`.
 
 ## 3. The token in the Keychain
 
@@ -52,6 +55,10 @@ to your login Keychain without passing through the command line.
 itm credentials check     # [OK] github-pat
 itm credentials verify    # [OK] GitHub ... HTTP 200
 ```
+
+With `ssh` as the protocol, `verify` also checks which account GitHub
+recognizes your SSH key as: a `[FAILED] GitHub SSH` there is about the key,
+not about the Keychain.
 
 To see it where macOS keeps it: open **Keychain Access**, choose the *login*
 keychain and search for `itm:github-pat`. It is a password item whose account

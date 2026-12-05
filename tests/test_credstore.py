@@ -136,7 +136,7 @@ class LinuxStoreTest(unittest.TestCase):
             credstore._linux_read("github-pat", Cfg("other"))
 
     def test_a_prefix_with_slashes_or_dots_is_refused(self):
-        for prefix in ("../outside", "..", ".", "a/b", "a b", ""):
+        for prefix in ("../outside", "..", ".", "a/b", "a b", "", "itm\n"):
             with self.assertRaisesRegex(ItmError, "ITM_CREDSTORE_PREFIX", msg=prefix):
                 credstore._cred_file("github-pat", Cfg(prefix))
             with self.assertRaisesRegex(ItmError, "ITM_CREDSTORE_PREFIX", msg=prefix):
@@ -348,7 +348,8 @@ class MacStoreTest(unittest.TestCase):
         self.assertFalse(credstore._macos_exists("github-pat", Cfg("other")))
 
     def test_a_value_the_line_would_change_is_refused_before_storing(self):
-        for value in ("with space", 'quo"te', "quo'te", "back\\slash", "tab\there", "new\nline", "eñe", ""):
+        for value in ("with space", 'quo"te', "quo'te", "back\\slash", "tab\there", "new\nline", "eñe", "",
+                      "ends-in-newline\n", "ends-in-return\r"):
             with self.assertRaisesRegex(ItmError, "printable ASCII", msg=repr(value)):
                 credstore._macos_write("github-pat", value, self.cfg)
         self.assertFalse(self.log.exists())

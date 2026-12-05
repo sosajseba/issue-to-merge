@@ -34,8 +34,11 @@ cd ~/itm-prueba
 itm setup
 ```
 
-`itm setup` pide tu e-mail y tu nombre de git y tu cuenta de GitHub. Solo
-escribe dentro de `~/itm-prueba`.
+`itm setup` pide tu e-mail y tu nombre de git, tu cuenta de GitHub, cómo habla
+git con GitHub y el prefijo del almacén de credenciales, y después pide
+confirmar. En el protocolo, contestá `ssh` solo si tu clave SSH ya está
+cargada en el agente (`ssh-add -l` la lista); si no, contestá `https`. El
+prefijo dejalo como está (`itm`). Solo escribe dentro de `~/itm-prueba`.
 
 ## 3. El token en el Llavero
 
@@ -52,6 +55,10 @@ inicio de sesión sin pasar por la línea de comandos.
 itm credentials check     # [OK] github-pat
 itm credentials verify    # [OK] GitHub ... HTTP 200
 ```
+
+Con `ssh` como protocolo, `verify` además controla con qué cuenta reconoce
+GitHub tu clave SSH: un `[FAILED] GitHub SSH` ahí es de la clave, no del
+Llavero.
 
 Para verlo donde lo guarda macOS: abrí **Acceso a Llaveros**, elegí el
 llavero *inicio de sesión* y buscá `itm:github-pat`. Es una contraseña cuya
