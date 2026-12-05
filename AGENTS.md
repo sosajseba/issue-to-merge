@@ -19,7 +19,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/config.py` | The work folder (`itm.env` marks it) and its configuration (`itm.env`, `.itm/config.env`) |
 | `src/issue_to_merge/policy.py` | The content policy: credentials, local paths, leak phrases and agent configuration paths; profiles per repo |
 | `src/issue_to_merge/mask.py` | The allow-list mask of configuration files, Terraform state and outputs |
-| `src/issue_to_merge/credstore.py` | The credential store: Windows Credential Manager, `systemd-creds --user` on Linux |
+| `src/issue_to_merge/credstore.py` | The credential store: Windows Credential Manager, the macOS Keychain (`security`), `systemd-creds --user` on Linux |
 | `src/issue_to_merge/gitutil.py` | Running git, always with its arguments as a list |
 | `src/issue_to_merge/github.py` | The GitHub API client: token from the store, never sent to another origin; answers that are not JSON are not shown |
 | `src/issue_to_merge/published.py` | What the GitHub commands share: repo names and the policy applied to a text before it is published |
@@ -35,11 +35,11 @@ as one issue and one pull request.
 | `src/issue_to_merge/cleanup.py` | Cleanup of merged work branches, local and remote, and of their worktrees |
 | `src/issue_to_merge/catalog.py` | The catalog of repos of the work folder (`catalog/repos.tsv`) |
 | `src/issue_to_merge/rules/` | The base rules that ship with the package (`AGENTS.md` and `flows/`): `itm init` copies them to `.itm/rules/` of the work folder |
-| `docs/` | Documentation of contracts a repo can meet (`instances.md`), in English and Spanish |
+| `docs/` | Documentation of contracts a repo can meet (`instances.md`) and the guide to try it on a Mac (`macos.md`), in English and Spanish |
 | `docs/demo/` | The demo of the README: `demo.py` runs the real circuit against a local remote and the fake GitHub of the tests and draws `circuit.svg`; `tests/test_demo.py` checks it is up to date |
 | `examples/` | Minimal repos that meet those contracts, used by the tests |
 | `tests/` | Unit and end-to-end tests (`unittest`) |
-| `.github/workflows/test.yml` | CI: Linux and Windows, Python 3.8 and the newest (3.8 on Linux, in a container), and the package (sdist and wheel) installed in a clean environment |
+| `.github/workflows/test.yml` | CI: Linux, macOS and Windows, Python 3.8 and the newest (3.8 on Linux, in a container), and the package (sdist and wheel) installed in a clean environment |
 | `.github/workflows/publish.yml` | Publishes the package on PyPI when a release `v<version>` is published, with trusted publishing (environment `pypi`) |
 
 ## Rules for the code
@@ -80,7 +80,10 @@ PYTHONPATH=src python -m unittest discover -s tests -t . -v
   folders.
 - Tests never reach the network and never touch a real repository: they build
   disposable repos, remotes and servers in a temporary folder.
-- Code that only exists on Windows is tested on Windows: the CI runs both.
+- Code that only exists on one system is tested on that system: the CI runs
+  Linux, macOS and Windows. The real Windows Credential Manager and the real
+  macOS Keychain are only touched on a CI runner (the Keychain, in a
+  temporary keychain the test creates and deletes).
 - The real-browser test of `itm measure` runs only with node and
   `ITM_TEST_PLAYWRIGHT=<folder of an installed playwright package>` (with its
   Chromium); run it when you change `proxy.py` or `measure.mjs`. The same

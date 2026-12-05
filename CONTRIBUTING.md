@@ -26,7 +26,7 @@ PYTHONPATH=src python -m issue_to_merge --help
 1. A branch per change (`feature/<slug>` or `fix/<slug>`), from `main`.
 2. Tests for the new behavior, with neutral fixtures.
 3. The pull request template filled in, with `Closes #<n>`.
-4. A green CI on Linux and Windows.
+4. A green CI on Linux, macOS and Windows.
 
 Keep a pull request to one issue: small pull requests are reviewed faster.
 

@@ -12,6 +12,8 @@ ITM_CREDSTORE_PREFIX:
 - on Windows, encrypted with your user's DPAPI key in the Credential Manager
   (Control Panel > Windows Credentials), where they can also be seen and
   removed;
+- on macOS, in your login Keychain, as the password of the service
+  "<prefix>:<name>", where Keychain Access shows it and can remove it;
 - on Linux, encrypted with systemd-creds --user (systemd 256+) in
   ~/.config/itm/<prefix>/<name>.cred.
 
