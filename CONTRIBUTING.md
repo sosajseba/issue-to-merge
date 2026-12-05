@@ -32,10 +32,13 @@ Keep a pull request to one issue: small pull requests are reviewed faster.
 
 ## Contributions made with AI agents
 
-Welcome: this project is built with coding agents too. Two conditions:
+Welcome: this project is built with coding agents too. Three conditions:
 
-- **You are responsible for every line.** Read and understand what you submit;
-  "the agent wrote it" is not an answer in a review.
+- **You are responsible for the change.** "The agent wrote it" is not an
+  answer in a review.
+- **Another agent reviews it, and tests cover it.** Before the pull request,
+  have a second agent review the change, and add tests for the new behavior:
+  that is how a change made with agents is checked here.
 - **Say so in the pull request** (which agent, and for what). It is not held
   against you; it helps the review.
 
