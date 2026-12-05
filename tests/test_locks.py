@@ -197,6 +197,30 @@ class LocksTest(unittest.TestCase):
                     pass
             self.assertEqual(reads[1], None)
 
+    def test_a_holder_that_ends_while_it_is_looked_at_is_not_dead(self):
+        # Alive when it was asked, then it released the lock and ended (CI
+        # run 47, windows-latest / 3.8): asking again would find it dead.
+        lock = locks.path(self.root, "demo", "instance")
+        lock.parent.mkdir(parents=True)
+        lock.write_text("process %d, since now" % os.getpid(), encoding="utf-8")
+        answers = []
+
+        def alive(pid):
+            answers.append(pid)
+            if len(answers) == 1:
+                return True
+            return False  # it ended after the first answer
+
+        def sleep(seconds):
+            if lock.exists():
+                lock.unlink()  # it released the lock before it ended
+
+        with mock.patch.object(locks, "process_alive", alive), mock.patch.object(locks.time, "sleep", sleep), \
+                mock.patch("issue_to_merge.locks.info"):
+            with locks.take(self.root, "demo", "instance", wait=30):
+                pass
+        self.assertEqual(len(answers), 1)
+
     def test_a_lock_from_the_future_is_not_fresh(self):
         lock = locks.path(self.root, "demo", "instance")
         lock.parent.mkdir(parents=True)
