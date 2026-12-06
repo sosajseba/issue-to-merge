@@ -13,6 +13,11 @@ same controls as a manual session.
                                   a session publishes its plan, with its ## Zone
   itm autopilot summary [--days N]
                                   what it did, what stopped it, the cost
+  itm autopilot loop [--every 10m]
+                                  a pass every few minutes, in the foreground, on every system
+  itm autopilot install [--every 10m] [--enable]
+                                  the system's scheduler runs the passes (systemd, launchd,
+                                  the Task Scheduler); --enable turns it on
   itm autopilot permission --root <folder>   the permission hook of a Claude Code session (the agent calls it)
   itm autopilot finish <n> --merged <pr>     how a session ends: its pull request was merged
   itm autopilot finish <n> --needs-person "<reason>"
@@ -52,6 +57,8 @@ SUBCOMMANDS = {
     "stop": ("autopilot.rounds", "pause, and cut the sessions that run (Ctrl+C first)"),
     "plan": ("autopilot.rounds", "publish the plan of a running session on its issue, with its ## Zone"),
     "summary": ("autopilot.summary", "what it did: sessions merged, needing a person, resumed, and the cost"),
+    "loop": ("autopilot.schedulers", "a pass every few minutes, in the foreground, until Ctrl+C"),
+    "install": ("autopilot.schedulers", "the system's scheduler runs the passes; --enable turns it on"),
     "logs": ("launchers", "the output of a session without a screen; --follow until it ends"),
     # The wrapper the launcher starts: not listed in the help.
     "_run": ("launchers", None),
@@ -59,7 +66,7 @@ SUBCOMMANDS = {
 
 
 # Subcommands of a shared module whose help is the module's docstring.
-LONG_HELP = ("pass",)
+LONG_HELP = ("pass", "loop", "install")
 
 
 def _module(name):

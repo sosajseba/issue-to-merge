@@ -145,16 +145,20 @@ def choose(root):
                    "`itm autopilot logs`)." % (" (and does not run on Windows)" if os.name == "nt" else ""))
 
 
-def _run_argv(name):
-    """`itm autopilot _run <name>` with this same Python and this same
-    package, whether or not it is installed: the path goes as an argument,
-    not through a shell or the environment."""
+def itm_argv(*arguments):
+    """`itm <arguments>` with this same Python and this same package, whether
+    or not it is installed: the path goes as an argument, not through a shell
+    or the environment. The launchers and the schedulers start it."""
     package_parent = str(Path(__file__).resolve().parent.parent)
     bootstrap = ("import sys; sys.path.insert(0, sys.argv[1]); from issue_to_merge.cli import main; "
                  "sys.exit(main(sys.argv[2:]))")
     # -I: neither the work folder nor PYTHON* variables put modules in the
     # way of the package.
-    return [sys.executable, "-I", "-c", bootstrap, package_parent, "autopilot", "_run", name]
+    return [sys.executable, "-I", "-c", bootstrap, package_parent] + list(arguments)
+
+
+def _run_argv(name):
+    return itm_argv("autopilot", "_run", name)
 
 
 # --- open, alive, close
@@ -239,8 +243,10 @@ def _headless_open(root, name):
     # Each run starts its own output.
     with open(str(path), "wb") as output:
         try:
+            # Apart from whoever launches it, and out of its job on Windows: a
+            # session outlives the pass that started it (and its scheduler).
             process = subprocess.Popen(_run_argv(name), cwd=str(root), stdin=subprocess.DEVNULL, stdout=output,
-                                       stderr=subprocess.STDOUT, **processes.apart())
+                                       stderr=subprocess.STDOUT, **processes.apart(outlive=True))
         except OSError as error:
             raise ItmError("%s could not be started: %s." % (name, error.strerror or error))
     # Whoever launched it reaps it when it ends, without waiting for it: a
