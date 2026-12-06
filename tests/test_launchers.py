@@ -177,8 +177,25 @@ class TmuxTest(Folder):
         self.assertNotEqual(first["target"], second["target"])
         self.assertTrue(wait_for(lambda: launchers.alive(first) and launchers.alive(second)))
         launchers.close(first, grace=20)
+        # The other one keeps the server alive: the window of the first one
+        # is gone, the one of the second is not.
+        windows = subprocess.run(["tmux", "list-windows", "-a", "-F", "#{window_id}"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL).stdout.decode().split()
+        self.assertNotIn(first["target"], windows)
+        self.assertIn(second["target"], windows)
         launchers.close(second, grace=20)
         self.assertFalse(launchers.alive(first) or launchers.alive(second))
+
+    def test_a_window_id_of_another_server_is_not_touched(self):
+        # The session kept @N, its server ended, and a new server gave the
+        # same id to another window: neither the Ctrl+C nor the close reach it.
+        other = self.launch("other@5", [], "tmux")
+        self.assertTrue(wait_for(lambda: launchers.alive(other)))
+        old = {"name": "demo@4", "launcher": "tmux", "pid": other["pid"] + 100000,
+               "fingerprint": "gone", "target": other["target"]}
+        self.assertIsNone(launchers.close(old, grace=1))
+        self.assertTrue(launchers.alive(other))
+        launchers.close(other, grace=20)
 
     def test_logs_point_to_tmux(self):
         session = self.launch("demo@3", [], "tmux")

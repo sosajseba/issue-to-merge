@@ -65,6 +65,17 @@ def interrupt(pid):
     return True
 
 
+def wait(process, step=0.2):
+    """process.wait() in short slices: on Windows a CTRL_BREAK (SIGBREAK) is
+    only handled when the main thread runs Python again, never inside one
+    long wait."""
+    while True:
+        try:
+            return process.wait(timeout=step)
+        except subprocess.TimeoutExpired:
+            continue
+
+
 @contextmanager
 def interrupts_raise():
     """While inside, a SIGTERM (Linux, macOS) or a CTRL_BREAK (Windows) raises
@@ -134,7 +145,8 @@ def _linux(pid):
 
 
 def _ps(pid):
-    env = dict(os.environ, LC_ALL="C", LANG="C")
+    # The start time is shown in the local time: the same zone always.
+    env = dict(os.environ, LC_ALL="C", LANG="C", TZ="UTC")
     try:
         out = subprocess.run(["ps", "-o", "stat=", "-o", "lstart=", "-p", str(pid)], stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, env=env, timeout=30)

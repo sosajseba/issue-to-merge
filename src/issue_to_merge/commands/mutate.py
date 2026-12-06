@@ -465,7 +465,15 @@ def run_test(cwd, command, limit, variables=None):
         process = subprocess.Popen(command, cwd=cwd, shell=True, stdin=subprocess.DEVNULL, env=env,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **extra)
         try:
-            output, _ = process.communicate(timeout=limit)
+            # In slices: on Windows a CTRL_BREAK is only noticed between them.
+            deadline = time.monotonic() + limit
+            while True:
+                try:
+                    output, _ = process.communicate(timeout=max(0.01, min(0.5, deadline - time.monotonic())))
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() >= deadline:
+                        raise
             return process.returncode, _shown(output, variables), False
         except subprocess.TimeoutExpired:
             processes.kill_tree(process.pid)

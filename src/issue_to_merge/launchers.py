@@ -15,7 +15,9 @@ is alive, and close it. It never reads the screen. There are two:
 Both start the same thing, `itm autopilot _run <repo>@<n>`, which reads the
 agent's command (an argument list, its environment and its folder) from
 .itm/autopilot/sessions/<repo>-<n>/command.json and starts it without a
-shell. The launcher keeps the pid of `_run` and its fingerprint
+shell. What the agent needs from the environment goes in that command: a
+window of tmux starts with the environment of the tmux server, not with the
+one of whoever launches it. The launcher keeps the pid of `_run` and its fingerprint
 (processes.fingerprint) in session.json: a pid that was given to another
 process is not the session.
 
@@ -33,7 +35,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, processes
+from . import config, locks, processes
 from .base import ItmError
 
 LAUNCHERS = ("tmux", "headless")
@@ -150,7 +152,9 @@ def _run_argv(name):
     package_parent = str(Path(__file__).resolve().parent.parent)
     bootstrap = ("import sys; sys.path.insert(0, sys.argv[1]); from issue_to_merge.cli import main; "
                  "sys.exit(main(sys.argv[2:]))")
-    return [sys.executable, "-c", bootstrap, package_parent, "autopilot", "_run", name]
+    # -I: neither the work folder nor PYTHON* variables put modules in the
+    # way of the package.
+    return [sys.executable, "-I", "-c", bootstrap, package_parent, "autopilot", "_run", name]
 
 
 # --- open, alive, close
@@ -162,6 +166,12 @@ def launch(root, name, argv, env=None, cwd=None, launcher=None):
     launcher = launcher or choose(root)
     if launcher not in LAUNCHERS:
         raise ItmError("Unknown launcher: %s." % launcher)
+    # Two passes at once do not start the same session twice.
+    with locks.take(root, name, kind="session", what="itm autopilot (launch)"):
+        return _launch(root, name, argv, env, cwd, launcher)
+
+
+def _launch(root, name, argv, env, cwd, launcher):
     previous = load(root, name)
     if previous and alive(previous):
         raise ItmError("%s is already running (pid %s): it is not started twice." % (name, previous.get("pid")))
@@ -199,7 +209,8 @@ def close(session, grace=GRACE):
         return None
     pid = session["pid"]
     if session.get("launcher") == "tmux" and session.get("target"):
-        sent = _tmux(["send-keys", "-t", session["target"], "C-c"]).returncode == 0
+        sent = _tmux_is_session(session) and \
+            _tmux(["send-keys", "-t", session["target"], "C-c"]).returncode == 0
     else:
         sent = processes.interrupt(pid)
     deadline = time.monotonic() + (grace if sent else 0)
@@ -225,7 +236,8 @@ def close(session, grace=GRACE):
 
 def _headless_open(root, name):
     path = log_path(root, name)
-    with open(str(path), "ab") as output:
+    # Each run starts its own output.
+    with open(str(path), "wb") as output:
         try:
             process = subprocess.Popen(_run_argv(name), cwd=str(root), stdin=subprocess.DEVNULL, stdout=output,
                                        stderr=subprocess.STDOUT, **processes.apart())
@@ -254,13 +266,17 @@ def _tmux(arguments):
 def _tmux_open(root, name):
     window = name.replace(".", "_").replace(":", "_")
     common = ["-P", "-F", "#{pane_pid} #{window_id}", "-c", str(root)]
+    new_session = ["new-session", "-d", "-s", TMUX_SESSION, "-n", window] + common + ["--"] + _run_argv(name)
+    new_window = ["new-window", "-d", "-t", "=" + TMUX_SESSION + ":", "-n", window] + common + ["--"] \
+        + _run_argv(name)
+    # The session of tmux may be created by another launch, or end with its
+    # last window, between one call and the next: each one is tried twice.
     created = None
-    if _tmux(["has-session", "-t", "=" + TMUX_SESSION]).returncode != 0:
-        created = _tmux(["new-session", "-d", "-s", TMUX_SESSION, "-n", window] + common + ["--"] + _run_argv(name))
-    if created is None or created.returncode != 0:
-        # It already existed, or another launch created it in between.
-        created = _tmux(["new-window", "-d", "-t", "=" + TMUX_SESSION + ":", "-n", window] + common + ["--"]
-                        + _run_argv(name))
+    for _ in range(2):
+        exists = _tmux(["has-session", "-t", "=" + TMUX_SESSION]).returncode == 0
+        created = _tmux(new_window if exists else new_session)
+        if created.returncode == 0:
+            break
     if created.returncode != 0:
         raise ItmError("tmux did not open %s: %s" % (name, created.stderr.decode("utf-8", "replace").strip()))
     words = created.stdout.decode("ascii", "replace").split()
@@ -269,10 +285,19 @@ def _tmux_open(root, name):
     return int(words[0]), words[1]
 
 
+def _tmux_is_session(session):
+    """True if the window kept is still the one of the session: a window id
+    (@N) is only unique while its tmux server lives, and a new server gives
+    the same ids again."""
+    answer = _tmux(["display-message", "-p", "-t", session["target"], "#{session_name} #{pane_pid}"])
+    words = answer.stdout.decode("ascii", "replace").split()
+    return answer.returncode == 0 and words == [TMUX_SESSION, str(session.get("pid"))]
+
+
 def _tmux_forget(session):
     """Close the window of a session that ended (with remain-on-exit, it would
-    stay)."""
-    if session and session.get("launcher") == "tmux" and session.get("target"):
+    stay), only if it is still its window."""
+    if session and session.get("launcher") == "tmux" and session.get("target") and _tmux_is_session(session):
         _tmux(["kill-window", "-t", session["target"]])
 
 
@@ -295,15 +320,20 @@ def run_session(root, name):
             raise ItmError("%s runs through cmd.exe, which would change %r: it is not run. Use the program it "
                            "calls (node, python...) directly." % (os.path.basename(program), bad[0]))
     import signal
-    wanted = [signal.SIGINT] + ([signal.SIGBREAK] if os.name == "nt" else [])
-    # A handler that does nothing, not SIG_IGN: the agent inherits an ignored
-    # signal across exec, and it has to receive the Ctrl+C.
-    for s in wanted:
+    started = []
+    # The Ctrl+C reaches the agent by itself (same group, same terminal): a
+    # handler that does nothing, not SIG_IGN, which the agent would inherit
+    # across exec. A SIGTERM or SIGHUP to the wrapper alone is passed on to
+    # the agent, so it is not left without its wrapper.
+    for s in [signal.SIGINT] + ([signal.SIGBREAK] if os.name == "nt" else []):
         signal.signal(s, lambda signum, frame: None)
+    for s in ([] if os.name == "nt" else [signal.SIGTERM, signal.SIGHUP]):
+        signal.signal(s, lambda signum, frame: [p.send_signal(signum) for p in started])
     try:
         process = subprocess.Popen([program] + argv[1:], cwd=where, env=dict(os.environ))
     except OSError as error:
         raise ItmError("%s could not start %s: %s." % (name, argv[0], error.strerror or error))
+    started.append(process)
     while True:
         try:
             code = process.wait()
@@ -317,21 +347,27 @@ def run_session(root, name):
 def follow(root, name, write, follow=False, poll=0.5):
     """Give the output of a headless session to `write`; with `follow`, keep
     giving it until the session ends."""
+    import codecs
     session = load(root, name)
     if session and session.get("launcher") == "tmux":
         raise ItmError("%s runs in tmux, where its output is: tmux attach -t %s" % (name, TMUX_SESSION))
     path = log_path(root, name)
     if not path.is_file():
         raise ItmError("%s has no output (%s)." % (name, path))
+    # A character cut between two reads is joined, not replaced.
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
     with open(str(path), "rb") as handle:
         while True:
             chunk = handle.read()
             if chunk:
-                write(chunk.decode("utf-8", "replace"))
-            elif not follow or not alive(session):
-                rest = handle.read()
+                write(decoder.decode(chunk))
+                continue
+            if follow:
+                # Read again: a launch may be writing it right now.
+                session = load(root, name) or session
+            if not follow or not alive(session):
+                rest = decoder.decode(handle.read(), final=True)
                 if rest:
-                    write(rest.decode("utf-8", "replace"))
+                    write(rest)
                 return
-            else:
-                time.sleep(poll)
+            time.sleep(poll)

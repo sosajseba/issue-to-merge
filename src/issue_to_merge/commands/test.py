@@ -156,21 +156,30 @@ def run(cwd, command, variables, write, timeout=3600):
     # A SIGTERM (an agent that stops itm) or a CTRL_BREAK on Windows (the
     # autopilot cutting a session) goes through the finally below, as Ctrl+C
     # does.
+    # The output is read by a thread and the main thread waits in short
+    # slices: on Windows a CTRL_BREAK is only noticed between them, never
+    # inside a blocking read.
+    def read():
+        for raw in proc.stdout:
+            write(instances.redact(raw.decode("utf-8", "replace").rstrip("\r\n"), values, always))
+
+    reader = threading.Thread(target=read, daemon=True)
     timer = threading.Timer(timeout, stop)
     timer.daemon = True
-    timer.start()
-    finished = False
-    try:
-        with processes.interrupts_raise():
-            for raw in proc.stdout:
-                write(instances.redact(raw.decode("utf-8", "replace").rstrip("\r\n"), values, always))
-            code = proc.wait()
+    with processes.interrupts_raise():
+        timer.start()
+        reader.start()
+        finished = False
+        try:
+            code = processes.wait(proc)
+            reader.join()
             finished = True
-    finally:
-        timer.cancel()
-        if not finished:
-            processes.kill_tree(proc.pid)
-            proc.wait()
+        finally:
+            timer.cancel()
+            if not finished:
+                processes.kill_tree(proc.pid)
+                proc.wait()
+                reader.join(5)
     return None if stopped else code
 
 
