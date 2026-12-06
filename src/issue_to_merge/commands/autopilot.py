@@ -5,36 +5,55 @@ same controls as a manual session.
   itm autopilot status            what would be taken, what waits and why (read-only)
   itm autopilot task <n>          the issue as a session reads it: body and approvers' comments
   itm autopilot setup <repo>      the labels the repo is missing, created after a confirmation
+  itm autopilot permission --root <folder>   the permission hook of a Claude Code session (the agent calls it)
+  itm autopilot finish <n> --merged <pr>     how a session ends: its pull request was merged
+  itm autopilot finish <n> --needs-person "<reason>"
+                                             or what it cannot decide or do on its own
 
 The repos, their approvers and the global settings are in
 catalog/autopilot.tsv and itm.env (`itm autopilot status --help` lists
-them). `itm autopilot <subcommand> --help` explains each one.
+them). `permission` and `finish` are only for a session the autopilot
+launched (ITM_AUTOPILOT_SESSION=<repo>@<n>): outside one, the hook decides
+nothing and finish is refused. `itm autopilot <subcommand> --help` explains
+each one.
 """
 import argparse
 import importlib
 
-# name: (module in issue_to_merge.autopilot, one-line help). The order is the
-# one of --help. A new subcommand is a module there and a row here.
+# name: (module, relative to issue_to_merge, one-line help). The order is the
+# one of --help. A module has configure_<name>(parser) and execute_<name>(args)
+# or, when it is only that subcommand, configure(parser) and execute(args).
+# A new subcommand is a module and a row here.
 SUBCOMMANDS = {
-    "status": ("status", "what would be taken, what waits and why; read-only"),
-    "task": ("task", "the issue as a session reads it: the body and only the approvers' comments"),
-    "setup": ("setup", "the labels a repo is missing, created after a confirmation"),
+    "status": ("autopilot.status", "what would be taken, what waits and why; read-only"),
+    "task": ("autopilot.task", "the issue as a session reads it: the body and only the approvers' comments"),
+    "setup": ("autopilot.setup", "the labels a repo is missing, created after a confirmation"),
+    "permission": ("agents", "the permission hook of an autopilot session (the agent calls it)"),
+    "finish": ("finish", "how an autopilot session ends: --merged <pr> or --needs-person <reason>"),
 }
 
 
 def _module(name):
-    return importlib.import_module("..autopilot." + SUBCOMMANDS[name][0], __package__)
+    return importlib.import_module(".." + SUBCOMMANDS[name][0], __package__)
+
+
+def _function(name, kind):
+    module = _module(name)
+    specific = getattr(module, "%s_%s" % (kind, name.replace("-", "_")), None)
+    return module, specific or getattr(module, kind)
 
 
 def configure(parser):
     subparsers = parser.add_subparsers(dest="subcommand", metavar="<subcommand>")
     subparsers.required = True
     for name, (_, summary) in SUBCOMMANDS.items():
-        module = _module(name)
-        sub = subparsers.add_parser(name, help=summary, description=module.__doc__,
+        module, configure_it = _function(name, "configure")
+        # A module of its own gives its docstring as the help; a shared one, the summary.
+        own = not hasattr(module, "configure_" + name.replace("-", "_"))
+        sub = subparsers.add_parser(name, help=summary, description=module.__doc__ if own else summary,
                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-        module.configure(sub)
+        configure_it(sub)
 
 
 def execute(args):
-    return _module(args.subcommand).execute(args)
+    return _function(args.subcommand, "execute")[1](args)

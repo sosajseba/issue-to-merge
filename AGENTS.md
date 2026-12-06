@@ -33,6 +33,8 @@ as one issue and one pull request.
 | `src/issue_to_merge/instances.py` | Instances of the local environment: the declarations of `catalog/instances.tsv`, the repo's script and the reservations in `.itm/instances/` |
 | `src/issue_to_merge/testenv.py` | The test environment of a repo (`.itm/test-env/<repo>.env`), the copy's instance on top, and the suite locks (`catalog/serial-suites.tsv`) |
 | `src/issue_to_merge/cleanup.py` | Cleanup of merged work branches, local and remote, and of their worktrees |
+| `src/issue_to_merge/agents.py` | What the autopilot needs from a coding agent (the adapter: command, permission gate, model per request, cost, budget), the Claude Code adapter and its permission hook (`itm autopilot permission`) |
+| `src/issue_to_merge/finish.py` | How an autopilot session ends (`itm autopilot finish`) and the check of that end on GitHub |
 | `src/issue_to_merge/catalog.py` | The catalog of repos of the work folder (`catalog/repos.tsv`) |
 | `src/issue_to_merge/autopilot/` | The autopilot: its configuration (`catalog/autopilot.tsv`, `ITM_AUTOPILOT_*`), the approval and the candidates, and one module per subcommand of `itm autopilot` (registered in `SUBCOMMANDS` of `commands/autopilot.py`) |
 | `src/issue_to_merge/rules/` | The base rules that ship with the package (`AGENTS.md` and `flows/`): `itm init` copies them to `.itm/rules/` of the work folder |
