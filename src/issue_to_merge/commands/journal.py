@@ -180,8 +180,12 @@ def resolve_paths(journal, paths):
 
 
 def _resolve(path):
-    # strict=False: a deleted file still resolves.
-    return Path(path).resolve()
+    # strict=False: a deleted file still resolves. Windows refuses some names
+    # (a * or a ?) with an OSError on Python 3.8: not a path of the journal.
+    try:
+        return Path(path).resolve()
+    except OSError:
+        raise ItmError("%s is not a valid path on this system." % path)
 
 
 def _stage(journal, rel):
