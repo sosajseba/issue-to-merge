@@ -44,8 +44,12 @@ with open(count, "w") as handle:
 with open(os.path.join(out, "plan.json")) as handle:
     steps = json.load(handle)[number]
 step = steps[min(start, len(steps) - 1)]
-with open(os.path.join(out, "%s.started-%d" % (number, start)), "w") as handle:
+# Written aside and renamed: the test waits for the file to exist and reads it
+# at once, and on Windows it could see it created but still empty.
+started = os.path.join(out, "%s.started-%d" % (number, start))
+with open(started + ".tmp", "w") as handle:
     json.dump({"argv": sys.argv[1:], "cwd": os.getcwd()}, handle)
+os.replace(started + ".tmp", started)
 itm = [sys.executable, "-m", "issue_to_merge", "autopilot", "finish", number]
 if step == "die":
     sys.exit(3)
