@@ -403,7 +403,11 @@ class RealSchedulerTest(Folder):
     @unittest.skipUnless(sys.platform.startswith("linux"), "systemd is of Linux")
     def test_systemd(self):
         if not _user_systemd():
-            self.skipTest("the systemd user manager does not answer here (a container)")
+            # Only a container (the job of Python 3.8) has no systemd; on the
+            # runner itself the test runs, or fails.
+            if os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv"):
+                self.skipTest("the systemd user manager does not run in a container")
+            self.fail("the systemd user manager does not answer on this runner")
         service, _ = schedulers.systemd_units(self.root, self.pass_argv(), 600, os.environ.get("PATH", ""))
         unit = self.tmp / (self.name + ".service")
         write(unit, service)
