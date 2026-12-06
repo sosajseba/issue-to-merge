@@ -1,0 +1,248 @@
+"""The configuration of the autopilot.
+
+catalog/autopilot.tsv (versioned with the work folder), one row per repo,
+fields separated by TAB:
+
+  repo  approvers  mode  sessions  [option=value ...]
+
+  repo        the repo name (of ITM_GITHUB_OWNER) or account/repo
+  approvers   GitHub logins, separated by commas: who approves an issue
+  mode        pr (up to a green pull request, then it stops; the default when
+              empty) or merge (up to the merge, with itm merge)
+  sessions    sessions at the same time for that repo (default 1 when empty)
+
+Options, each one as name=value in a field of its own:
+
+  approval=author|label|author+label
+              which routes approve an issue. Without it, label in a public
+              repo and author in a private one.
+  depends-on=<heading>[|<heading>...]
+  zone=<heading>[|<heading>...]
+              other headings read as `## Depends on` or `## Zone` (for issues
+              written in another language, for example).
+  label-<role>=<name>
+              the name of a label in that repo; the roles and their defaults
+              are autopilot, manual, on-hold, in-progress, needs-person and
+              revert.
+
+Lines that start with # are comments. A malformed row stops the autopilot:
+nothing is taken from a catalog that cannot be read whole.
+
+Global settings, in itm.env (or .itm/config.env):
+
+  ITM_AUTOPILOT_SESSIONS  sessions at the same time, in total (default 2)
+  ITM_AUTOPILOT_HOURS     hours a session may run (default 2)
+  ITM_AUTOPILOT_QUIET     minutes a session may stay quiet (default 20)
+  ITM_AUTOPILOT_DAILY     issues launched per day, at most (default 10)
+"""
+import re
+from pathlib import Path
+
+from .. import config
+from ..base import ItmError
+
+CATALOG = "catalog/autopilot.tsv"
+
+MODES = ("pr", "merge")
+ROUTES = ("author", "label")
+LABEL_ROLES = ("autopilot", "manual", "on-hold", "in-progress", "needs-person", "revert")
+# What each label means, for `itm autopilot setup`.
+LABEL_DESCRIPTIONS = {
+    "autopilot": "Approved for the autopilot (counts only when an approver adds it)",
+    "manual": "The autopilot does not take it: a person does it",
+    "on-hold": "Waits for a decision outside the repo: the autopilot does not take it",
+    "in-progress": "An autopilot session is working on it",
+    "needs-person": "The autopilot stopped: it needs a person",
+    "revert": "Revert this merged pull request (counts only when an approver adds it)",
+}
+LABEL_COLORS = {
+    "autopilot": "0e8a16", "manual": "c5def5", "on-hold": "fbca04",
+    "in-progress": "1d76db", "needs-person": "d93f0b", "revert": "b60205",
+}
+DEPENDS_HEADING = "Depends on"
+ZONE_HEADING = "Zone"
+
+LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+_REPO = re.compile(r"^(?:(?P<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/)?(?P<repo>[A-Za-z0-9._-]+)$")
+_OPTION = re.compile(r"^(?P<key>[a-z][a-z-]*)=(?P<value>.*)$")
+# A heading alias: words, without the characters that would break the section.
+_HEADING = re.compile(r"^[^\s#|`][^#|`\n]*$")
+# A label name as GitHub takes it, without commas (they separate labels in a query).
+_LABEL = re.compile(r"^[^,\s][^,\n]{0,49}$")
+
+GLOBALS = (
+    ("sessions", "ITM_AUTOPILOT_SESSIONS", "2"),
+    ("hours", "ITM_AUTOPILOT_HOURS", "2"),
+    ("quiet", "ITM_AUTOPILOT_QUIET", "20"),
+    ("daily", "ITM_AUTOPILOT_DAILY", "10"),
+)
+
+
+class RepoSettings:
+    """One row of catalog/autopilot.tsv."""
+
+    def __init__(self, owner, repo, approvers, mode="pr", sessions=1, routes=None, depends=None, zone=None,
+                 labels=None, line=0):
+        self.owner, self.repo = owner, repo
+        self.approvers = [a.lower() for a in approvers]
+        self.mode, self.sessions = mode, sessions
+        # None: decided by the visibility of the repo (route_defaults).
+        self.routes = routes
+        self.depends_headings = [DEPENDS_HEADING] + list(depends or [])
+        self.zone_headings = [ZONE_HEADING] + list(zone or [])
+        self.labels = dict((role, role) for role in LABEL_ROLES)
+        self.labels.update(labels or {})
+        self.line = line
+
+    @property
+    def full_name(self):
+        return "%s/%s" % (self.owner, self.repo)
+
+    @property
+    def base(self):
+        """The API path of the repo."""
+        return "repos/%s/%s" % (self.owner, self.repo)
+
+    def is_approver(self, login):
+        return bool(login) and login.lower() in self.approvers
+
+    def label(self, role):
+        return self.labels[role]
+
+    def __repr__(self):
+        return "RepoSettings(%s)" % self.full_name
+
+
+def _positive(value, what, line, default):
+    value = value.strip() or default
+    if not re.match(r"^[1-9][0-9]{0,3}$", value):
+        raise ItmError("%s, line %d: %s has to be a positive integer: %r" % (CATALOG, line, what, value))
+    return int(value)
+
+
+def parse_row(fields, line, default_owner):
+    """A RepoSettings from the fields of a row. Anything it does not
+    understand is an error: the autopilot does not run on a guess."""
+    where = "%s, line %d" % (CATALOG, line)
+    fields = [f.strip() for f in fields]
+    if len(fields) < 2 or not fields[0] or not fields[1]:
+        raise ItmError("%s: a row needs at least the repo and its approvers, separated by TAB." % where)
+    found = _REPO.match(fields[0])
+    if not found or found.group("repo") in (".", ".."):
+        raise ItmError("%s: invalid repo: %r (the name, or account/repo)." % (where, fields[0]))
+    owner = found.group("owner") or default_owner
+    if not owner:
+        raise ItmError("%s: %s has no account and ITM_GITHUB_OWNER is missing." % (where, fields[0]))
+    approvers = [a.strip() for a in fields[1].split(",")]
+    if not approvers or any(not LOGIN_RE.match(a) for a in approvers):
+        raise ItmError("%s: approvers are GitHub logins separated by commas: %r" % (where, fields[1]))
+    mode = (fields[2] if len(fields) > 2 else "").lower() or "pr"
+    if mode not in MODES:
+        raise ItmError("%s: the mode is pr or merge, not %r." % (where, mode))
+    sessions = _positive(fields[3] if len(fields) > 3 else "", "the sessions", line, "1")
+
+    routes, depends, zone, labels = None, [], [], {}
+    seen = set()
+    for field in fields[4:]:
+        if not field:
+            continue
+        option = _OPTION.match(field)
+        if not option:
+            raise ItmError("%s: an option is name=value: %r" % (where, field))
+        key, value = option.group("key"), option.group("value").strip()
+        if key in seen:
+            raise ItmError("%s: the option %s is repeated." % (where, key))
+        seen.add(key)
+        if key == "approval":
+            routes = [r for r in value.lower().split("+")]
+            if not routes or any(r not in ROUTES for r in routes) or len(set(routes)) != len(routes):
+                raise ItmError("%s: approval is author, label or author+label, not %r." % (where, value))
+        elif key in ("depends-on", "zone"):
+            headings = [h.strip() for h in value.split("|")]
+            if not headings or any(not _HEADING.match(h) for h in headings):
+                raise ItmError("%s: %s takes headings separated by |, without #, | or backticks: %r"
+                               % (where, key, value))
+            (depends if key == "depends-on" else zone).extend(headings)
+        elif key.startswith("label-") and key[len("label-"):] in LABEL_ROLES:
+            if not _LABEL.match(value):
+                raise ItmError("%s: invalid label name for %s: %r" % (where, key, value))
+            labels[key[len("label-"):]] = value
+        else:
+            raise ItmError("%s: unknown option %s. The options are approval, depends-on, zone and label-<role> "
+                           "(%s)." % (where, key, ", ".join(LABEL_ROLES)))
+    settings = RepoSettings(owner, found.group("repo"), approvers, mode, sessions, routes, depends, zone, labels,
+                            line)
+    names = [settings.label(role).lower() for role in LABEL_ROLES]
+    if len(set(names)) != len(names):
+        raise ItmError("%s: two roles share the same label name." % where)
+    return settings
+
+
+def catalog_file(root):
+    return Path(root) / CATALOG
+
+
+def load_catalog(root, default_owner):
+    """The rows of catalog/autopilot.tsv, in order. No file, no rows. A
+    malformed row, or a repo twice, is an error for the whole catalog."""
+    path = catalog_file(root)
+    if not path.exists():
+        return []
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ItmError("%s could not be read: %s" % (CATALOG, error))
+    result, names = [], set()
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.rstrip("\r")
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        settings = parse_row(line.split("\t"), number, default_owner)
+        key = settings.full_name.lower()
+        if key in names:
+            raise ItmError("%s, line %d: %s is already in the catalog." % (CATALOG, number, settings.full_name))
+        names.add(key)
+        result.append(settings)
+    return result
+
+
+class Settings:
+    """The autopilot of a work folder: its repos and its global settings."""
+
+    def __init__(self, root, repos, values):
+        self.root = Path(root)
+        self.repos = repos
+        for attribute, _, _ in GLOBALS:
+            setattr(self, attribute, values[attribute])
+
+    def find(self, name):
+        """The settings of a repo by its name or account/repo."""
+        name = (name or "").lower()
+        for settings in self.repos:
+            if name in (settings.repo.lower(), settings.full_name.lower()):
+                return settings
+        raise ItmError("%s is not in %s." % (name, CATALOG))
+
+
+def _number(cfg, key, default, integer):
+    value = cfg.get(key, default).strip()
+    pattern = r"^[0-9]{1,4}$" if integer else r"^[0-9]{1,4}(\.[0-9]{1,3})?$"
+    if not re.match(pattern, value) or float(value) <= 0:
+        raise ItmError("%s has to be a positive %s: %r" % (key, "integer" if integer else "number", value))
+    return int(value) if integer else float(value)
+
+
+def load(root):
+    """The settings of the work folder at root. Any value it cannot read
+    stops it."""
+    cfg = config.load(root)
+    values = {}
+    for attribute, key, default in GLOBALS:
+        values[attribute] = _number(cfg, key, default, attribute in ("sessions", "daily"))
+    return Settings(root, load_catalog(root, cfg.github_owner), values)
+
+
+def has_worktree(root, settings, number):
+    """True if the issue already has its worktree in repos/.wt/: someone is on it."""
+    return (Path(root) / "repos" / ".wt" / ("%s-%d" % (settings.repo, number))).exists()
+
