@@ -22,6 +22,7 @@ and it stops to ask about anything outside that.
 | `.itm/config.env` | The person's identity and GitHub account. Never versioned |
 | `.itm/rules/` | This copy of the base rules and their [flows](flows/request.md) |
 | `catalog/repos.tsv` | The repos of the work folder: name, group, description |
+| `catalog/reserved.tsv` | Optional: paths of a repo whose pull requests the person merges: repo, path pattern, reason |
 | `knowledge/` | Verified facts: the domain, the repos, the traps of the environment |
 | `journal/` | The person's journal: requests, analyses and proposed improvements |
 | `repos/` | The repos, each one an independent clone. Never versioned here |
@@ -74,6 +75,7 @@ the same confirmations.
 | `itm seed` | Apply a file to the instance of a copy, with the repo's own `--seed` | available |
 | `itm test` | Run a repo's tests with its test environment and its instance | available |
 | `itm verify` | See an interface change in the browser, on the copy's instance | available |
+| `itm autopilot` | The autopilot of approved issues: `status` (what it would take and why the rest waits, read-only), `task <n>` (the issue with only the approvers' comments), `setup <repo>` (its labels, with confirmation); in one of its sessions, `itm autopilot finish` is how it ends | available |
 
 `git` directly also works (`git -C repos/<repo> ...`): the hooks apply the
 same. The commands add the order, the checks before acting and the repair of
@@ -162,8 +164,8 @@ read: what cannot be read or asked stays as pending.
   yours, that its head is the one you pushed, that the whole CI is green and
   that the branch is up to date with the default branch; if one check fails,
   it does not merge and says which. Pull requests that touch `.github/`,
-  infrastructure, permissions or secrets are merged by the person:
-  `itm merge` refuses them.
+  infrastructure, permissions, secrets or a path reserved in
+  `catalog/reserved.tsv` are merged by the person: `itm merge` refuses them.
 
 **Covered by one OK to the batch:** the issues proposed together, with title,
 labels and priority in view. If the person removes or changes one, what is
@@ -176,8 +178,9 @@ left goes.
 - a control refused something: a hook, the dry run, a conflict with the
   default branch;
 - something is not verified yet: a red test;
-- the pull request touches permissions, secrets, `.github/workflows/` or the
-  infrastructure (and that pull request is merged by the person);
+- the pull request touches permissions, secrets, `.github/workflows/`, the
+  infrastructure or a reserved path (and that pull request is merged by the
+  person);
 - it is a bug and the person has not confirmed the diagnosis yet.
 
 **Explicit confirmation, for that specific operation, before:**

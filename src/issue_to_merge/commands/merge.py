@@ -18,8 +18,9 @@ not merge):
     CODEOWNERS), files of secrets or credentials (.env and its variants, keys
     and certificates, .npmrc, .netrc, Helm values, a secrets/ or credentials/
     folder, and any file with "secret" or "credential" in its path that is
-    not code: a secrets.ts passes, a secret.yaml does not); and GitHub lists
-    all its files (with more than it lists, it does not merge);
+    not code: a secrets.ts passes, a secret.yaml does not), nor a path the
+    work folder reserves for that repo (below); and GitHub lists all its
+    files (with more than it lists, it does not merge);
   - the CI: every Actions run of the head finished green, with none pending
     (the last attempt of each workflow and event); every workflow that runs
     on this pull request ran: the ones without a path filter that can be
@@ -30,6 +31,18 @@ not merge):
     and wait for the CI again: two pull requests green apart can break the
     default branch together) and GitHub gives it as mergeable, without
     conflicts.
+
+catalog/reserved.tsv of the work folder adds paths of a repo that the person
+merges too (the code of its own controls, for instance): three columns
+separated by TAB, repo, path pattern and reason, with comments (#) and blank
+lines. The pattern starts at the root of the repo, with * (inside a name) and
+** (across folders), case ignored; one that matches a folder reserves
+everything in it. The repo is its name, without the account or .git. A
+malformed row (not those three columns; a pattern with ?, quotes or anything
+else that is not read, or with an empty, . or .. segment, as a leading or
+trailing / gives) stops the merge of the repo its first column names, and of
+every repo if that column is not a repo name. A file that cannot be read stops
+every merge.
 
 A pull request that only changes documentation that no test reads does not
 need a CI run, and it says so in one line. It counts as such, with a closed
@@ -53,15 +66,17 @@ merged. GitHub deletes the branch, and the local cleanup is itm update-repos'.
 
 --dry-run runs every control and does not merge.
 """
+import os
 import re
 import time
+from pathlib import Path
 
 from .. import config, github, session
 from .. import gitutil as git
 from ..base import ItmError, info
 from ..github import GitHubError
 from ..published import number
-from ..repos import display_name, resolve_repo
+from ..repos import REPO_NAME_RE, WORKTREE_NAME_RE, display_name, resolve_repo
 
 # What itm push records on the branch: the commit it pushed.
 PUSHED_KEY = "itmpushed"
@@ -100,6 +115,9 @@ RESERVED = [
      "secrets or credentials"),
 ]
 
+# The paths each work folder reserves on top of those, per repo.
+RESERVED_CATALOG = "catalog/reserved.tsv"
+
 # Documentation: a .md anywhere, or what is in docs/.
 DOCUMENTATION = re.compile(r"\.md$|^docs/", _I)
 PR_TRIGGER = re.compile(r"^(\s*)(-\s*)?pull_request(_target)?\s*:\s*(#.*)?$")
@@ -115,13 +133,74 @@ def configure(parser):
     parser.add_argument("--dry-run", action="store_true", help="run the controls without merging")
 
 
-def reserved_paths(files):
+def load_reserved(root, names):
+    """[(pattern, reason)] that catalog/reserved.tsv of the work folder
+    reserves for a repo known by any of `names` (case ignored). Without the
+    file, none. Fails closed (ItmError): a file that cannot be read, or a
+    malformed row of that repo or of one that cannot be told."""
+    source = Path(root) / RESERVED_CATALOG
+    try:
+        # Only "it is not there" means there is no file: a folder that cannot
+        # be searched, a link loop or catalog being a file is a refusal.
+        try:
+            os.lstat(str(source))
+        except FileNotFoundError:
+            folder = str(source.parent)
+            if os.path.lexists(folder) and not os.path.isdir(folder):
+                raise
+            return []
+        text = source.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ItmError("%s cannot be read: %s" % (RESERVED_CATALOG, error))
+    wanted = {name.lower() for name in names if name}
+    found = []
+    for line_number, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = [c.strip() for c in line.split("\t")]
+        repo = cols[0]
+        named = bool(REPO_NAME_RE.match(repo)) and repo not in (".", "..") and not repo.lower().endswith(".git")
+        if named and repo.lower() not in wanted:
+            continue
+        where = "%s:%d" % (RESERVED_CATALOG, line_number)
+        if not named or len(cols) != 3 or not all(cols):
+            raise ItmError("%s: three columns separated by TAB are required: repo (its name), path pattern "
+                           "and reason" % where)
+        glob = cols[1]
+        # ? is refused: GitHub reads it as "the previous character, optional"
+        # and path_pattern as one character. Quotes would be matched as part
+        # of the name.
+        pattern = None if re.search(r"[?\"']", glob) else path_pattern(glob)
+        if pattern is None or any(part in ("", ".", "..") for part in glob.split("/")):
+            raise ItmError("%s: %r is not a path pattern: from the root of the repo, with * and **, without "
+                           "quotes or a leading or trailing /" % (where, glob))
+        reason = "a path reserved in %s (%s)" % (RESERVED_CATALOG, cols[2])
+        found.append((pattern, reason))
+        if glob.endswith("/**"):
+            # The folder itself too: a submodule is listed by its folder.
+            found.append((path_pattern(glob[:-3]), reason))
+    return found
+
+
+def _reason(path, extra):
+    """Why the person merges a pull request that touches `path`, or None. A
+    reserved pattern that matches a folder reserves what is in it."""
+    reason = next((r for pattern, r in RESERVED if pattern.search(path)), None)
+    if reason:
+        return reason
+    parts = path.split("/")
+    prefixes = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+    return next((r for pattern, r in extra if any(pattern.search(p) for p in prefixes)), None)
+
+
+def reserved_paths(files, extra=()):
     """[(path, reason)] of the files of the pull request that the person
-    merges."""
+    merges: the built-in list, and `extra`, those of the repo in the work
+    folder (load_reserved)."""
     found = []
     for item in files:
         for path in filter(None, (item.get("filename"), item.get("previous_filename"))):
-            reason = next((r for pattern, r in RESERVED if pattern.search(path)), None)
+            reason = _reason(path, extra)
             if reason:
                 found.append((path, reason))
                 break
@@ -322,9 +401,10 @@ def _with_mergeable(gh, base, num, attempts=5, pause=3, sleep=time.sleep):
     return pr
 
 
-def check(gh, owner, repo, num, pushed, pause=3, sleep=time.sleep):
+def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sleep):
     """(pr, problems, notes). Empty problems: it can be merged. notes: what
-    was not required, and why."""
+    was not required, and why. root: the work folder, whose catalog reserves
+    paths; clone: the name of the repo's folder in repos/."""
     base = "repos/%s/%s" % (owner, repo)
     try:
         repo_data = gh.get(base) or {}
@@ -355,7 +435,15 @@ def check(gh, owner, repo, num, pushed, pause=3, sleep=time.sleep):
     if len(files) != pr.get("changed_files") or len(files) >= MAX_FILES:
         problems.append("GitHub lists %d of %s files of the pull request: with one unseen, the person merges it"
                         % (len(files), pr.get("changed_files")))
-    for path, reason in reserved_paths(files):
+    # By every name the repo goes by: the one of the origin, the one GitHub
+    # gives it now (it may have been renamed) and the one of its folder.
+    names = (repo, (repo_data.get("full_name") or "").rpartition("/")[2], clone)
+    try:
+        extra = load_reserved(root, names)
+    except ItmError as error:
+        extra = []
+        problems.append(str(error))
+    for path, reason in reserved_paths(files, extra):
         problems.append("it touches %s: %s. The person merges that pull request" % (reason, path))
     notes = []
     docs = only_documentation(gh, base, sha, files, pr.get("changed_files"))
@@ -385,10 +473,10 @@ def merge_method(repo_data):
     raise ItmError("The repo allows no merge method.")
 
 
-def merge(gh, owner, repo, num, pushed, dry_run=False, pause=3, sleep=time.sleep, out=info):
+def merge(gh, owner, repo, num, pushed, root, clone=None, dry_run=False, pause=3, sleep=time.sleep, out=info):
     """Run the controls and, unless dry_run, merge. Returns the final pull
     request (None in a dry run)."""
-    pr, problems, notes = check(gh, owner, repo, num, pushed, pause=pause, sleep=sleep)
+    pr, problems, notes = check(gh, owner, repo, num, pushed, root, clone=clone, pause=pause, sleep=sleep)
     out("# Merge of the pull request %s of %s/%s: %s" % (num, owner, repo, pr.get("title")))
     out("head: %s (%s) -> %s" % (pr["head"]["sha"], pr["head"]["ref"], pr["base"]["ref"]))
     for note in notes:
@@ -438,8 +526,11 @@ def execute(args):
     except (GitHubError, KeyError, TypeError) as error:
         raise ItmError("The pull request %s of %s/%s could not be read: %s" % (num, owner, repo, error))
     pushed = git.out(["-C", repo_dir, "config", "--local", "--get", "branch.%s.%s" % (branch, PUSHED_KEY)])
-    merge(gh, owner, repo, num, pushed, dry_run=args.dry_run)
+    name = display_name(root, repo_dir)
+    worktree = WORKTREE_NAME_RE.match(name)
+    merge(gh, owner, repo, num, pushed, root, clone=worktree.group("repo") if worktree else name,
+          dry_run=args.dry_run)
     if not args.dry_run:
         info("If the repo deploys on every merge to its default branch, the deploy already started. The branch "
-             "cleanup is done by itm update-repos (in %s)." % display_name(root, repo_dir))
+             "cleanup is done by itm update-repos (in %s)." % name)
     return 0
