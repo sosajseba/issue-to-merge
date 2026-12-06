@@ -25,6 +25,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/published.py` | What the GitHub commands share: repo names and the policy applied to a text before it is published |
 | `src/issue_to_merge/repos.py` | The repos of the work folder (`repos/`, worktrees in `repos/.wt/`), identity, hooks path, SSH and branch policy |
 | `src/issue_to_merge/hooks.py` | The git hooks: the controls, the profile by real location, and the scripts `itm hooks` writes in `.itm/hooks/` |
+| `src/issue_to_merge/session.py` | The mark of an autopilot session (`ITM_AUTOPILOT_SESSION`) and the refusal to run on another repo |
 | `src/issue_to_merge/locks.py` | Locks between sessions in `.itm/locks/`, with stale ones detected |
 | `src/issue_to_merge/ssh.py` | git over SSH: the state of the agent and which account GitHub recognizes the key as |
 | `src/issue_to_merge/proxy.py` | The proxy of `itm measure`: connects only to public addresses that are not of this machine |

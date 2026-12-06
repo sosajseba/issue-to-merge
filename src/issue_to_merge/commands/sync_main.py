@@ -28,7 +28,7 @@ import posixpath
 import re
 import sys
 
-from .. import config
+from .. import config, session
 from .. import gitutil as git
 from ..base import ItmError, info, warn
 from ..repos import (default_branch, display_name, ensure_repo_config, require_work_branch, resolve_repo)
@@ -104,6 +104,7 @@ def _print_conflicts(paths):
 
 
 def execute(args):
+    session.require_repo(args.repo, "itm sync-main")
     root = config.require_root()
     cfg = config.load(root)
     repo = resolve_repo(root, args.repo)

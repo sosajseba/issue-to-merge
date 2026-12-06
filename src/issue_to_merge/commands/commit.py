@@ -29,7 +29,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from .. import config, locks
+from .. import config, locks, session
 from .. import gitutil as git
 from ..base import ItmError, info, read_text, warn
 from ..repos import display_name, ensure_repo_config, require_work_branch, resolve_repo
@@ -45,6 +45,7 @@ def configure(parser):
 
 
 def execute(args):
+    session.require_repo(args.repo, "itm commit")
     root = config.require_root()
     cfg = config.load(root)
     if args.file == "-":
