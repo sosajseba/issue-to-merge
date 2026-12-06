@@ -103,6 +103,13 @@ repos, lo que sabés de ellos y un registro de pedidos; los repos se clonan
 adentro, en `repos/`. Las herramientas y las reglas base vienen del paquete;
 la carpeta de trabajo es tuya y queda privada.
 
+El registro es un repositorio git propio (`itm journal init`), con un remoto
+privado si querés una copia fuera de la máquina (`itm journal remote --create
+<nombre>`, que audita su historia antes del primer push). Cada sesión commitea
+solo sus entradas con `itm journal commit`, que las sube en el acto y espera a
+otra sesión que esté commiteando: varios agentes escriben el registro a la vez
+sin pisarse.
+
 Las reglas base son lo que sigue tu agente: cómo se trata un pedido (entender,
 clasificar, registrar, ejecutar, cerrar), las ramas, qué necesita tu
 confirmación antes de actuar hacia afuera, qué controlan los hooks, cómo se
