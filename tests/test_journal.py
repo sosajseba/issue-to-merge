@@ -159,6 +159,25 @@ class CommitTest(JournalCase):
         self.assertEqual(self.git("--git-dir", self.remote, "ls-tree", "-r", "--name-only", "main").stdout.split(),
                          ["README.md"])
 
+    def test_a_pattern_never_takes_the_files_of_another_session(self):
+        self.make_journal()
+        write(self.journal / "requests" / "other.md", "other\n")
+        self.git("-C", self.journal, "add", "requests/other.md")
+        for pattern in ("*", "requests/*", ":(glob)**"):
+            self.assertFails(self.itm("journal", "commit", pattern, "-m", "x"))
+        self.assertEqual(self.files_of("HEAD"), ["README.md"])
+        write(self.journal / "requests" / "[a].md", "a\n")
+        self.assertOk(self.itm("journal", "commit", "requests/[a].md", "-m", "brackets"))
+        self.assertEqual(self.files_of("HEAD"), ["requests/[a].md"])
+
+    def test_the_message_keeps_lf(self):
+        self.make_journal(remote=False)
+        write(self.journal / "requests" / "a.md", "a\n")
+        self.assertOk(self.itm("journal", "commit", "requests/a.md", "-m", "title", "--no-push"))
+        raw = self.git("-C", self.journal, "cat-file", "commit", "HEAD").stdout
+        self.assertNotIn("\r", raw)
+        self.assertFalse((self.journal / ".git" / "ITM_JOURNAL_MSG").exists())
+
     def test_message_from_stdin(self):
         self.make_journal(remote=False)
         write(self.journal / "requests" / "a.md", "a\n")
@@ -285,6 +304,13 @@ class PushTest(JournalCase):
         self.assertFails(self.itm("journal", "commit", "requests/a.md", "-m", "a"), "another machine",
                          "pull --ff-only")
 
+    def test_a_remote_without_exactly_main_has_no_main(self):
+        self.make_journal()
+        self.git("--git-dir", self.remote, "update-ref", "refs/heads/dev/main", self.remote_tip())
+        self.git("--git-dir", self.remote, "update-ref", "-d", "refs/heads/main")
+        write(self.journal / "requests" / "a.md", "a\n")
+        self.assertFails(self.itm("journal", "commit", "requests/a.md", "-m", "a"), "has no main yet")
+
     def test_a_lock_held_by_a_live_process_makes_it_wait_and_give_up(self):
         self.make_journal(remote=False)
         lock = locks.path(self.root, jr.LOCK_NAME, jr.LOCK_KIND)
@@ -393,8 +419,45 @@ class RemoteTest(JournalCase):
         self.git("-C", self.journal, "commit", "-q", "-m", "old, by hand")
         self.git("-C", self.journal, "rm", "-q", "requests/old.md")
         self.git("-C", self.journal, "commit", "-q", "-m", "removed, by hand")
-        self.assertFails(self.itm("journal", "remote", "--connect", "my-journal"), "credential", "nothing is pushed")
+        hand = self.git("-C", self.journal, "rev-list", "-2", "main").stdout.split()
+        self.assertFails(self.itm("journal", "remote", "--connect", "my-journal", "--include", hand[0],
+                                  "--include", hand[1]), "credential", "nothing is pushed")
         self.assertEqual(self.git("--git-dir", self.remote, "for-each-ref").stdout.strip(), "")
+
+    def test_the_first_push_does_not_take_a_commit_made_by_hand_until_named(self):
+        self.route_repo()
+        write(self.journal / "requests" / "hand.md", "hand\n")
+        self.git("-C", self.journal, "add", "requests/hand.md")
+        self.git("-C", self.journal, "commit", "-q", "-m", "by hand")
+        hand = self.local_tip()
+        self.assertFails(self.itm("journal", "remote", "--connect", "my-journal"), "nobody confirmed", "--include")
+        self.assertEqual(self.git("--git-dir", self.remote, "for-each-ref").stdout.strip(), "")
+        self.assertOk(self.itm("journal", "remote", "--connect", "my-journal", "--include", hand[:10]))
+        self.assertEqual(self.remote_tip(), hand)
+
+    def test_a_remote_with_another_branch_is_not_empty(self):
+        self.route_repo()
+        other = self.tmp / "seed"
+        self.init(other, branch="master")
+        write(other / "x.md", "x\n")
+        self.git("-C", other, "add", "x.md")
+        self.git("-C", other, "commit", "-q", "-m", "x")
+        self.git("-C", other, "push", "-q", self.remote, "master")
+        self.assertFails(self.itm("journal", "remote", "--connect", "my-journal"), "not empty")
+
+    def test_create_again_after_a_failure_goes_on_with_the_same_repository(self):
+        url = "https://github.com/%s/my-journal.git" % self.OWNER
+        self.git("-C", self.journal, "remote", "add", "origin", url)
+        self.git("-C", self.journal, "config", "url.%s.insteadOf" % self.remote.as_posix(), url)
+        self.route_repo()
+        self.assertOk(self.itm("journal", "remote", "--create", "my-journal"))
+        self.assertEqual(self.gh.sent("POST"), [])
+        self.assertEqual(self.remote_tip(), self.local_tip())
+
+    def test_an_origin_off_github_with_the_same_name_is_another_remote(self):
+        self.git("-C", self.journal, "remote", "add", "origin", "https://gitlab.com/%s/my-journal.git" % self.OWNER)
+        self.route_repo()
+        self.assertFails(self.itm("journal", "remote", "--connect", "my-journal"), "another remote")
 
     def test_another_remote_is_not_replaced(self):
         self.git("-C", self.journal, "remote", "add", "origin", "https://github.com/someone/else.git")

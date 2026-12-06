@@ -42,7 +42,10 @@ remote   without options, says whether the journal has a remote. The journal
          ITM_GITHUB_OWNER (the account or its organization) and connects it;
          --connect connects an existing one, which must be private and empty.
          Both audit the whole history of the journal with the content policy
-         and only then make the first push. Creating a repository is an action
+         and only then make the first push. Every commit that goes must be
+         confirmed by itm journal commit or named with --include <sha>, as in
+         a push. Run again after a failure, the same command goes on with the
+         repository it already connected. Creating a repository is an action
          outside: the agent confirms it with the person first, with the name
          in view.
 
@@ -52,6 +55,7 @@ session never runs these: the journal is the person's.
 """
 import argparse
 import re
+import sys
 from pathlib import Path
 
 from .. import config, github
@@ -62,6 +66,9 @@ from ..github import GitHubError
 from ..repos import apply_identity, apply_ssh
 from .clone import clone_url
 
+# Paths are given as they are: a * or a [ is a character of the name, never a
+# pattern that would take the files of another session.
+LITERAL = "--literal-pathspecs"
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 
 
@@ -88,6 +95,8 @@ def configure(parser):
     how = remote.add_mutually_exclusive_group()
     how.add_argument("--create", metavar="name", help="create a private repository and connect it")
     how.add_argument("--connect", metavar="name", help="connect an existing private, empty repository")
+    remote.add_argument("--include", action="append", metavar="sha",
+                        help="a commit made by hand that the person confirmed (repeat it for each one)")
 
 
 def execute(args):
@@ -141,7 +150,7 @@ def _inside(journal, name):
     (a folder just removed with git rm)."""
     if (journal / name).exists():
         return True
-    return jr.has_commits(journal) and bool(git.out(["-C", journal, "ls-tree", "--name-only", "HEAD", "--", name]))
+    return jr.has_commits(journal) and bool(git.out([LITERAL, "-C", journal, "ls-tree", "--name-only", "HEAD", "--", name]))
 
 
 def resolve_paths(journal, paths):
@@ -176,19 +185,19 @@ def _resolve(path):
 
 
 def _stage(journal, rel):
-    if (journal / rel).exists() or git.out(["-C", journal, "ls-files", "--", rel]):
-        git.must(["-C", journal, "add", "-A", "--", rel])
+    if (journal / rel).exists() or git.out([LITERAL, "-C", journal, "ls-files", "--", rel]):
+        git.must([LITERAL, "-C", journal, "add", "-A", "--", rel])
     elif not (jr.has_commits(journal)
-              and git.out(["-C", journal, "ls-tree", "-r", "--name-only", "HEAD", "--", rel])):
+              and git.out([LITERAL, "-C", journal, "ls-tree", "-r", "--name-only", "HEAD", "--", rel])):
         raise ItmError("%s does not exist in the journal." % rel)
     # Otherwise it was removed with git rm: the removal is in the index.
 
 
 def _unstage(journal, paths):
     if jr.has_commits(journal):
-        git.run(["-C", journal, "reset", "-q", "--"] + paths)
+        git.run([LITERAL, "-C", journal, "reset", "-q", "--"] + paths)
     else:
-        git.run(["-C", journal, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--"] + paths)
+        git.run([LITERAL, "-C", journal, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--"] + paths)
 
 
 def _commit(root, cfg, journal, args):
@@ -203,7 +212,7 @@ def _commit(root, cfg, journal, args):
         apply_identity(journal, cfg)
         for rel in paths:
             _stage(journal, rel)
-        if git.ok(["-C", journal, "diff", "--cached", "--quiet", "--exit-code", "--"] + paths):
+        if git.ok([LITERAL, "-C", journal, "diff", "--cached", "--quiet", "--exit-code", "--"] + paths):
             raise ItmError("No changes in %s: nothing is committed." % ", ".join(paths))
         try:
             jr.check_staged(root, journal, paths, message)
@@ -211,11 +220,21 @@ def _commit(root, cfg, journal, args):
             _unstage(journal, paths)
             raise
         info("Changes to commit in the journal:")
-        git.passthrough(["-C", journal, "diff", "--cached", "--stat", "--"] + paths)
+        git.passthrough([LITERAL, "-C", journal, "diff", "--cached", "--stat", "--"] + paths)
         before = git.out(["-C", journal, "rev-parse", "--verify", "--quiet", "HEAD"])
         # --only: the commit carries only these paths, whatever else is staged.
-        done = git.run(["-C", journal, "commit", "-q", "--only", "-F", "-", "--"] + paths,
-                       input=message)
+        # The message goes in a file with LF: through a text pipe Windows
+        # would turn each line ending into CRLF.
+        message_path = journal / ".git" / "ITM_JOURNAL_MSG"
+        with open(str(message_path), "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(message)
+        try:
+            done = git.run([LITERAL, "-C", journal, "commit", "-q", "--only", "-F", message_path, "--"] + paths)
+        finally:
+            try:
+                message_path.unlink()
+            except OSError:
+                pass
         for text in (done.stdout, done.stderr):
             if text.strip():
                 print(text.rstrip())
@@ -292,19 +311,30 @@ def _remote(root, cfg, journal, args):
     owner, name = _split(cfg, args.create or args.connect)
     if args.create and "/" in args.create:
         raise ItmError("--create takes only the name: the repository goes in ITM_GITHUB_OWNER.")
+    same = False
     if jr.has_remote(journal):
         current = None
         try:
-            current = github.repo_slug(journal)
+            current = github.repo_slug(journal) if github.is_github_remote(journal) else None
         except ItmError:
             pass
         if not current or (current[0].lower(), current[1].lower()) != (owner.lower(), name.lower()):
             raise ItmError("The journal already has another remote origin: nothing is done.")
+        same = True  # a run before stopped after connecting it: go on
     if not jr.has_commits(journal):
         raise ItmError("The journal has no commits yet: commit an entry first (itm journal commit --no-push).")
+    named = {jr.resolve_sha(journal, arg) for arg in args.include or ()}
+    left = jr.unconfirmed(journal, ["refs/heads/" + jr.BRANCH], named)
+    if left:
+        print("Commits of the journal that nobody confirmed (made by hand, maybe by another session):",
+              file=sys.stderr)
+        for sha in left:
+            jr.list_commits(journal, ["-1", sha], sys.stderr)
+        raise ItmError("Nothing was done. Show these commits to the person and, if they confirm them, run the same "
+                       "command again with --include <sha> for each one.")
 
     gh = github.client(cfg)
-    if args.create:
+    if args.create and not same:
         _create(gh, owner, name)
     data = _repo(gh, owner, name)
     if data.get("private") is not True:
@@ -313,15 +343,17 @@ def _remote(root, cfg, journal, args):
     if not jr.has_remote(journal):
         git.must(["-C", journal, "remote", "add", "origin", clone_url(owner, name, cfg.git_protocol)])
     apply_ssh(journal, cfg)
-    if jr.remote_has_main(cfg, journal):
-        raise ItmError("%s/%s already has a %s: it is not the first push. Bring it with git -C journal pull "
-                       "--ff-only, or choose an empty repository." % (owner, name, jr.BRANCH))
+    if jr.remote_refs(cfg, journal):
+        raise ItmError("%s/%s is not empty: it is not the first push. Choose an empty repository, or bring what it "
+                       "has with the person." % (owner, name))
 
     with jr.lock(root):
         info("Auditing the whole history of the journal before the first push...")
         jr.check_commits(root, journal, ["refs/heads/" + jr.BRANCH])
         info("No findings.")
         tip = git.must(["-C", journal, "rev-parse", "refs/heads/" + jr.BRANCH])
+        if jr.unconfirmed(journal, [tip], named):
+            raise ItmError("The journal moved during the audit: run the same command again.")
         if git.passthrough(git.net_args(cfg) + ["-C", journal, "push", "-q", "origin",
                                                 "%s:refs/heads/%s" % (tip, jr.BRANCH)], env=git.quiet_env()) != 0:
             raise ItmError("The first push of the journal failed: run the same command again.")

@@ -129,9 +129,10 @@ def check_staged(root, journal, paths, message):
     """The policy on what the commit of `paths` carries: the paths added,
     their added lines and the message. ItmError with the findings in view."""
     policy = Policy(root)
-    names = git.run(["-C", journal, "-c", "core.quotePath=false", "diff", "--cached", "--name-only",
+    names = git.run(["--literal-pathspecs", "-C", journal, "-c", "core.quotePath=false", "diff", "--cached", "--name-only",
                      "--diff-filter=AR", "--"] + paths)
-    diff = git.run(["-C", journal, "-c", "core.quotePath=false", "diff", "--cached", "--text", "--no-color",
+    diff = git.run(["--literal-pathspecs", "-C", journal, "-c", "core.quotePath=false", "diff", "--cached", "--text",
+                    "--no-color",
                     "--no-ext-diff", "--no-textconv", "-U0", "--src-prefix=a/", "--dst-prefix=b/",
                     "--diff-filter=ACMR", "--"] + paths)
     if names.returncode != 0 or diff.returncode != 0:
@@ -160,7 +161,8 @@ def check_commits(root, journal, revs):
                     "--no-color", "--no-ext-diff", "--no-textconv", "-U0", "--src-prefix=a/", "--dst-prefix=b/",
                     "--diff-filter=ACMR", "--format=ITMCOMMIT %H"] + revs)
     if names is None or messages is None or diff is None:
-        raise ItmError("The commits of the journal could not be read: nothing is pushed.")
+        raise ItmError("The commits of the journal could not be read (the check needs git 2.36 or newer): nothing "
+                       "is pushed.")
     content, text = Sample(), Sample()
     content.add_diff(diff)
     text.add_messages(messages)
@@ -184,14 +186,27 @@ def list_commits(journal, revs, stream=None, marked=()):
         print("  " + rest + mark, file=stream)
 
 
-def remote_has_main(cfg, journal):
-    """True if origin has main, False if it has none (an empty repo). ItmError
-    if the remote cannot be asked."""
-    answer = git.run(git.net_args(cfg) + ["-C", journal, "ls-remote", "--heads", "origin", BRANCH],
-                     env=git.quiet_env())
+def remote_refs(cfg, journal):
+    """The names of every ref of origin. ItmError if it cannot be asked."""
+    answer = git.run(git.net_args(cfg) + ["-C", journal, "ls-remote", "origin"], env=git.quiet_env())
     if answer.returncode != 0:
         raise ItmError("The remote of the journal could not be asked.")
-    return bool(answer.stdout.strip())
+    return [line.split("\t", 1)[1] for line in answer.stdout.splitlines() if "\t" in line]
+
+
+def remote_has_main(cfg, journal):
+    """True if origin has main (exactly refs/heads/main)."""
+    return "refs/heads/" + BRANCH in remote_refs(cfg, journal)
+
+
+def unconfirmed(journal, revs, named=()):
+    """The commits of `revs` that itm journal commit did not confirm and
+    that are not in `named`."""
+    shas = git.out(["-C", journal, "rev-list", "--reverse"] + revs)
+    if shas is None:
+        raise ItmError("The commits of the journal could not be listed: nothing is pushed.")
+    ledger = confirmed(journal)
+    return [sha for sha in shas.splitlines() if sha and sha not in ledger and sha not in named]
 
 
 def pending(cfg, journal):
@@ -204,7 +219,8 @@ def pending(cfg, journal):
         raise ItmError("The remote of the journal could not be fetched.")
     if not git.ok(["-C", journal, "merge-base", "--is-ancestor", REMOTE_REF, "refs/heads/" + BRANCH]):
         raise ItmError("origin/%s has commits that %s does not have (pushed from another machine). Bring them "
-                       "first: git -C journal pull --ff-only" % (BRANCH, BRANCH))
+                       "first: git -C journal pull --ff-only. If %s has commits of its own too (the two diverged), "
+                       "look at both with the person before rebasing anything." % (BRANCH, BRANCH, BRANCH))
     # The tip is fixed once: the list, the check and the push use the same one.
     tip = git.must(["-C", journal, "rev-parse", "refs/heads/" + BRANCH])
     shas = git.run(["-C", journal, "rev-list", "--reverse", "%s..%s" % (REMOTE_REF, tip)])
