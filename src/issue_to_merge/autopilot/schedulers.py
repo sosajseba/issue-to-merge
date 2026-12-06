@@ -25,15 +25,23 @@ on every system, or the scheduler of the system.
                    out of it, so the end of the task does not end them.
 
 The scheduler starts this same Python with this same package, in the work
-folder, with the PATH of whoever installs it (the agent, git and tmux are
-found the same way). Run install again after moving the package or the work
+folder. On Linux and macOS it keeps the PATH of whoever installs it (the
+agent, git and tmux are found the same way); on Windows the task runs with
+the environment of the user. Run install again after moving the package or the work
 folder, or to change --every; one work folder has one definition, named
 after its path (itm-autopilot-<id>). Two passes never overlap: a pass waits
 for none, it takes the lock of the autopilot or ends.
+
+To turn it off (`itm autopilot pause` only stops the launches):
+  Linux    systemctl --user disable --now itm-autopilot-<id>.timer
+  macOS    launchctl bootout gui/$(id -u)/io.github.issue-to-merge.itm-autopilot-<id>
+  Windows  schtasks /Delete /TN itm-autopilot-<id> /F
+`itm autopilot install` prints the name of this work folder's.
 """
 import hashlib
 import os
 import plistlib
+import re
 import shlex
 import subprocess
 import sys
@@ -56,7 +64,7 @@ def parse_every(text):
     text = (text or "").strip().lower()
     units = {"s": 1, "m": 60, "h": 3600}
     number, unit = (text[:-1], text[-1]) if text[-1:] in units else (text, "m")
-    if not number.isdigit():
+    if not re.match(r"^[0-9]+$", number):
         raise ItmError("--every is a number of minutes, or one with s, m or h (90s, 10m, 1h): %r is not." % text)
     seconds = int(number) * units[unit]
     if not MIN_SECONDS <= seconds <= MAX_SECONDS:
@@ -314,16 +322,26 @@ def execute_install(args):
     if args.enable:
         enable(commands, system)
         info("The autopilot runs a pass every %s. `itm autopilot pause` stops the launches; to turn the scheduler "
-             "off, see `itm autopilot install --help`." % args.every)
+             "off: %s" % (args.every, off_command(root, system)))
         if system == "linux":
             info("A user timer runs while you are logged in; `loginctl enable-linger` keeps it running without a "
                  "login (your call).")
         return 0
-    turn_on = commands[1:] if system == "macos" else commands
     info("Nothing runs yet. To turn it on: itm autopilot install --every %s --enable, or:" % args.every)
-    for command in turn_on:
-        info("  " + (subprocess.list2cmdline(command) if system == "windows" else shlex.join(command)))
+    for index, command in enumerate(commands):
+        info("  " + (subprocess.list2cmdline(command) if system == "windows" else shlex.join(command))
+             + ("   (only if it was already loaded)" if system == "macos" and index == 0 else ""))
+    info("To turn it off later: %s" % off_command(root, system))
     return 0
+
+
+def off_command(root, system):
+    name = name_of(root)
+    if system == "linux":
+        return "systemctl --user disable --now %s.timer" % name
+    if system == "macos":
+        return "launchctl bootout gui/%d/%s" % (os.getuid(), launchd_label(root))
+    return "schtasks /Delete /TN %s /F" % name
 
 
 # --- loop
@@ -336,7 +354,10 @@ def loop(root, seconds, argv=None, passes=None, sleep=time.sleep, run=subprocess
     try:
         while passes is None or done < passes:
             started = time.monotonic()
-            code = run(argv, cwd=str(root))
+            try:
+                code = run(argv, cwd=str(root))
+            except OSError as error:
+                raise ItmError("The pass could not be started: %s." % (error.strerror or error))
             done += 1
             if code != 0:
                 warn("the pass ended with %d (itm doctor says why); the next one runs in %ds" % (code, seconds))

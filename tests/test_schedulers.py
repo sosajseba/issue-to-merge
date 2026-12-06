@@ -112,7 +112,7 @@ class EveryTest(unittest.TestCase):
         self.assertEqual(schedulers.parse_every("1H"), 3600)
 
     def test_refused(self):
-        for text in ("", "m", "10x", "-5m", "30s", "2d", "25h", "1.5m"):
+        for text in ("", "m", "10x", "-5m", "30s", "2d", "25h", "1.5m", "\u00b2m", "\u0661\u0660"):
             with self.assertRaises(ItmError, msg=text):
                 schedulers.parse_every(text)
 
@@ -276,6 +276,8 @@ class CommandTest(Folder):
         self.assertEqual(code, 0, err)
         self.assertIn("Nothing runs yet", err + out)
         self.assertIn("--enable", err + out)
+        self.assertIn("To turn it off later: ", err + out)
+        self.assertIn(schedulers.name_of(self.root), err + out)
         written = [line.split("written: ", 1)[1] for line in (err + out).splitlines() if "written: " in line]
         self.assertTrue(written and all(os.path.isfile(p) for p in written), err + out)
 
@@ -324,6 +326,12 @@ class LoopTest(Folder):
         self.assertEqual(len(slept), 2, "no wait after the last one")
         self.assertTrue(all(590 <= s <= 600 for s in slept), slept)
 
+    def test_a_pass_that_cannot_start_is_an_error(self):
+        def run(argv, cwd):
+            raise FileNotFoundError(2, "No such file")
+        with self.assertRaises(ItmError):
+            schedulers.loop(self.root, 600, argv=["missing"], sleep=lambda s: None, run=run)
+
     def test_ctrl_c_stops_the_loop(self):
         def run(argv, cwd):
             raise KeyboardInterrupt()
@@ -347,17 +355,16 @@ class OutlivesTest(Folder):
     """What a scheduler does to a pass that ended, done by hand."""
 
     @unittest.skipIf(os.name == "nt", "a process group is of Linux and macOS")
-    def test_the_group_of_the_pass_is_cut(self):
-        # launchd without AbandonProcessGroup, or a stop of systemd that
-        # reached the group: the whole group of the pass is killed.
+    def test_the_session_is_not_in_the_group_of_the_pass(self):
+        # launchd without AbandonProcessGroup cuts the group of the pass: the
+        # session is in a session and a group of its own.
         process = subprocess.Popen(self.pass_argv(), start_new_session=True)
         process.wait(60)
         result = self.launched(5)
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         self.outlives(result)
+        agent = json.loads((self.out / "agent.json").read_text(encoding="utf-8"))["pid"]
+        self.assertNotEqual(os.getpgid(agent), process.pid)
+        self.assertNotEqual(os.getsid(agent), process.pid)
 
     @unittest.skipUnless(os.name == "nt", "a job object is of Windows")
     def test_the_job_of_the_task_closes(self):
