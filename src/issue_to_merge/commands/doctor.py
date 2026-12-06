@@ -1,5 +1,6 @@
 """The state of the work folder: identity, tools, credentials, SSH, repos,
-worktrees, instances of the local environment, locks and the journal.
+worktrees, instances of the local environment, the autopilot, locks and the
+journal.
 
   itm doctor              the full report
   itm doctor --summary    identity and only what needs attention
@@ -16,6 +17,7 @@ import platform
 import re
 
 from .. import config, credstore, instances, locks, ssh
+from ..autopilot import rounds
 from .. import gitutil as git
 from ..base import ItmError
 from ..github import is_github_remote, repo_slug
@@ -330,6 +332,16 @@ def execute(args):
     report.section("Instances (.itm/instances/)")
     check_instances(report, root)
     report.section_end()
+
+    autopilot = rounds.doctor_line(root)
+    if autopilot is not None:
+        report.section("Autopilot (itm autopilot status, summary)")
+        try:
+            text, attention = autopilot
+        except (TypeError, ValueError):
+            text, attention = "autopilot: its state could not be read", True
+        (report.flag if attention else report.note)(text)
+        report.section_end()
 
     report.section("Locks (.itm/locks/)")
     for lock, text in locks.stale(root):

@@ -1,0 +1,700 @@
+"""The pass of the autopilot (`itm autopilot pass`), with the fake GitHub, a
+fake agent (a Python script that behaves like an agent: it starts, runs
+`itm autopilot finish`, goes quiet or dies) and the headless launcher, on
+the three systems. Also pause, resume, stop, plan, summary, the line of
+`itm doctor` and `itm merge` in mode pr. No real agent is ever launched."""
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import time
+import unittest
+from unittest import mock
+
+from issue_to_merge import agents, finish, launchers, processes
+from issue_to_merge.autopilot import rounds, settings as autopilot_settings, summary as autopilot_summary
+from issue_to_merge.base import ItmError
+from issue_to_merge.commands import merge as merge_command
+
+from .fakegithub import BASE, FAKE_SECRET, OWNER, REPO
+from .helpers import SRC, write
+from .test_autopilot import APPROVER, AutopilotCase
+
+# The fake agent. What it does on each start is in plan.json, by issue:
+# {"7": ["merged:12", "die"]} merges on the first start and dies on the
+# second. It writes down each start and its arguments, and a Ctrl+C ends it.
+FAKE_AGENT = r'''
+import json, os, signal, subprocess, sys, time
+out = os.environ["FAKE_OUT"]
+repo, number = os.environ["ITM_AUTOPILOT_SESSION"].split("@")
+
+def interrupted(signum, frame):
+    open(os.path.join(out, number + ".interrupted"), "w").close()
+    sys.exit(0)
+
+for name in ("SIGINT", "SIGBREAK"):
+    if hasattr(signal, name):
+        signal.signal(getattr(signal, name), interrupted)
+count = os.path.join(out, number + ".count")
+start = int(open(count).read()) if os.path.exists(count) else 0
+with open(count, "w") as handle:
+    handle.write(str(start + 1))
+with open(os.path.join(out, "plan.json")) as handle:
+    steps = json.load(handle)[number]
+step = steps[min(start, len(steps) - 1)]
+with open(os.path.join(out, "%s.started-%d" % (number, start)), "w") as handle:
+    json.dump({"argv": sys.argv[1:], "cwd": os.getcwd()}, handle)
+itm = [sys.executable, "-m", "issue_to_merge", "autopilot", "finish", number]
+if step == "die":
+    sys.exit(3)
+if step.startswith("merged:"):
+    subprocess.run(itm + ["--merged", step.split(":", 1)[1]], check=True)
+elif step.startswith("needs:"):
+    subprocess.run(itm + ["--needs-person", step.split(":", 1)[1]], check=True)
+elif step == "idle":
+    open(os.path.join(out, number + ".turn"), "w").close()
+for _ in range(1200):
+    time.sleep(0.1)
+'''
+
+
+def wait_for(check, seconds=30):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.1)
+    return check()
+
+
+class FakeAdapter(agents.Adapter):
+    name = "fake"
+    denials = agents.REQUIRED_DENIALS
+    models = {"small": "fake-small", "medium": "fake-medium", "large": "fake-large"}
+
+    def __init__(self, script, out):
+        super().__init__(None)
+        self.script, self.out = script, out
+        self.allowed = None
+        self.prompts = []
+
+    def command(self, root, session_id, prompt, model, effort, resume=False):
+        self.prompts.append(prompt)
+        return [sys.executable, str(self.script), session_id, model, effort] + (["--resume"] if resume else [])
+
+    def prepare(self, root):
+        pass
+
+    def cost(self, session_id):
+        return {"cost_usd": 0.25, "tokens": 1000}
+
+    def budget(self, state_dir=None):
+        return self.allowed
+
+    def activity(self, session_id):
+        turns = sorted(self.out.glob("*.turn"))
+        if not turns:
+            return False, time.time()
+        return True, turns[0].stat().st_mtime
+
+    def environment(self):
+        return {"FAKE_OUT": str(self.out), "PYTHONPATH": SRC}
+
+
+class PassCase(AutopilotCase):
+    ROW = "demo\t%s\tmerge\t2\n" % APPROVER
+
+    def setUp(self):
+        super().setUp()
+        self.out = self.tmp / "out"
+        self.out.mkdir()
+        self.script = self.tmp / "agent.py"
+        write(self.script, FAKE_AGENT)
+        self.adapter = FakeAdapter(self.script, self.out)
+        self.plan = {}
+        self.comments, self.pulls, self.events = [], {}, []
+        self.routes[("GET", BASE)] = lambda r: (200, {"full_name": "%s/%s" % (OWNER, REPO), "private": True,
+                                                      "default_branch": "main"})
+        self.addCleanup(self.cut_everything)
+        patcher = mock.patch.object(rounds, "agent_of", lambda cfg: self.adapter)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def cut_everything(self):
+        folder = launchers.sessions_dir(self.root)
+        for path in folder.glob("*/session.json") if folder.is_dir() else []:
+            session = json.loads(path.read_text(encoding="utf-8"))
+            if launchers.alive(session):
+                processes.kill_tree(session["pid"])
+
+    # -- the fake GitHub, writable
+
+    def issue(self, number, **options):
+        item = self.fake.issue(number, **options)
+        self.writable(number)
+        return item
+
+    def writable(self, number):
+        base = "%s/issues/%d" % (BASE, number)
+        item = lambda: self.fake.items[number]  # noqa: E731
+
+        def add(request):
+            self.events.append(("add", number, request.json()["labels"]))
+            for name in request.json()["labels"]:
+                if name not in [label["name"] for label in item()["labels"]]:
+                    item()["labels"].append({"name": name})
+            return 200, item()["labels"]
+
+        def remove(name):
+            def answer(request):
+                self.events.append(("remove", number, name))
+                before = len(item()["labels"])
+                item()["labels"] = [label for label in item()["labels"] if label["name"] != name]
+                return (200, item()["labels"]) if len(item()["labels"]) < before else (404, {"message": "Not Found"})
+            return answer
+
+        def comment(request):
+            body = request.json()["body"]
+            self.comments.append((number, body))
+            index = len(self.comments)
+            self.routes[("GET", "%s/issues/comments/%d" % (BASE, index))] = lambda r: (200, {"body": body})
+            return 201, {"id": index, "html_url": "https://example.invalid/c/%d" % index}
+
+        self.routes[("POST", base + "/labels")] = add
+        for role in autopilot_settings.LABEL_ROLES:
+            self.routes[("DELETE", "%s/labels/%s" % (base, role))] = remove(role)
+        self.routes[("POST", base + "/comments")] = comment
+
+    def pull(self, number, merged=True, base="main"):
+        self.routes[("GET", "%s/pulls/%d" % (BASE, number))] = lambda r: (200, {
+            "number": number, "merged": merged, "base": {"ref": base}})
+
+    def labels(self, number):
+        return sorted(label["name"] for label in self.fake.items[number]["labels"])
+
+    # -- the agent and the pass
+
+    def agent_does(self, number, *steps):
+        self.plan[str(number)] = list(steps)
+        write(self.out / "plan.json", json.dumps(self.plan))
+
+    def run_pass(self, dry_run=False):
+        current = autopilot_settings.load(self.root)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return rounds.Pass(self.root, self.gh_server.client(), current, self.adapter, dry_run=dry_run,
+                               launcher="headless").run()
+
+    def started(self, number, start=0):
+        path = self.out / ("%d.started-%d" % (number, start))
+        self.assertTrue(wait_for(path.is_file), "the fake agent did not start (#%d, start %d)" % (number, start))
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def session(self, number):
+        return launchers.load(self.root, "demo@%d" % number)
+
+    def dead(self, number):
+        self.assertTrue(wait_for(lambda: not launchers.alive(self.session(number))), "the fake agent did not end")
+
+    def finished(self, number):
+        path = finish.record_path(self.root, "demo", number)
+        self.assertTrue(wait_for(path.is_file), "the fake agent did not finish")
+
+    def record(self, number):
+        return json.loads(rounds.record_file(self.root, "demo@%d" % number).read_text(encoding="utf-8"))
+
+    def edit_record(self, number, **changes):
+        data = self.record(number)
+        data.update(changes)
+        write(rounds.record_file(self.root, "demo@%d" % number), json.dumps(data))
+
+    def history(self):
+        return rounds._rows(rounds.history_file(self.root))
+
+    def writes(self):
+        return [(r.method, r.path) for r in self.gh_server.requests if r.method != "GET" and r.path != "/graphql"]
+
+
+class LaunchTest(PassCase):
+    def test_launches_in_order_record_label_session(self):
+        self.issue(7)
+        self.agent_does(7, "work")
+        seen = []
+
+        def add(request):
+            seen.append((rounds.record_file(self.root, "demo@7").is_file(), (self.out / "7.count").exists()))
+            self.fake.items[7]["labels"].append({"name": "in-progress"})
+            return 200, []
+        self.routes[("POST", "%s/issues/7/labels" % BASE)] = add
+        self.run_pass()
+        self.started(7)
+        self.assertEqual(seen, [(True, False)], "the record goes before in-progress, and in-progress before the session")
+        record = self.record(7)
+        self.assertEqual((record["kind"], record["model"], record["effort"]), ("issue", "fake-large", "medium"))
+        self.assertTrue(launchers.alive(self.session(7)))
+        prompt = self.adapter.prompts[0]
+        self.assertIn("itm autopilot task demo@7", prompt)
+        self.assertIn("mode merge", prompt)
+        self.assertNotIn("Issue 7", prompt, "the title, written by someone else, is not in the prompt")
+
+    def test_a_pass_that_dies_after_the_record_leaves_no_orphan(self):
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.routes[("POST", "%s/issues/7/labels" % BASE)] = lambda r: (500, {"message": "boom"})
+        self.run_pass()
+        self.assertFalse((self.out / "7.count").exists(), "without in-progress the session is not opened")
+        self.writable(7)
+        self.run_pass()
+        self.assertIn("needs-person", self.labels(7))
+        self.assertIn("did not start", self.comments[-1][1])
+
+    def test_a_session_that_cannot_be_opened_is_needs_person(self):
+        self.issue(7)
+        with mock.patch.object(launchers, "launch", side_effect=ItmError("no launcher today")):
+            self.run_pass()
+        self.assertEqual(self.labels(7), ["needs-person"])
+        self.assertIn("no launcher today", self.comments[-1][1])
+
+    def test_mode_pr_says_so_in_the_prompt(self):
+        self.catalog("demo\t%s\tpr\t1\n" % APPROVER)
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.assertIn("mode pr", self.adapter.prompts[0])
+        self.assertIn("--needs-person", self.adapter.prompts[0])
+        self.assertIn("do not merge", self.adapter.prompts[0])
+
+
+class BrakeTest(PassCase):
+    def launched_nothing(self):
+        self.assertEqual(self.writes(), [])
+        self.assertFalse((self.out / "7.count").exists())
+
+    def test_paused(self):
+        self.issue(7)
+        rounds.pause(self.root, "testing")
+        self.run_pass()
+        self.launched_nothing()
+
+    def test_the_sessions_cap(self):
+        write(self.root / "itm.env", "ITM_AUTOPILOT_SESSIONS=1\n")
+        self.issue(7)
+        self.issue(8)
+        self.agent_does(7, "work")
+        self.agent_does(8, "work")
+        self.run_pass()
+        self.started(7)
+        self.assertFalse((self.out / "8.count").exists())
+        self.run_pass()
+        self.assertFalse((self.out / "8.count").exists())
+
+    def test_the_daily_cap(self):
+        write(self.root / "itm.env", "ITM_AUTOPILOT_DAILY=1\n")
+        rounds._append(rounds.launches_file(self.root), {"at": int(time.time()), "name": "demo@3"})
+        self.issue(7)
+        self.run_pass()
+        self.launched_nothing()
+
+    def test_the_budget_of_the_agent(self):
+        self.adapter.allowed = (False, "the week is at 90%")
+        self.issue(7)
+        self.run_pass()
+        self.launched_nothing()
+
+    def test_a_work_folder_with_changes(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.issue(7)
+        self.run_pass()
+        self.launched_nothing()
+        self.assertIn("not committed", rounds.work_folder_not_clean(self.root))
+
+
+class EndTest(PassCase):
+    def test_merged_and_verified(self):
+        self.issue(7, labels=())
+        self.agent_does(7, "merged:12")
+        self.run_pass()
+        self.finished(7)
+        self.pull(12)
+        self.fake.items[7]["state"], self.fake.items[7]["state_reason"] = "closed", "completed"
+        self.run_pass()
+        self.assertEqual(self.labels(7), [])
+        self.assertEqual(self.comments, [])
+        self.assertTrue((self.out / "7.interrupted").exists(), "the session that finished is cut")
+        row = self.history()[-1]
+        self.assertEqual((row["end"], row["pr"], row["cost_usd"]), ("merged", 12, 0.25))
+        self.assertTrue(self.record(7)["closed"])
+
+    def test_a_claimed_merge_that_is_not_one(self):
+        self.issue(7)
+        self.agent_does(7, "merged:12")
+        self.run_pass()
+        self.finished(7)
+        self.pull(12, merged=False)
+        self.run_pass()
+        self.assertEqual(self.labels(7), ["needs-person"])
+        self.assertIn("is not merged", self.comments[-1][1])
+
+    def test_a_revert_removes_revert(self):
+        self.fake.pull(20, labels=["revert"])
+        self.fake.labeled(20, "revert", APPROVER)
+        self.writable(20)
+        self.agent_does(20, "merged:21")
+        self.run_pass()
+        self.assertEqual(self.record(20)["kind"], "revert")
+        self.finished(20)
+        self.pull(21)
+        self.run_pass()
+        self.assertEqual(self.labels(20), [])
+        self.assertIn(("remove", 20, "revert"), self.events)
+
+    def test_needs_person_with_the_reason(self):
+        self.issue(7)
+        self.agent_does(7, "needs:the schema needs a decision")
+        self.run_pass()
+        self.finished(7)
+        self.run_pass()
+        self.assertEqual(self.labels(7), ["needs-person"])
+        self.assertIn("the schema needs a decision", self.comments[-1][1])
+
+    def test_a_reason_that_does_not_pass_the_policy(self):
+        self.issue(7)
+        self.agent_does(7, "needs:the token is " + FAKE_SECRET)
+        self.run_pass()
+        self.finished(7)
+        self.run_pass()
+        self.assertNotIn(FAKE_SECRET, self.comments[-1][1])
+        self.assertIn(rounds.FIXED_REASON, self.comments[-1][1])
+        self.assertIn(FAKE_SECRET, self.history()[-1]["reason"], "the history keeps it, locally")
+
+    def test_quiet_after_its_turn(self):
+        self.issue(7)
+        self.agent_does(7, "idle")
+        self.run_pass()
+        turn = self.out / "7.turn"
+        self.assertTrue(wait_for(turn.is_file))
+        self.run_pass()
+        self.assertIn("in-progress", self.labels(7), "quiet for less than the minutes: it keeps running")
+        old = time.time() - 21 * 60
+        os.utime(str(turn), (old, old))
+        self.run_pass()
+        self.assertEqual(self.labels(7), ["needs-person"])
+        self.assertIn("stayed quiet", self.comments[-1][1])
+        self.assertTrue((self.out / "7.interrupted").exists())
+
+    def test_past_the_hours_it_is_cut_with_ctrl_c(self):
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.started(7)
+        self.run_pass()
+        self.assertIn("in-progress", self.labels(7))
+        self.edit_record(7, started=int(time.time()) - 3 * 3600)
+        self.run_pass()
+        self.assertTrue((self.out / "7.interrupted").exists(), "it is cut with Ctrl+C first")
+        self.assertEqual(self.labels(7), ["needs-person"])
+        self.assertIn("more than 2 hours", self.comments[-1][1])
+
+    def test_a_close_that_failed_goes_on_with_what_it_decided(self):
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.started(7)
+        self.edit_record(7, started=int(time.time()) - 3 * 3600)
+        working = self.routes[("POST", "%s/issues/7/comments" % BASE)]
+        self.routes[("POST", "%s/issues/7/comments" % BASE)] = lambda r: (500, {"message": "boom"})
+        self.run_pass()
+        self.assertEqual(self.comments, [])
+        self.assertEqual(self.labels(7), ["needs-person"])
+        self.routes[("POST", "%s/issues/7/comments" % BASE)] = working
+        self.run_pass()
+        self.assertEqual(len(self.comments), 1)
+        self.assertIn("more than 2 hours", self.comments[-1][1])
+        self.assertEqual([row["end"] for row in self.history()], ["needs-person"])
+
+    def test_a_record_of_an_earlier_session_is_not_this_ones(self):
+        write(finish.record_path(self.root, "demo", 7), json.dumps(
+            {"repo": "demo", "issue": 7, "end": "needs-person", "reason": "old", "at": "2020-01-01T00:00:00Z"}))
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.started(7)
+        self.run_pass()
+        self.assertEqual(self.labels(7), ["in-progress"])
+
+
+class ResumeTest(PassCase):
+    def test_resumed_once_then_needs_person(self):
+        self.issue(7)
+        self.agent_does(7, "die", "die")
+        self.run_pass()
+        self.started(7)
+        self.dead(7)
+        self.run_pass()
+        second = self.started(7, 1)
+        self.assertIn("--resume", second["argv"])
+        self.assertEqual(second["argv"][0], self.record(7)["session_id"], "the same conversation")
+        self.assertIn("resumes it once", self.adapter.prompts[-1])
+        self.assertEqual(self.labels(7), ["in-progress"])
+        self.dead(7)
+        self.run_pass()
+        self.assertEqual(self.labels(7), ["needs-person"])
+        self.assertIn("died twice", self.comments[-1][1])
+        self.assertFalse((self.out / "7.started-2").exists())
+
+    def test_resumed_and_still_running(self):
+        self.issue(7)
+        self.agent_does(7, "die", "work")
+        self.run_pass()
+        self.dead(7)
+        self.run_pass()
+        self.started(7, 1)
+        self.run_pass()
+        self.assertEqual(self.labels(7), ["in-progress"])
+        self.assertEqual([row["end"] for row in self.history()], ["resumed"])
+
+    def test_not_resumed_with_manual(self):
+        self.issue(7)
+        self.agent_does(7, "die", "work")
+        self.run_pass()
+        self.dead(7)
+        self.fake.items[7]["labels"].append({"name": "manual"})
+        self.run_pass()
+        self.assertFalse((self.out / "7.started-1").exists())
+        self.assertIn("needs-person", self.labels(7))
+        self.assertIn("manual", self.comments[-1][1])
+
+    def test_not_resumed_past_the_hours(self):
+        self.issue(7)
+        self.agent_does(7, "die", "work")
+        self.run_pass()
+        self.dead(7)
+        self.edit_record(7, started=int(time.time()) - 3 * 3600)
+        self.run_pass()
+        self.assertFalse((self.out / "7.started-1").exists())
+        self.assertIn("hours cap", self.comments[-1][1])
+
+    def test_two_fast_deaths_in_a_row_pause(self):
+        self.issue(7)
+        self.issue(8)
+        self.agent_does(7, "die")
+        self.agent_does(8, "die")
+        self.run_pass()
+        self.dead(7)
+        self.dead(8)
+        # Past the hours cap: they are not resumed, they die for good.
+        for number in (7, 8):
+            self.edit_record(number, started=int(time.time()) - 3 * 3600, resumed=int(time.time()) - 10)
+        self.run_pass()
+        self.assertIn("two sessions in a row died", rounds.paused(self.root))
+
+    def test_one_fast_death_does_not_pause(self):
+        self.issue(7)
+        self.agent_does(7, "die", "work")
+        self.run_pass()
+        self.dead(7)
+        self.run_pass()
+        self.assertIsNone(rounds.paused(self.root))
+
+
+class OrphanTest(PassCase):
+    def test_in_progress_without_a_session(self):
+        self.issue(7, labels=["in-progress"])
+        self.run_pass()
+        self.assertEqual(self.labels(7), ["needs-person"])
+        self.assertIn("without a session", self.comments[-1][1])
+
+    def test_a_closed_issue_only_loses_the_label(self):
+        self.issue(7, labels=["in-progress"], state="closed", state_reason="completed")
+        self.run_pass()
+        self.assertEqual(self.labels(7), [])
+        self.assertEqual(self.comments, [])
+
+
+class DryRunTest(PassCase):
+    def test_no_writes_and_no_launch(self):
+        self.catalog("demo\t%s\tmerge\t3\n" % APPROVER)
+        self.issue(9)
+        self.agent_does(9, "needs:a reason")
+        self.run_pass()
+        self.finished(9)
+        self.issue(7)
+        self.issue(8, labels=["in-progress"])
+        self.gh_server.requests.clear()
+        before = sorted(p.name for p in self.root.rglob("*"))
+        code, out, err = self.itm("autopilot", "pass", "--dry-run")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.writes(), [])
+        self.assertOnlyReads()
+        self.assertFalse((self.out / "7.count").exists())
+        self.assertEqual(sorted(p.name for p in self.root.rglob("*") if p.name not in ("pass-autopilot.lock", "locks")),
+                         [name for name in before if name != "locks"])
+        self.assertIn("would launch demo#7", out)
+        self.assertIn("would close demo#9", out)
+        self.assertIn("would mark demo#8 needs-person", out)
+
+
+class CommandsTest(PassCase):
+    def test_pause_and_resume(self):
+        code, out, err = self.itm("autopilot", "pause", "--reason", "a holiday")
+        self.assertEqual(code, 0, err)
+        self.assertIn("a holiday", rounds.paused(self.root))
+        code, out, err = self.itm("autopilot", "resume")
+        self.assertEqual(code, 0, err)
+        self.assertIsNone(rounds.paused(self.root))
+
+    def test_stop_cuts_and_the_next_pass_marks_needs_person(self):
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.started(7)
+        code, out, err = self.itm("autopilot", "stop")
+        self.assertEqual(code, 0, err)
+        self.assertTrue((self.out / "7.interrupted").exists())
+        self.assertTrue(rounds.paused(self.root))
+        self.run_pass()
+        self.assertEqual(self.labels(7), ["needs-person"])
+        self.assertIn("itm autopilot stop", self.comments[-1][1])
+
+    def test_plan_publishes_and_keeps_the_zone(self):
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.started(7)
+        body = self.body_file("Plan.\n\n## Zone\n\n- `src/app`\n")
+        with mock.patch.dict(os.environ, {"ITM_AUTOPILOT_SESSION": "demo@8"}):
+            code, out, err = self.itm("autopilot", "plan", "7", "--body-file", body)
+        self.assertEqual(code, 1)
+        self.assertIn("demo@8", err)
+        with mock.patch.dict(os.environ, {"ITM_AUTOPILOT_SESSION": "demo@7"}):
+            code, out, err = self.itm("autopilot", "plan", "7", "--body-file", body)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.comments[-1], (7, "Plan.\n\n## Zone\n\n- `src/app`"))
+        self.assertEqual(self.record(7)["zone"], ["src/app"])
+        # Another issue in the same zone waits while it runs.
+        self.issue(8, body="## Zone\n\n- `src/app/x.py`\n")
+        self.agent_does(8, "work")
+        self.run_pass()
+        self.assertFalse((self.out / "8.count").exists())
+
+    def test_plan_without_a_running_session(self):
+        self.issue(7)
+        body = self.body_file("Plan.")
+        code, out, err = self.itm("autopilot", "plan", "7", "--body-file", body)
+        self.assertEqual(code, 1)
+        self.assertIn("no autopilot session running", err)
+        self.assertEqual(self.comments, [])
+
+    def test_summary(self):
+        rounds._append(rounds.history_file(self.root), {
+            "at": int(time.time()), "repo": "%s/demo" % OWNER, "number": 7, "end": "merged", "minutes": 30,
+            "cost_usd": 1.5, "tokens": 10, "title": "Seven"})
+        rounds._append(rounds.history_file(self.root), {
+            "at": int(time.time()), "repo": "%s/demo" % OWNER, "number": 8, "end": "needs-person",
+            "reason": "a decision", "minutes": 5, "cost_usd": 0.5, "tokens": 5})
+        rounds._append(rounds.history_file(self.root), {
+            "at": int(time.time()) - 30 * 86400, "repo": "%s/demo" % OWNER, "number": 3, "end": "merged"})
+        lines = []
+        autopilot_summary.summary(self.root, 7, out=lines.append)
+        self.assertIn("2 sessions ended, 1 merged, 1 needing a person, 0 resumed; cost reported USD 2.00", lines[0])
+        self.assertTrue(any("1x a decision" in line for line in lines))
+        self.assertFalse(any("#3" in line for line in lines))
+
+    def test_the_line_of_doctor(self):
+        text, attention = rounds.doctor_line(self.root)
+        self.assertIn("no pass has run yet", text)
+        self.issue(7, labels=["needs-person"])
+        self.run_pass()
+        text, attention = rounds.doctor_line(self.root)
+        self.assertTrue(attention)
+        self.assertIn("demo#7", text)
+        rounds.pause(self.root, "testing")
+        text, attention = rounds.doctor_line(self.root)
+        self.assertIn("paused", text)
+        code, out, err = self.itm("doctor")
+        self.assertIn("autopilot: paused", out)
+
+
+class TaskInSessionTest(PassCase):
+    def test_the_session_reads_its_task_with_in_progress(self):
+        self.issue(7, labels=["in-progress"])
+        code, out, err = self.itm("autopilot", "task", "7")
+        self.assertEqual(code, 1)
+        with mock.patch.dict(os.environ, {"ITM_AUTOPILOT_SESSION": "demo@7"}):
+            code, out, err = self.itm("autopilot", "task", "7")
+        self.assertEqual(code, 0, err)
+        with mock.patch.dict(os.environ, {"ITM_AUTOPILOT_SESSION": "demo@8"}):
+            code, out, err = self.itm("autopilot", "task", "7")
+        self.assertEqual(code, 1)
+
+
+class MergeModeTest(PassCase):
+    def test_merge_refuses_in_a_session_of_a_repo_in_mode_pr(self):
+        self.catalog("demo\t%s\tpr\t1\n" % APPROVER)
+        with mock.patch.dict(os.environ, {"ITM_AUTOPILOT_SESSION": "demo@7"}):
+            with self.assertRaises(ItmError) as refused:
+                merge_command.require_merge_mode(self.root)
+        self.assertIn("mode pr", str(refused.exception))
+
+    def test_merge_runs_in_mode_merge(self):
+        with mock.patch.dict(os.environ, {"ITM_AUTOPILOT_SESSION": "demo@7"}):
+            merge_command.require_merge_mode(self.root)
+
+    def test_a_repo_that_is_not_in_the_catalog(self):
+        with mock.patch.dict(os.environ, {"ITM_AUTOPILOT_SESSION": "other@7"}):
+            with self.assertRaises(ItmError):
+                merge_command.require_merge_mode(self.root)
+
+    def test_outside_a_session_nothing_changes(self):
+        self.catalog("demo\t%s\tpr\t1\n" % APPROVER)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ITM_AUTOPILOT_SESSION", None)
+            merge_command.require_merge_mode(self.root)
+
+    def test_itm_merge_stops_before_reading_anything(self):
+        self.catalog("demo\t%s\tpr\t1\n" % APPROVER)
+        with mock.patch.dict(os.environ, {"ITM_AUTOPILOT_SESSION": "demo@7"}):
+            code, out, err = self.itm("merge", "demo@7", "5")
+        self.assertEqual(code, 1)
+        self.assertIn("mode pr", err)
+        self.assertEqual(self.gh_server.requests, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ClaudeActivityTest(unittest.TestCase):
+    """The activity of a Claude Code session, from its transcript."""
+
+    def setUp(self):
+        import tempfile
+        import shutil
+        self.tmp = tempfile.mkdtemp(prefix="itm-claude-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.session = "0b9a2f4e-1c3d-4e5f-8a7b-6c5d4e3f2a1b"
+        self.transcript = os.path.join(self.tmp, "projects", "-work", self.session + ".jsonl")
+        os.makedirs(os.path.dirname(self.transcript))
+        patcher = mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.tmp})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def lines(self, *entries):
+        write(self.transcript, "".join(json.dumps(entry) + "\n" for entry in entries))
+
+    def test_without_a_transcript(self):
+        self.assertIsNone(agents.ClaudeCode().activity(self.session))
+
+    def test_a_turn_that_ended(self):
+        self.lines({"type": "user", "message": {"role": "user"}},
+                   {"type": "assistant", "message": {"stop_reason": "end_turn"}},
+                   {"type": "system", "subtype": "turn_duration"})
+        ended, last = agents.ClaudeCode().activity(self.session)
+        self.assertTrue(ended)
+        self.assertAlmostEqual(last, os.stat(self.transcript).st_mtime)
+
+    def test_a_turn_still_running(self):
+        self.lines({"type": "assistant", "message": {"stop_reason": "tool_use"}},
+                   {"type": "user", "message": {"role": "user"}})
+        self.assertFalse(agents.ClaudeCode().activity(self.session)[0])

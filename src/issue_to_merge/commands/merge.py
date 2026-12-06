@@ -64,6 +64,11 @@ GitHub refuses it. Right before, it compares with the default branch again, in
 case another merge moved it meanwhile. Afterwards it checks that it was
 merged. GitHub deletes the branch, and the local cleanup is itm update-repos'.
 
+In an autopilot session (ITM_AUTOPILOT_SESSION), it merges only when its repo
+is in mode merge in catalog/autopilot.tsv: in mode pr the session stops with
+the pull request green, and a person merges it. A catalog that cannot be read
+refuses too. A dry run checks without merging, and runs there as well.
+
 --dry-run runs every control and does not merge.
 """
 import os
@@ -512,10 +517,29 @@ def merge(gh, owner, repo, num, pushed, root, clone=None, dry_run=False, pause=3
     return final
 
 
+def require_merge_mode(root):
+    """In an autopilot session, its repo has to be in mode merge."""
+    mark = session.current()
+    if not mark:
+        return
+    from ..autopilot import settings as autopilot_settings
+    repo = mark.split("@", 1)[0]
+    try:
+        mode = autopilot_settings.load(root).find(repo).mode
+    except ItmError as error:
+        raise ItmError("This autopilot session cannot tell the mode of %s (%s): it does not merge." % (repo, error))
+    if mode != "merge":
+        raise ItmError("%s is in mode %s in %s: an autopilot session stops with the pull request green and does not "
+                       "merge it. Finish with itm autopilot finish --needs-person and the link."
+                       % (repo, mode, autopilot_settings.CATALOG))
+
+
 def execute(args):
     session.require_repo(args.repo, "itm merge")
     num = number(args.pr, "the pull request")
     root = config.require_root()
+    if not args.dry_run:
+        require_merge_mode(root)
     cfg = config.load(root)
     config.require_config(cfg)
     repo_dir = resolve_repo(root, args.repo)

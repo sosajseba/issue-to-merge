@@ -56,7 +56,7 @@ the same confirmations.
 | `itm update-repos` | Safe fast-forward of the clones and cleanup of merged branches | available |
 | `itm audit` | Search a whole repo, and its history, for credentials, local paths and copied agent configuration | available |
 | `itm ci` | The CI of a pull request: runs, failed steps, `--log`, `--rerun`, `--wait`, `--wait-merge` | available |
-| `itm merge` | Merge an own pull request, only if every control passes | available |
+| `itm merge` | Merge an own pull request, only if every control passes; in an autopilot session, only when its repo is in mode merge | available |
 | `itm review` | Publish a review, anchored to the reviewed commit | available |
 | `itm issue` | Create an issue, with the policy applied to its text; in a repo with the autopilot on, one it would take needs `## Acceptance criteria` (or `manual`); from an autopilot session it always carries `manual` | available |
 | `itm comment` | Comment on an issue or a pull request | available |
@@ -75,7 +75,7 @@ the same confirmations.
 | `itm seed` | Apply a file to the instance of a copy, with the repo's own `--seed` | available |
 | `itm test` | Run a repo's tests with its test environment and its instance | available |
 | `itm verify` | See an interface change in the browser, on the copy's instance | available |
-| `itm autopilot` | The autopilot of approved issues: `status` (what it would take and why the rest waits, read-only), `task <n>` (the issue with only the approvers' comments), `setup <repo>` (its labels, with confirmation), `logs` (the output of a session without a screen); in one of its sessions, `itm autopilot finish` is how it ends | available |
+| `itm autopilot` | The autopilot of approved issues: `status` (what it would take and why the rest waits, read-only), `task <n>` (the issue with only the approvers' comments), `setup <repo>` (its labels, with confirmation), `pass` (one round: watch, close, resume once, launch; `--dry-run` changes nothing), `pause`, `resume`, `stop` (pause and cut the sessions), `summary` (what it did and what it cost), `logs` (the output of a session without a screen); in one of its sessions, `itm autopilot plan <n>` publishes its plan and `itm autopilot finish` is how it ends | available |
 
 `git` directly also works (`git -C repos/<repo> ...`): the hooks apply the
 same. The commands add the order, the checks before acting and the repair of
