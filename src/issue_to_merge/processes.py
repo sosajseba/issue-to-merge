@@ -29,12 +29,83 @@ from contextlib import contextmanager
 STILL_ACTIVE = 259
 
 
-def apart():
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x00000800
+JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK = 0x00001000
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+
+
+def apart(outlive=False):
     """The Popen options that start a process leading its own group: its tree
-    can be interrupted and cut without touching itm."""
+    can be interrupted and cut without touching itm.
+
+    With `outlive` (an autopilot session), it must also outlive whoever
+    starts it. On Linux and macOS a session of its own is enough: neither the
+    end of the pass nor the scheduler cutting the pass's group reaches it.
+    On Windows a scheduled task runs in a job object that ends with the task,
+    so the process is started out of it (CREATE_BREAKAWAY_FROM_JOB). A job
+    that does not let it out and ends its processes when it closes would end
+    the session with the pass: that start is refused (fails closed)."""
     if os.name == "nt":
-        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP
+        if outlive:
+            flags |= _breakaway()
+        return {"creationflags": flags}
     return {"start_new_session": True}
+
+
+def _job_limits():
+    """The limit flags of the job this process runs in, or None if it runs in
+    none (Windows only). ItmError if they cannot be read."""
+    import ctypes
+    from ctypes import wintypes
+    from .base import ItmError
+
+    class Basic(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", ctypes.c_uint64 * 6),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
+    kernel.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                                 ctypes.POINTER(wintypes.DWORD)]
+    inside = wintypes.BOOL()
+    if not kernel.IsProcessInJob(kernel.GetCurrentProcess(), None, ctypes.byref(inside)):
+        raise ItmError("Whether this process runs in a job could not be read (error %d): the session is not "
+                       "started." % ctypes.get_last_error())
+    if not inside.value:
+        return None
+    info = Extended()
+    # 9: JobObjectExtendedLimitInformation; a null handle is the job of this process.
+    if not kernel.QueryInformationJobObject(None, 9, ctypes.byref(info), ctypes.sizeof(info), None):
+        raise ItmError("The limits of the job this process runs in could not be read (error %d): the session is "
+                       "not started." % ctypes.get_last_error())
+    return info.BasicLimitInformation.LimitFlags
+
+
+def _breakaway():
+    """The creation flag that starts a process out of the job of this one, if
+    it runs in one (Windows only)."""
+    from .base import ItmError
+    limits = _job_limits()
+    if limits is None or limits & JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK:
+        return 0
+    if limits & JOB_OBJECT_LIMIT_BREAKAWAY_OK:
+        return CREATE_BREAKAWAY_FROM_JOB
+    if limits & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE:
+        raise ItmError("This process runs in a job that ends its processes when it closes and does not let them "
+                       "out: a session started from here would end with it. Run the pass from a scheduled task of "
+                       "`itm autopilot install`, from `itm autopilot loop` or by hand.")
+    return 0
 
 
 def kill_tree(pid):
