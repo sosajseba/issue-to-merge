@@ -44,7 +44,7 @@ that commit.
 import re
 import sys
 
-from .. import config, github
+from .. import config, github, session
 from .. import gitutil as git
 from ..base import ItmError, info, read_text, warn
 from ..github import GitHubError
@@ -211,6 +211,7 @@ def dry_run(root, repo, branch, base, args, name):
 
 
 def execute(args):
+    session.require_repo(args.repo, "itm push")
     root = config.require_root()
     cfg = config.load(root)
     repo = resolve_repo(root, args.repo)

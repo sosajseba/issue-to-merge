@@ -21,10 +21,20 @@ before asking for the confirmation.
 Creating an issue is an action outside: it is confirmed with the person, with
 the title and the labels in view (one OK covers a batch proposed together),
 before running it without --dry-run.
+
+From an autopilot session (ITM_AUTOPILOT_SESSION) the issue always carries
+manual: it is created with the person's account, and without the label the
+autopilot would feed itself. No issue is created with revert: only a person
+adds it, on GitHub.
 """
-from .. import config, github
+from .. import config, github, session
 from ..base import ItmError, info, read_text
 from ..published import check_policy, plain, repo_name
+
+# The labels of the autopilot. manual keeps an issue out of it; revert on a
+# merged pull request is a person's approval to revert it.
+MANUAL = "manual"
+REVERT = "revert"
 
 
 def configure(parser):
@@ -45,6 +55,13 @@ def create(gh, root, owner, repo, title, body, labels, dry_run=False):
     if not body.strip():
         raise ItmError("The body of the issue is empty.")
     labels = list(dict.fromkeys(label.strip() for label in labels if label.strip()))
+    # With the stored token it would count as added by the person.
+    if any(label.lower() == REVERT for label in labels):
+        raise ItmError("itm issue does not add the %s label: it is a person's approval, added on GitHub." % REVERT)
+    # A session creates the issue with the person's account: without manual,
+    # the autopilot would feed itself.
+    if session.current() and not any(label.lower() == MANUAL for label in labels):
+        labels.append(MANUAL)
 
     # 1. The same policy a pull request gets.
     check_policy(root, [(title, "issue title"), (body, "issue body")], "The title or the body of the issue")

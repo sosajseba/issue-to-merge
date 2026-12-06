@@ -40,7 +40,7 @@ import re
 import shutil
 from pathlib import Path
 
-from .. import config
+from .. import config, session
 from .. import gitutil as git
 from ..base import ItmError, info
 from ..cleanup import clean_merged, clean_merged_remote
@@ -82,6 +82,7 @@ def _references(root, refs):
 
 
 def execute(args):
+    session.require_repo(args.repo, "itm branch")
     root = config.require_root()
     cfg = config.load(root)
     branch, task = args.branch, args.task

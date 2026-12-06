@@ -56,7 +56,7 @@ merged. GitHub deletes the branch, and the local cleanup is itm update-repos'.
 import re
 import time
 
-from .. import config, github
+from .. import config, github, session
 from .. import gitutil as git
 from ..base import ItmError, info
 from ..github import GitHubError
@@ -425,6 +425,7 @@ def merge(gh, owner, repo, num, pushed, dry_run=False, pause=3, sleep=time.sleep
 
 
 def execute(args):
+    session.require_repo(args.repo, "itm merge")
     num = number(args.pr, "the pull request")
     root = config.require_root()
     cfg = config.load(root)
