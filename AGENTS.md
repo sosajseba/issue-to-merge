@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Instructions for any coding agent (and any person) working on this
-repository. `CLAUDE.md` only points here.
+repository.
 
 ## What this is
 
