@@ -46,6 +46,7 @@ COMMANDS = {
     "test": ("test", "run a repo's tests with its local test environment and the copy's instance"),
     "verify": ("verify", "see an interface change in the browser, on the local environment of a copy"),
     "measure": ("measure", "page load of a public site, desktop and mobile, first and second visit"),
+    "autopilot": ("autopilot", "the autopilot of issues: the permission hook and the end of a session"),
 }
 
 

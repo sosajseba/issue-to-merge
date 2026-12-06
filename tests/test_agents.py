@@ -1,0 +1,281 @@
+"""The agent adapter and the Claude Code permission hook. No test runs a
+real agent: the commands are only built, and the budget call is a fake."""
+import io
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from issue_to_merge import agents
+from issue_to_merge.base import ItmError
+from issue_to_merge.config import Config
+
+from .helpers import run_itm, write
+
+SESSION = ("demo", 7)
+SID = "0b6c3f5e-2d1a-4c8e-9f7b-3a5d6e7f8a9b"
+
+
+class Folder(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="itm-agents-")).resolve()
+        self.addCleanup(shutil.rmtree, str(self.tmp), ignore_errors=True)
+        self.root = self.tmp / "work"
+        write(self.root / "itm.env", "# shared defaults\n")
+        self.worktree = self.root / "repos" / ".wt" / "demo-7"
+        self.worktree.mkdir(parents=True)
+
+
+def bash(command):
+    return {"tool_name": "Bash", "tool_input": {"command": command}}
+
+
+def edit(path, cwd=None, tool="Edit"):
+    request = {"tool_name": tool, "tool_input": {"file_path": str(path)}}
+    if cwd is not None:
+        request["cwd"] = str(cwd)
+    return request
+
+
+class PermissionTest(Folder):
+    """Each denial is checked twice: denied with the rules, and allowed with
+    its own rule taken out, so the test fails without that rule."""
+
+    def decide(self, request, session=SESSION):
+        return agents.decide_permission(request, self.root, session)
+
+    def behavior(self, request, session=SESSION):
+        answer = self.decide(request, session)
+        return answer["hookSpecificOutput"]["decision"]["behavior"] if answer else None
+
+    def assertDeniedBy(self, rule, request):
+        self.assertEqual(self.behavior(request), "deny", request)
+        others = [(name, check) for name, check in agents.PERMISSION_RULES if name != rule]
+        self.assertEqual(len(others), len(agents.PERMISSION_RULES) - 1, rule)
+        with mock.patch.object(agents, "PERMISSION_RULES", others):
+            self.assertEqual(self.behavior(request), "allow", "without %s: %r" % (rule, request))
+
+    def test_outside_a_session_it_decides_nothing(self):
+        for request in (bash("gh pr list"), {"tool_name": "mcp__mail__send"}, edit(self.root / "itm.env"),
+                        bash("ls")):
+            self.assertEqual(self.decide(request, session=None), {})
+
+    def test_what_a_manual_session_would_ask_is_allowed(self):
+        for request in (bash("python -m unittest"), bash("itm push demo@7 --pr"), bash("git log -1"),
+                        edit(self.worktree / "src" / "app.py"), edit("src/app.py", cwd=self.worktree),
+                        edit(Path(tempfile.gettempdir()) / "itm-scratch.txt"),
+                        {"tool_name": "WebFetch", "tool_input": {}}):
+            self.assertEqual(self.behavior(request), "allow", request)
+
+    def test_connectors(self):
+        self.assertDeniedBy("connectors", {"tool_name": "mcp__mail__send", "tool_input": {"to": "x"}})
+
+    def test_gh_curl_and_wget(self):
+        for command in ("gh issue create -t x", "curl https://example.invalid", "wget example.invalid",
+                        "cd src && gh pr merge 3", "echo $(curl -s x)", "gh.exe api user", "ls | wget -i -",
+                        'bash -c "curl x"', "sh -c 'gh pr merge 3'", "/usr/bin/curl x", '"gh" api user',
+                        "\\curl x", "C:\\tools\\GH.EXE api", "python -c \"os.system('curl x')\""):
+            self.assertDeniedBy("gh-curl-wget", bash(command))
+
+    def test_words_that_only_contain_them_are_not_denied(self):
+        for command in ("git log --grep=gh", "python curlify.py", "ls wgetrc", "echo ghost", "ls src/ghost"):
+            self.assertEqual(self.behavior(bash(command)), "allow", command)
+
+    def test_terraform_plan_and_apply(self):
+        for command in ("terraform plan", "terraform -chdir=infra apply -auto-approve", "cd x; terraform plan",
+                        'bash -c "terraform apply"', 'terraform -chdir "infra" plan', "/opt/terraform apply"):
+            self.assertDeniedBy("infrastructure", bash(command))
+        for command in ("terraform fmt", "terraform validate", "itm terraform-state infra"):
+            self.assertEqual(self.behavior(bash(command)), "allow", command)
+
+    def test_editing_the_work_folder_outside_repos(self):
+        for request in (edit(self.root / "itm.env"), edit(self.root / ".itm" / "autopilot" / "x.json", tool="Write"),
+                        edit("../../../.itm/rules/AGENTS.md", cwd=self.worktree),
+                        edit(self.root / "repos" / ".." / "catalog" / "repos.tsv", tool="MultiEdit"),
+                        {"tool_name": "NotebookEdit", "tool_input": {"notebook_path": str(self.root / "n.ipynb")}},
+                        edit(self.root / "repos-not-really" / "x"),
+                        edit(Path.home() / ".claude" / "settings.json", tool="Write"),
+                        edit(Path(tempfile.gettempdir()).parent / "elsewhere.txt")):
+            self.assertDeniedBy("work-folder", request)
+
+    def test_a_request_it_cannot_read(self):
+        self.assertDeniedBy("unreadable", {"tool_name": "Bash", "tool_input": {"command": ["gh", "pr"]}})
+        self.assertDeniedBy("unreadable", {"tool_name": "Edit", "tool_input": {"file_path": {"p": 1}}})
+
+    def test_the_hook_command(self):
+        request = json.dumps(bash("curl x")).encode("utf-8")
+        code, out, _ = run_itm("autopilot", "permission", "--root", str(self.root), stdin=request,
+                               extra_env={agents.SESSION_VARIABLE: "demo@7"})
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["decision"]["behavior"], "deny")
+        env = {k: v for k, v in os.environ.items() if k != agents.SESSION_VARIABLE}
+        with mock.patch.dict(os.environ, env, clear=True):
+            code, out, _ = run_itm("autopilot", "permission", "--root", str(self.root), stdin=request)
+        self.assertEqual((code, json.loads(out)), (0, {}))
+
+    def test_inside_a_session_the_hook_denies_when_it_fails(self):
+        for marker, request in (("demo@7", "{not json"), ("demo@x", json.dumps(bash("ls"))),
+                                ("demo@7", json.dumps(["a list"]))):
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {agents.SESSION_VARIABLE: marker}), \
+                    mock.patch("sys.stderr", io.StringIO()):
+                agents.execute_permission(SimpleNamespace(root=str(self.root)), io.StringIO(request), out)
+            self.assertEqual(json.loads(out.getvalue())["hookSpecificOutput"]["decision"]["behavior"], "deny",
+                             (marker, request))
+
+
+class SessionTest(unittest.TestCase):
+    def test_the_marker(self):
+        self.assertIsNone(agents.current_session({}))
+        self.assertEqual(agents.current_session({agents.SESSION_VARIABLE: "demo@7"}), ("demo", 7))
+        for value in ("demo", "demo@0", "demo@7x", "a/b@7", "@7"):
+            with self.assertRaises(ItmError):
+                agents.current_session({agents.SESSION_VARIABLE: value})
+
+
+class GateTest(unittest.TestCase):
+    def test_an_agent_that_cannot_deny_every_control_is_not_launched(self):
+        class Weak(agents.Adapter):
+            name = "weak"
+            denials = ("connectors", "gh-curl-wget")
+
+        with self.assertRaisesRegex(ItmError, "cannot deny work-folder"):
+            agents.require_gate(Weak())
+
+    def test_claude_code_denies_every_control_with_its_rules(self):
+        self.assertIs(type(agents.adapter("claude")), agents.ClaudeCode)
+        others = [rule for rule in agents.PERMISSION_RULES if rule[0] != "connectors"]
+        with mock.patch.object(agents, "PERMISSION_RULES", others):
+            with self.assertRaisesRegex(ItmError, "cannot deny connectors"):
+                agents.adapter("claude")
+
+    def test_an_unknown_agent(self):
+        with self.assertRaisesRegex(ItmError, "no adapter"):
+            agents.adapter("other")
+
+
+class ClaudeCodeTest(Folder):
+    def test_new_and_resumed(self):
+        claude = agents.ClaudeCode()
+        prompt = 'Fix "it"\nwith a line break'
+        new = claude.command(self.root, SID, prompt, "opus", "medium")
+        self.assertEqual(new[:3], ["claude", "--disallowedTools", "AskUserQuestion"])
+        self.assertEqual(new[new.index("--session-id") + 1], SID)
+        self.assertEqual(new[new.index("--permission-mode") + 1], "auto")
+        self.assertEqual(new[new.index("--settings") + 1], str(claude.settings_path(self.root)))
+        self.assertIn("--strict-mcp-config", new)
+        self.assertEqual(new[-1], prompt)
+        resumed = claude.command(self.root, SID, prompt, "opus", "medium", resume=True)
+        self.assertEqual(resumed[resumed.index("--resume") + 1], SID)
+        for wrong in ("s-1", "--resume", SID.upper()):
+            with self.assertRaises(ItmError):
+                claude.command(self.root, wrong, prompt, "opus", "medium")
+        self.assertNotIn("--session-id", resumed)
+        with self.assertRaises(ItmError):
+            claude.command(self.root, SID, "--dangerously-skip-permissions", "opus", "medium")
+
+    def test_models_by_request_type(self):
+        claude = agents.ClaudeCode()
+        self.assertEqual(claude.model_for("bug"), ("opus", "medium"))
+        self.assertEqual(claude.model_for("bounded-requirement"), ("sonnet", "medium"))
+        self.assertEqual(claude.model_for("something else"), ("opus", "medium"))
+        own = agents.ClaudeCode(Config({"ITM_AUTOPILOT_CLAUDE_LARGE": "claude-x"}))
+        self.assertEqual(own.model_for("requirement"), ("claude-x", "medium"))
+
+    def test_the_settings_file(self):
+        claude = agents.ClaudeCode()
+        path = claude.prepare(self.root)
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        hook = settings["hooks"]["PermissionRequest"][0]["hooks"][0]
+        self.assertIn("autopilot permission --root", hook["command"])
+        self.assertIn("Bash(gh:*)", settings["permissions"]["deny"])
+        self.assertTrue(str(path).startswith(str(self.root / ".itm")))
+
+
+def transcript_line(message_id, model, tokens, **extra):
+    entry = {"type": "assistant", "timestamp": "2026-12-01T10:00:00.000Z", "sessionId": "s-1",
+             "message": {"id": message_id, "model": model,
+                         "usage": dict(zip(("input_tokens", "cache_creation_input_tokens",
+                                            "cache_read_input_tokens", "output_tokens"), tokens))}}
+    entry.update(extra)
+    return json.dumps(entry)
+
+
+class CostTest(Folder):
+    def test_the_cost_of_a_session_with_its_subagents(self):
+        projects = self.tmp / "claude" / "projects" / "-work"
+        write(projects / "s-1.jsonl", "\n".join([
+            transcript_line("m1", "opus", (10, 0, 100, 5)),
+            transcript_line("m1", "opus", (10, 0, 100, 7)),  # the same response, later line
+            json.dumps({"type": "result", "totalCostUSD": 0.25}),
+            transcript_line("m2", "opus", (1, 2, 3, 4)),
+            json.dumps({"type": "result", "totalCostUSD": 0.5}),
+        ]) + "\n")
+        write(projects / "s-1" / "subagents" / "agent-a.jsonl", transcript_line("m3", "haiku", (1, 1, 1, 1)) + "\n")
+        write(projects / "s-2.jsonl", transcript_line("m9", "opus", (1000, 0, 0, 0)) + "\n")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.tmp / "claude")}):
+            cost = agents.ClaudeCode().cost("s-1")
+            self.assertIsNone(agents.ClaudeCode().cost("s-3"))
+        self.assertEqual(cost["cost_usd"], 0.5)
+        self.assertEqual(cost["tokens"], 117 + 10 + 4)
+        self.assertEqual(cost["models"]["opus"]["output_tokens"], 11)
+        self.assertEqual(cost["models"]["haiku"]["input_tokens"], 1)
+
+
+def stream(utilization, resets=1767225600):
+    return (json.dumps({"type": "system"}) + "\n" + json.dumps({
+        "type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"seven_day": {
+            "utilization": utilization, "resetsAt": resets}}}}) + "\n").encode("utf-8")
+
+
+class BudgetTest(unittest.TestCase):
+    def claude(self, cap, output=None, error=None):
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command)
+            if error:
+                raise error
+            return subprocess.CompletedProcess(command, 0, stdout=output)
+
+        values = {"ITM_AUTOPILOT_WEEKLY_CAP": cap} if cap is not None else {}
+        return agents.ClaudeCode(Config(values), run=run), calls
+
+    def test_off_by_default_and_no_call(self):
+        claude, calls = self.claude(None)
+        self.assertIsNone(claude.budget())
+        self.assertEqual(calls, [])
+
+    def test_under_and_over_the_cap(self):
+        claude, calls = self.claude("80", stream(0.42))
+        allowed, reason = claude.budget()
+        self.assertTrue(allowed, reason)
+        self.assertEqual(calls[0][calls[0].index("--model") + 1], "haiku")
+        claude, _ = self.claude("80%", stream(0.8))
+        allowed, reason = claude.budget()
+        self.assertFalse(allowed)
+        self.assertIn("80%", reason)
+
+    def test_without_the_figure_nothing_launches(self):
+        for output, error in ((b"no event here\n", None), (b"", None),
+                              (None, OSError("not found")), (None, subprocess.TimeoutExpired("claude", 180))):
+            claude, _ = self.claude("80", output, error)
+            allowed, reason = claude.budget()
+            self.assertFalse(allowed, (output, error))
+            self.assertIn("could not be read", reason)
+
+    def test_a_cap_that_is_not_a_percentage(self):
+        for value in ("eighty", "0", "120", "-5"):
+            claude, calls = self.claude(value)
+            with self.assertRaises(ItmError):
+                claude.budget()
+            self.assertEqual(calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
