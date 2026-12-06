@@ -6,24 +6,25 @@ fields separated by TAB:
   repo  approvers  mode  sessions  [option=value ...]
 
   repo        the repo name (of ITM_GITHUB_OWNER) or account/repo
-  approvers   GitHub logins, separated by commas: who approves an issue
+  approvers   GitHub logins, separated by commas: the autopilot takes only
+              the issues they open. There is no wildcard for anybody.
   mode        pr (up to a green pull request, then it stops; the default when
               empty) or merge (up to the merge, with itm merge)
   sessions    sessions at the same time for that repo (default 1 when empty)
 
 Options, each one as name=value in a field of its own:
 
-  approval=author|label|author+label
-              which routes approve an issue. Without it, label in a public
-              repo and author in a private one.
   depends-on=<heading>[|<heading>...]
   zone=<heading>[|<heading>...]
               other headings read as `## Depends on` or `## Zone` (for issues
               written in another language, for example).
   label-<role>=<name>
               the name of a label in that repo; the roles and their defaults
-              are autopilot, manual, on-hold, in-progress, needs-person and
-              revert.
+              are manual, on-hold, in-progress, needs-person and revert.
+
+approval= and label-autopilot= are errors: the autopilot used to approve an
+issue also by the autopilot label, and a row written for that is not read as
+something else.
 
 Lines that start with # are comments. A malformed row stops the autopilot:
 nothing is taken from a catalog that cannot be read whole.
@@ -44,11 +45,9 @@ from ..base import ItmError
 CATALOG = "catalog/autopilot.tsv"
 
 MODES = ("pr", "merge")
-ROUTES = ("author", "label")
-LABEL_ROLES = ("autopilot", "manual", "on-hold", "in-progress", "needs-person", "revert")
+LABEL_ROLES = ("manual", "on-hold", "in-progress", "needs-person", "revert")
 # What each label means, for `itm autopilot setup`.
 LABEL_DESCRIPTIONS = {
-    "autopilot": "Approved for the autopilot (counts only when an approver adds it)",
     "manual": "The autopilot does not take it: a person does it",
     "on-hold": "Waits for a decision outside the repo: the autopilot does not take it",
     "in-progress": "An autopilot session is working on it",
@@ -56,10 +55,16 @@ LABEL_DESCRIPTIONS = {
     "revert": "Revert this merged pull request (counts only when an approver adds it)",
 }
 LABEL_COLORS = {
-    "autopilot": "0e8a16", "manual": "c5def5", "on-hold": "fbca04",
+    "manual": "c5def5", "on-hold": "fbca04",
     "in-progress": "1d76db", "needs-person": "d93f0b", "revert": "b60205",
 }
 DEPENDS_HEADING = "Depends on"
+# What the autopilot no longer reads: a row with them stops, with the reason.
+_REMOVED = {
+    "approval": "approval was removed: the autopilot takes only the issues opened by the approvers of the row",
+    "label-autopilot": ("label-autopilot was removed: there is no autopilot label, the autopilot takes only "
+                        "the issues opened by the approvers of the row"),
+}
 ZONE_HEADING = "Zone"
 
 LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
@@ -81,13 +86,11 @@ GLOBALS = (
 class RepoSettings:
     """One row of catalog/autopilot.tsv."""
 
-    def __init__(self, owner, repo, approvers, mode="pr", sessions=1, routes=None, depends=None, zone=None,
+    def __init__(self, owner, repo, approvers, mode="pr", sessions=1, depends=None, zone=None,
                  labels=None, line=0):
         self.owner, self.repo = owner, repo
         self.approvers = [a.lower() for a in approvers]
         self.mode, self.sessions = mode, sessions
-        # None: decided by the visibility of the repo (route_defaults).
-        self.routes = routes
         self.depends_headings = [DEPENDS_HEADING] + list(depends or [])
         self.zone_headings = [ZONE_HEADING] + list(zone or [])
         self.labels = dict((role, role) for role in LABEL_ROLES)
@@ -141,7 +144,7 @@ def parse_row(fields, line, default_owner):
         raise ItmError("%s: the mode is pr or merge, not %r." % (where, mode))
     sessions = _positive(fields[3] if len(fields) > 3 else "", "the sessions", line, "1")
 
-    routes, depends, zone, labels = None, [], [], {}
+    depends, zone, labels = [], [], {}
     seen = set()
     for field in fields[4:]:
         if not field:
@@ -153,11 +156,9 @@ def parse_row(fields, line, default_owner):
         if key in seen:
             raise ItmError("%s: the option %s is repeated." % (where, key))
         seen.add(key)
-        if key == "approval":
-            routes = [r for r in value.lower().split("+")]
-            if not routes or any(r not in ROUTES for r in routes) or len(set(routes)) != len(routes):
-                raise ItmError("%s: approval is author, label or author+label, not %r." % (where, value))
-        elif key in ("depends-on", "zone"):
+        if key in _REMOVED:
+            raise ItmError("%s: %s." % (where, _REMOVED[key]))
+        if key in ("depends-on", "zone"):
             headings = [h.strip() for h in value.split("|")]
             if not headings or any(not _HEADING.match(h) for h in headings):
                 raise ItmError("%s: %s takes headings separated by |, without #, | or backticks: %r"
@@ -168,10 +169,9 @@ def parse_row(fields, line, default_owner):
                 raise ItmError("%s: invalid label name for %s: %r" % (where, key, value))
             labels[key[len("label-"):]] = value
         else:
-            raise ItmError("%s: unknown option %s. The options are approval, depends-on, zone and label-<role> "
+            raise ItmError("%s: unknown option %s. The options are depends-on, zone and label-<role> "
                            "(%s)." % (where, key, ", ".join(LABEL_ROLES)))
-    settings = RepoSettings(owner, found.group("repo"), approvers, mode, sessions, routes, depends, zone, labels,
-                            line)
+    settings = RepoSettings(owner, found.group("repo"), approvers, mode, sessions, depends, zone, labels, line)
     names = [settings.label(role).lower() for role in LABEL_ROLES]
     if len(set(names)) != len(names):
         raise ItmError("%s: two roles share the same label name." % where)

@@ -26,7 +26,7 @@ a repo you did not put in `catalog/autopilot.tsv`.
    | Field | What it is |
    | --- | --- |
    | repo | The name (of `ITM_GITHUB_OWNER`) or `account/repo` |
-   | approvers | GitHub logins separated by commas: who approves an issue |
+   | approvers | GitHub logins separated by commas: the autopilot takes only the issues they open ([approval](#approval)) |
    | mode | `pr` (the default when empty) or `merge` ([modes](#modes)) |
    | sessions | Sessions at the same time for that repo (1 when empty) |
 
@@ -34,9 +34,8 @@ a repo you did not put in `catalog/autopilot.tsv`.
 
    | Option | What it does |
    | --- | --- |
-   | `approval=author`, `label` or `author+label` | Which routes approve ([approval](#approval)). Without it: `label` in a public repo, `author` in a private one |
    | `depends-on=<heading>\|...`, `zone=<heading>\|...` | Other headings read as `## Depends on` and `## Zone` (for issues written in another language) |
-   | `label-<role>=<name>` | The name of a label of the repo. The roles are `autopilot`, `manual`, `on-hold`, `in-progress`, `needs-person` and `revert` |
+   | `label-<role>=<name>` | The name of a label of the repo. The roles are `manual`, `on-hold`, `in-progress`, `needs-person` and `revert` |
 
    Lines that start with `#` are comments. A malformed row stops the
    autopilot: nothing is taken from a catalog that cannot be read whole.
@@ -65,16 +64,18 @@ a repo you did not put in `catalog/autopilot.tsv`.
 
 ## Approval
 
-An issue is taken only if it is open, an approver approved it, and no label
-keeps it out (`manual`, `on-hold`, `in-progress`, `needs-person`). Two routes,
-both checked by the script on GitHub and never by the text of the issue:
+An issue is taken only if it is open, one of the approvers of the repo
+opened it, and no label keeps it out (`manual`, `on-hold`, `in-progress`,
+`needs-person`). The script checks the author on GitHub, never by the text of
+the issue.
 
-- **author:** the issue was opened by one of the approvers.
-- **label:** an approver added the label `autopilot`, which the script reads in
-  the events of the issue.
+The `approvers` list is how you decide whose issues are taken: there is no
+wildcard for anybody, and no label approves an issue. An issue opened by
+someone outside the list is never taken; if it is of interest, an approver
+opens one of their own (it can link the original).
 
-On either route, if someone who is not an approver edited the body after it
-was opened (or labeled), the approval falls and the issue waits.
+If someone who is not an approver edited the body after it was opened, the
+approval falls and the issue waits.
 
 A session does not see what anybody writes: `itm autopilot task <n>` gives it
 the body and only the comments of the approvers (and not those an outsider

@@ -26,7 +26,7 @@ repo que no pusiste en `catalog/autopilot.tsv`.
    | Campo | Qué es |
    | --- | --- |
    | repo | El nombre (de `ITM_GITHUB_OWNER`) o `cuenta/repo` |
-   | approvers | Usuarios de GitHub separados por comas: quién aprueba un issue |
+   | approvers | Usuarios de GitHub separados por comas: el autopiloto toma solo los issues que abren ellos ([aprobación](#aprobación)) |
    | mode | `pr` (el de siempre si va vacío) o `merge` ([modos](#modos)) |
    | sessions | Sesiones a la vez para ese repo (1 si va vacío) |
 
@@ -34,9 +34,8 @@ repo que no pusiste en `catalog/autopilot.tsv`.
 
    | Opción | Qué hace |
    | --- | --- |
-   | `approval=author`, `label` o `author+label` | Qué vías aprueban ([aprobación](#aprobación)). Sin ella: `label` en un repo público, `author` en uno privado |
    | `depends-on=<título>\|...`, `zone=<título>\|...` | Otros títulos que se leen como `## Depends on` y `## Zone` (para issues escritos en otro idioma) |
-   | `label-<rol>=<nombre>` | El nombre de una etiqueta del repo. Los roles son `autopilot`, `manual`, `on-hold`, `in-progress`, `needs-person` y `revert` |
+   | `label-<rol>=<nombre>` | El nombre de una etiqueta del repo. Los roles son `manual`, `on-hold`, `in-progress`, `needs-person` y `revert` |
 
    Las líneas que empiezan con `#` son comentarios. Una fila mal formada frena
    el autopiloto: no se toma nada de un catálogo que no se puede leer entero.
@@ -65,17 +64,18 @@ repo que no pusiste en `catalog/autopilot.tsv`.
 
 ## Aprobación
 
-Un issue se toma solo si está abierto, un aprobador lo aprobó y ninguna
-etiqueta lo deja afuera (`manual`, `on-hold`, `in-progress`, `needs-person`).
-Dos vías, las dos verificadas por el script en GitHub y nunca por el texto del
-issue:
+Un issue se toma solo si está abierto, lo abrió uno de los aprobadores del
+repo y ninguna etiqueta lo deja afuera (`manual`, `on-hold`, `in-progress`,
+`needs-person`). El autor lo verifica el script en GitHub, nunca por el texto
+del issue.
 
-- **autor:** el issue lo abrió uno de los aprobadores.
-- **etiqueta:** un aprobador puso la etiqueta `autopilot`, que el script lee en
-  los eventos del issue.
+La lista `approvers` es como decidís de quién se toman los issues: no hay
+comodín para cualquiera, y ninguna etiqueta aprueba un issue. Un issue que
+abrió alguien fuera de la lista no se toma nunca; si interesa, un aprobador
+abre uno propio (puede enlazar el original).
 
-En cualquiera de las dos, si alguien que no aprueba editó el cuerpo después de
-abrirlo (o de etiquetarlo), la aprobación se cae y el issue espera.
+Si alguien que no aprueba editó el cuerpo después de abrirlo, la aprobación se
+cae y el issue espera.
 
 Una sesión no ve lo que escribe cualquiera: `itm autopilot task <n>` le da el
 cuerpo y solo los comentarios de los aprobadores (y no los que un ajeno editó
