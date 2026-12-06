@@ -23,6 +23,7 @@ and it stops to ask about anything outside that.
 | `.itm/rules/` | This copy of the base rules and their [flows](flows/request.md) |
 | `catalog/repos.tsv` | The repos of the work folder: name, group, description |
 | `catalog/reserved.tsv` | Optional: paths of a repo whose pull requests the person merges: repo, path pattern, reason |
+| `catalog/mutations.tsv` | Optional: repos whose pull requests need an `itm mutate` run, every mutation red, on the head before `itm merge`: repo, reason |
 | `knowledge/` | Verified facts: the domain, the repos, the traps of the environment |
 | `journal/` | The person's journal: requests, analyses and proposed improvements. Its own private git repository (`itm journal`), never versioned with the work folder |
 | `repos/` | The repos, each one an independent clone. Never versioned here |
@@ -164,7 +165,8 @@ read: what cannot be read or asked stays as pending.
 - **the merge of the own pull request with `itm merge`**, once the CI
   finished green. The command checks, failing closed, that the pull request is
   yours, that its head is the one you pushed, that the whole CI is green and
-  that the branch is up to date with the default branch; if one check fails,
+  that the branch is up to date with the default branch, and, in a repo of
+  `catalog/mutations.tsv`, the mutations on the head; if one check fails,
   it does not merge and says which. Pull requests that touch `.github/`,
   infrastructure, permissions, secrets or a path reserved in
   `catalog/reserved.tsv` are merged by the person: `itm merge` refuses them.

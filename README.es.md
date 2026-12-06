@@ -39,7 +39,9 @@ agente y toda persona, cada vez.
   tuyo, cuyo head es el commit que pusheaste, con todas las corridas del CI en
   verde y la rama al día. Los cambios a `.github/`, permisos, secretos o
   infraestructura los mergea una persona, igual que las rutas que reserves por
-  repo en `catalog/reserved.tsv`.
+  repo en `catalog/reserved.tsv`. Un repo que figura en `catalog/mutations.tsv`
+  pide además una corrida de `itm mutate`, con todas las mutaciones en rojo,
+  sobre el head.
 - **Custodia de credenciales.** El token de GitHub vive en el almacén del
   sistema operativo (Administrador de credenciales de Windows, el Llavero de
   macOS, `systemd-creds` en Linux) y se lee dentro del proceso de la herramienta. Ningún comando lo
