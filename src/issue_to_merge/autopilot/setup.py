@@ -4,7 +4,7 @@ confirmation.
   itm autopilot setup <repo> [--yes]
 
 The labels are the ones of the repo's row in catalog/autopilot.tsv (by
-default autopilot, manual, on-hold, in-progress, needs-person and revert).
+default manual, on-hold, in-progress, needs-person and revert).
 It shows the missing ones and, in a terminal, asks before creating them;
 without a terminal it creates them only with --yes, which an agent passes
 after the person confirmed. Creating labels is a write on GitHub: it is

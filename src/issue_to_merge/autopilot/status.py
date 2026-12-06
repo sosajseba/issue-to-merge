@@ -4,7 +4,7 @@ would launch. Read-only: it changes nothing, on GitHub or here.
   itm autopilot status [<repo>]
 
 For each repo of catalog/autopilot.tsv (or only <repo>): its mode, its
-sessions and the approval routes; the candidates that would be launched,
+sessions and its approvers; the candidates that would be launched,
 in order, up to the free sessions; what waits (its dependencies, a zone
 that overlaps, a worktree of its own, an approval that an edit dropped);
 what a label keeps out; how many open issues are not approved; and the
@@ -17,15 +17,13 @@ separated by TAB:
   repo  approvers  mode  sessions  [option=value ...]
 
   repo        the repo name (of ITM_GITHUB_OWNER) or account/repo
-  approvers   GitHub logins separated by commas
+  approvers   GitHub logins separated by commas: the autopilot takes only
+              the issues they open
   mode        pr (the default) or merge
   sessions    sessions at the same time for that repo (default 1)
-  options     approval=author|label|author+label (default: label in a
-              public repo, author in a private one),
-              depends-on=<heading>|..., zone=<heading>|... (other headings
+  options     depends-on=<heading>|..., zone=<heading>|... (other headings
               for `## Depends on` and `## Zone`), label-<role>=<name>
-              (roles: autopilot, manual, on-hold, in-progress,
-              needs-person, revert)
+              (roles: manual, on-hold, in-progress, needs-person, revert)
 
 And in itm.env: ITM_AUTOPILOT_SESSIONS (in total, 2), ITM_AUTOPILOT_HOURS
 (2), ITM_AUTOPILOT_QUIET (minutes, 20) and ITM_AUTOPILOT_DAILY (issues
@@ -57,10 +55,8 @@ def _title(text):
 def show_repo(gh, root, repo, free):
     """Print the review of a repo: (how many it would launch, why it would
     launch none of its candidates, or None)."""
-    routes = candidates.routes_of(gh, repo)
-    info("%s: mode %s, %d session%s, approval by %s, approvers %s" % (
-        repo.full_name, repo.mode, repo.sessions, "" if repo.sessions == 1 else "s", "+".join(routes),
-        ", ".join(repo.approvers)))
+    info("%s: mode %s, %d session%s, issues opened by %s" % (
+        repo.full_name, repo.mode, repo.sessions, "" if repo.sessions == 1 else "s", ", ".join(repo.approvers)))
     missing = missing_labels(gh, repo)
     result = candidates.review(gh, root, repo)
     slots = 0 if missing else min(repo.sessions, free)
@@ -68,9 +64,9 @@ def show_repo(gh, root, repo, free):
     if launch:
         info("  would take:")
         for item in launch:
-            what = "revert of the pull request" if item.kind == "revert" else "approved by %s" % item.route
-            zone = "; zone %s" % ", ".join(item.zone) if item.zone else ""
-            info("    #%d %s (%s%s)" % (item.number, _title(item.title), what, zone))
+            what = ["revert of the pull request"] if item.kind == "revert" else []
+            what += ["zone %s" % ", ".join(item.zone)] if item.zone else []
+            info("    #%d %s%s" % (item.number, _title(item.title), " (%s)" % "; ".join(what) if what else ""))
     if later or result.waiting:
         info("  waits:")
         for item in later:

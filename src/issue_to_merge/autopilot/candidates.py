@@ -1,13 +1,11 @@
 """What the autopilot can take from a repo, verified on GitHub and never from
 the text of an issue.
 
-Approval, by one of the routes of the repo (settings.py):
-  - author: the author of the issue is an approver;
-  - label: the autopilot label was added by an approver (the issue events),
-    and the body was not edited afterwards by someone who is not one.
-With either route, a body whose last edit was made by someone who is not an
-approver (after the label, on the label route) loses the approval, and the
-issue waits with the reason. The last edit and its editor come from GraphQL
+Approval: the author of the issue is one of the approvers of the repo
+(settings.py). There is no other route: an issue opened by someone else is
+never taken, whatever its labels; if it is of interest, an approver opens one
+of their own. A body whose last edit was made by someone who is not an
+approver loses the approval, and the issue waits with the reason. The last edit and its editor come from GraphQL
 (lastEditedAt, editor); an answer that cannot be read drops the approval. An
 approver who edits the body after someone else takes it as theirs: it is the
 last edit that counts.
@@ -23,7 +21,6 @@ A merged pull request with the revert label is a candidate too, only if an
 approver added the label. Reverts go first, then the issues by number.
 """
 import re
-from datetime import datetime
 
 from .. import github
 from ..base import ItmError
@@ -46,8 +43,8 @@ _EDIT_QUERY = ("query($owner: String!, $name: String!, $number: Int!) {"
 
 
 class Candidate:
-    def __init__(self, kind, number, title, zone, route=""):
-        self.kind, self.number, self.title, self.zone, self.route = kind, number, title, zone, route
+    def __init__(self, kind, number, title, zone):
+        self.kind, self.number, self.title, self.zone = kind, number, title, zone
 
     def __repr__(self):
         return "Candidate(%s #%d)" % (self.kind, self.number)
@@ -75,14 +72,6 @@ def labels_of(item):
 
 def _login(user):
     return ((user or {}).get("login") or "").lower()
-
-
-def _time(value):
-    """A GitHub timestamp as a datetime, or None if it cannot be read."""
-    try:
-        return datetime.strptime(value or "", "%Y-%m-%dT%H:%M:%SZ")
-    except ValueError:
-        return None
 
 
 # --- Sections of the body -------------------------------------------------------
@@ -194,19 +183,6 @@ def overlap(ones, others):
 
 # --- GitHub ------------------------------------------------------------------
 
-def default_routes(gh, settings):
-    """label in a public repo, author in a private one. A repo that cannot be
-    read is an error: its visibility is not guessed."""
-    data = gh.get(settings.base) or {}
-    if not isinstance(data.get("private"), bool):
-        raise ItmError("The visibility of %s could not be read." % settings.full_name)
-    return ["author"] if data["private"] else ["label"]
-
-
-def routes_of(gh, settings):
-    return list(settings.routes) if settings.routes else default_routes(gh, settings)
-
-
 def last_labeled(gh, settings, number, label):
     """(login, time) of the last time the label was added, from the events
     of the issue or pull request; (None, None) if it never was."""
@@ -233,36 +209,21 @@ def last_edit(gh, settings, number):
     return issue["lastEditedAt"], _login(issue.get("editor")) or None
 
 
-def approval(gh, settings, issue, routes):
-    """(state, detail): ("approved", route), ("dropped", reason) when a route
-    approved it and an edit took the approval away, or ("no", reason)."""
-    number = issue["number"]
-    by_author = "author" in routes and settings.is_approver(_login(issue.get("user")))
-    label_time, not_approved = None, "neither its author nor the %s label approve it" % settings.label("autopilot")
-    if "label" in routes and settings.label("autopilot").lower() in labels_of(issue):
-        who, when = last_labeled(gh, settings, number, settings.label("autopilot"))
-        if settings.is_approver(who):
-            label_time = when
-        else:
-            not_approved = "the label %s was added by %s, who is not an approver" % (
-                settings.label("autopilot"), who or "nobody")
-    if not by_author and label_time is None:
-        return "no", not_approved
-
+def approval(gh, settings, issue):
+    """(state, detail): ("approved", author), ("dropped", reason) when an
+    edit by someone who is not an approver took the approval away, or ("no",
+    reason) when the author is not an approver."""
+    number, author = issue["number"], _login(issue.get("user"))
+    if not settings.is_approver(author):
+        return "no", "it was opened by %s, who is not an approver" % (author or "an unknown account")
     try:
         edited, editor = last_edit(gh, settings, number)
     except ItmError as error:
         return "dropped", "%s: the approval is not taken without it" % error
     if edited is None or settings.is_approver(editor):
-        return "approved", "author" if by_author else "label"
-    # Edited by someone who does not approve: only an approval given after
-    # that edit (the label, added later) still holds.
-    if label_time is not None:
-        edit_time, labeled = _time(edited), _time(label_time)
-        if edit_time is not None and labeled is not None and edit_time < labeled:
-            return "approved", "label"
-    return "dropped", "its body was edited by %s, who is not an approver, %s" % (
-        editor or "an unknown account", "after the label" if label_time is not None else "after it was opened")
+        return "approved", author
+    return "dropped", "its body was edited by %s, who is not an approver, after it was opened" % (
+        editor or "an unknown account")
 
 
 def dependency_state(gh, settings, number):
@@ -339,7 +300,6 @@ def review(gh, root, settings, running=None):
     zones count as taken."""
     running = dict(running or {})
     result = Review()
-    routes = routes_of(gh, settings)
     found, seen = [], {}
 
     for item in gh.paginate("%s/issues" % settings.base, {"state": "all", "labels": settings.label("revert")}):
@@ -358,7 +318,7 @@ def review(gh, root, settings, running=None):
         if reason:
             result.waiting.append(Waiting(number, title, [reason]))
             continue
-        found.append(((0, number), Candidate("revert", number, title, [], "label")))
+        found.append(((0, number), Candidate("revert", number, title, [])))
 
     for issue in gh.paginate("%s/issues" % settings.base, {"state": "open"}):
         if issue.get("pull_request"):
@@ -372,7 +332,7 @@ def review(gh, root, settings, running=None):
         if held:
             result.held.append((number, title, held))
             continue
-        state, detail = approval(gh, settings, issue, routes)
+        state, detail = approval(gh, settings, issue)
         if state == "no":
             result.unapproved.append(number)
             continue
@@ -387,7 +347,7 @@ def review(gh, root, settings, running=None):
         if reasons:
             result.waiting.append(Waiting(number, title, reasons))
             continue
-        found.append(((1, number), Candidate("issue", number, title, paths, detail)))
+        found.append(((1, number), Candidate("issue", number, title, paths)))
 
     taken = {number: paths for number, paths in running.items() if paths}
     for _, candidate in sorted(found, key=lambda pair: pair[0]):

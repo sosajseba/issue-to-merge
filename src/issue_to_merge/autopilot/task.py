@@ -10,8 +10,8 @@ they write is not a task. So is a comment of an approver whose last edit was
 made by someone who is not one (GraphQL lastEditedAt and editor). Only how
 many were left out is said.
 
-It refuses an issue that is not open and approved now (by the routes of the
-repo, with the edit check of `itm autopilot status --help`), one that a label
+It refuses an issue that is not open and approved now (opened by an approver
+of the repo, with the edit check of `itm autopilot status --help`), one that a label
 keeps out (manual, on-hold, in-progress, needs-person; in-progress is
 expected when the session of that issue reads it), and a pull request
 unless it is merged and an approver added the revert label to it. The repo is the only one of
@@ -134,7 +134,7 @@ def execute(args):
     else:
         if item.get("state") != "open":
             raise ItmError("#%d is not open: it is not a task." % number)
-        state, detail = candidates.approval(gh, repo, item, candidates.routes_of(gh, repo))
+        state, detail = candidates.approval(gh, repo, item)
         if state != "approved":
             raise ItmError("#%d is not approved: %s." % (number, detail))
         kind = "issue"

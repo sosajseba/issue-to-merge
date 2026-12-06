@@ -27,8 +27,8 @@ manual: it is created with the person's account, and without the label the
 autopilot would feed itself. No issue is created with revert: only a person
 adds it, on GitHub.
 
-In a repo of catalog/autopilot.tsv, an issue the autopilot would take (its
-author approves it by the repo's route, and it carries none of manual,
+In a repo of catalog/autopilot.tsv, an issue the autopilot would take (the
+logged-in account is an approver of the repo, and it carries none of manual,
 on-hold, in-progress or needs-person) stops if its body has no
 "## Acceptance criteria" with at least one line: write them, or add manual.
 Outside a session, one that passes says so in a line. The label names are the
@@ -66,16 +66,13 @@ def repo_settings(root, owner, repo):
 
 def takes(gh, row, labels):
     """True if the autopilot would take an issue the logged-in account
-    creates with these labels: that account approves it by a route of the
-    repo, and no label keeps it out."""
+    creates with these labels: that account is an approver of the repo, and
+    no label keeps it out."""
     names = {label.lower() for label in labels}
     if candidates.held_by(row, {"labels": [{"name": n} for n in names]}):
         return False
     login = ((gh.get("user") or {}).get("login") or "")
-    if not row.is_approver(login):
-        return False
-    routes = candidates.routes_of(gh, row)
-    return "author" in routes or ("label" in routes and row.label("autopilot").lower() in names)
+    return row.is_approver(login)
 
 
 def has_criteria(body):

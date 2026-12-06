@@ -152,7 +152,6 @@ class IssueCriteriaTest(GitHubCase):
         self.routes[("GET", BASE + "/issues/10")] = lambda r: (200, dict(
             self.created[-1], labels=[{"name": n} for n in self.created[-1]["labels"]]))
         self.routes[("GET", "/user")] = (200, {"login": "approver"})
-        self.routes[("GET", "/repos/octo-org/demo")] = (200, {"private": True})
         self.routes[("GET", BASE + "/labels")] = (200, [{"name": n} for n in ("bug", "manual", "on-hold", "tracked")])
 
     def catalog(self, options=""):
@@ -198,10 +197,14 @@ class IssueCriteriaTest(GitHubCase):
         self.assertEqual(code, 0, out + err)
         self.assertNotIn("the autopilot will take", out)
 
-    def test_on_the_label_route_the_label_is_what_makes_it_a_candidate(self):
-        self.catalog("approval=label")
+    def test_only_the_author_counts_not_a_label(self):
+        self.catalog()
         self.routes[("GET", BASE + "/labels")] = (200, [{"name": "autopilot"}])
-        self.assertEqual(self.issue("No criteria.\n")[0], 0)
+        self.routes[("GET", "/user")] = (200, {"login": "stranger"})
+        code, out, err = self.issue("No criteria.\n", "--label", "autopilot")
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn("the autopilot will take", out)
+        self.routes[("GET", "/user")] = (200, {"login": "approver"})
         self.assertEqual(self.issue("No criteria.\n", "--label", "autopilot")[0], 1)
 
     def test_a_repo_outside_the_catalog_is_not_checked(self):
@@ -249,11 +252,11 @@ class ApiSessionTest(GitHubCase):
                 ("POST", "repos/octo-org/demo/labels", ["-f", "name=x"]),
                 ("PATCH", "repos/octo-org/demo/labels/manual", ["-f", "new_name=x"]),
                 ("DELETE", "repos/octo-org/demo/labels/manual", []),
-                ("POST", "repos/octo-org/demo/issues/3/labels", ["-f", "labels[]=autopilot"]),
+                ("POST", "repos/octo-org/demo/issues/3/labels", ["-f", "labels[]=bug"]),
                 ("PUT", "repos/octo-org/demo/issues/3/labels", ["-f", "labels[]"]),
                 ("DELETE", "repos/octo-org/demo/issues/3/labels/manual", []),
                 ("PATCH", "repos/octo-org/demo/issues/3", ["-f", "labels[]"]),
-                ("PATCH", "repos/octo-org/demo/pulls/3", ["-f", "labels[]=autopilot"])):
+                ("PATCH", "repos/octo-org/demo/pulls/3", ["-f", "labels[]=bug"])):
             self.refused("does not touch labels", path, "-X", method, *extra)
 
     def test_a_session_writes_only_to_a_path_without_query_or_fragment(self):

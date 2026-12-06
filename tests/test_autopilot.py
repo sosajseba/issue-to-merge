@@ -32,12 +32,12 @@ class FakeRepo:
         self.edits = {}
         self.comments = {}
         self.labels = list(autopilot_settings.LABEL_ROLES)
-        self.private = True
         self.graphql_error = set()
         self.comment_edits = {}
         self.comments_error = False
         routes = case.routes
-        routes[("GET", BASE)] = lambda r: (200, {"full_name": "%s/%s" % (OWNER, REPO), "private": self.private})
+        # The visibility of the repo does not count: reading it is a failure.
+        routes[("GET", BASE)] = (500, {"message": "the visibility is not read"})
         routes[("GET", BASE + "/issues")] = self.list_issues
         routes[("GET", BASE + "/labels")] = lambda r: (200, [{"name": n} for n in self.labels])
         routes[("POST", BASE + "/labels")] = self.create_label
@@ -142,16 +142,14 @@ class SettingsTest(AutopilotCase):
         repo = current.repos[0]
         self.assertEqual((repo.owner, repo.repo, repo.mode, repo.sessions), (OWNER, "demo", "pr", 1))
         self.assertEqual(repo.approvers, ["octo-dev", "other-one"])
-        self.assertIsNone(repo.routes)
         self.assertEqual([repo.label(r) for r in autopilot_settings.LABEL_ROLES],
-                         ["autopilot", "manual", "on-hold", "in-progress", "needs-person", "revert"])
+                         ["manual", "on-hold", "in-progress", "needs-person", "revert"])
         self.assertEqual((current.sessions, current.hours, current.quiet, current.daily), (2, 2, 20, 10))
 
     def test_options(self):
-        repo = self.load("other-org/tool\tocto-dev\tmerge\t3\tapproval=author+label\tdepends-on=Depende de|Needs\t"
+        repo = self.load("other-org/tool\tocto-dev\tmerge\t3\tdepends-on=Depende de|Needs\t"
                          "zone=Zona\tlabel-on-hold=waiting\n").repos[0]
         self.assertEqual((repo.owner, repo.repo, repo.mode, repo.sessions), ("other-org", "tool", "merge", 3))
-        self.assertEqual(repo.routes, ["author", "label"])
         self.assertEqual(repo.depends_headings, ["Depends on", "Depende de", "Needs"])
         self.assertEqual(repo.zone_headings, ["Zone", "Zona"])
         self.assertEqual(repo.label("on-hold"), "waiting")
@@ -181,8 +179,7 @@ class SettingsTest(AutopilotCase):
             "demo\tocto-dev\tpr\tmany\n",
             "demo\tocto-dev\tpr\t1\tcolor=red\n",      # unknown option
             "demo\tocto-dev\tpr\t1\tjust-text\n",
-            "demo\tocto-dev\tpr\t1\tapproval=anyone\n",
-            "demo\tocto-dev\tpr\t1\tapproval=author+author\n",
+            "demo\t*\n",                              # no wildcard for anybody
             "demo\tocto-dev\tpr\t1\tzone=## Zone\n",
             "demo\tocto-dev\tpr\t1\tzone=\n",
             "demo\tocto-dev\tpr\t1\tlabel-manual=a,b\n",
@@ -195,6 +192,13 @@ class SettingsTest(AutopilotCase):
         for text in rows:
             with self.assertRaises(ItmError, msg=repr(text)):
                 self.load(text)
+
+    def test_the_removed_label_route_stops_it_with_the_reason(self):
+        for option in ("approval=author", "approval=label", "approval=author+label", "label-autopilot=go"):
+            with self.assertRaises(ItmError, msg=option) as caught:
+                self.load("demo\tocto-dev\tpr\t1\t%s\n" % option)
+            self.assertIn("was removed", str(caught.exception))
+            self.assertIn("issues opened by the approvers", str(caught.exception))
 
     def test_a_malformed_row_stops_status_before_reaching_github(self):
         self.catalog("demo\tocto-dev\tauto\n")
@@ -217,91 +221,45 @@ class ApprovalTest(AutopilotCase):
         self.fake.issue(2, author=OTHER)
         result = self.review()
         self.assertEqual([c.number for c in result.candidates], [1])
-        self.assertEqual(result.candidates[0].route, "author")
         self.assertEqual(result.unapproved, [2])
 
-    def test_by_label_in_a_public_repo(self):
-        self.fake.private = False
+    def test_the_autopilot_label_does_not_approve_an_issue_of_someone_else(self):
+        self.fake.labels.append("autopilot")  # a repo set up before the label route was removed
         self.fake.issue(1, author=OTHER, labels=["autopilot"])
         self.fake.labeled(1, "autopilot", APPROVER)
-        self.fake.issue(2)  # by an approver, but the author route is off in a public repo
-        result = self.review()
-        self.assertEqual([c.number for c in result.candidates], [1])
-        self.assertEqual(result.candidates[0].route, "label")
-        self.assertEqual(result.unapproved, [2])
-
-    def test_a_label_by_someone_else_does_not_approve(self):
-        self.fake.private = False
-        self.fake.issue(1, author=OTHER, labels=["autopilot"])
-        self.fake.labeled(1, "autopilot", APPROVER, at="2026-01-01T00:00:00Z")
-        self.fake.labeled(1, "autopilot", OTHER)  # the last time it was added
         self.assertEqual(self.taken(), [])
         self.assertEqual(self.review().unapproved, [1])
 
-    def test_the_label_without_its_event_does_not_approve(self):
-        self.fake.private = False
-        self.fake.issue(1, author=OTHER, labels=["autopilot"])
-        self.assertEqual(self.taken(), [])
-
-    def test_an_edit_by_a_non_approver_after_the_label_drops_it(self):
-        self.fake.private = False
-        self.fake.issue(1, author=OTHER, labels=["autopilot"])
-        self.fake.labeled(1, "autopilot", APPROVER)
+    def test_the_approval_does_not_depend_on_the_visibility_of_the_repo(self):
+        # GET of the repo answers 500 in the fake: it is never asked.
+        self.fake.issue(1)
         self.assertEqual(self.taken(), [1])
-        self.fake.edits[1] = ("2026-01-02T10:05:00Z", OTHER)
+        self.assertNotIn(("GET", BASE), [(q.method, q.path) for q in self.gh_server.requests])
+
+    def test_an_edit_by_a_non_approver_drops_it(self):
+        self.fake.issue(1)
+        self.assertEqual(self.taken(), [1])
+        self.fake.edits[1] = ("2026-01-03T09:00:00Z", OTHER)
         self.assertEqual(self.taken(), [])
         self.assertIn("approval dropped: its body was edited by someone-else", self.waiting()[1])
+        self.assertIn("after it was opened", self.waiting()[1])
 
-    def test_an_edit_before_the_label_or_by_an_approver_keeps_it(self):
-        self.fake.private = False
-        self.fake.issue(1, author=OTHER, labels=["autopilot"])
-        self.fake.labeled(1, "autopilot", APPROVER)
-        self.fake.edits[1] = ("2026-01-02T09:00:00Z", OTHER)
-        self.assertEqual(self.taken(), [1])
+    def test_an_edit_by_an_approver_keeps_it(self):
+        self.fake.issue(1)
         self.fake.edits[1] = ("2026-01-03T09:00:00Z", APPROVER)
         self.assertEqual(self.taken(), [1])
 
     def test_an_edit_by_an_unknown_account_drops_it(self):
-        self.fake.private = False
-        self.fake.issue(1, author=OTHER, labels=["autopilot"])
-        self.fake.labeled(1, "autopilot", APPROVER)
+        self.fake.issue(1)
         self.fake.edits[1] = ("2026-01-03T09:00:00Z", None)
         self.assertEqual(self.taken(), [])
-
-    def test_on_the_author_route_an_edit_by_a_non_approver_drops_it(self):
-        self.fake.issue(1)
-        self.fake.edits[1] = ("2026-01-03T09:00:00Z", OTHER)
-        self.assertEqual(self.taken(), [])
-        self.assertIn("after it was opened", self.waiting()[1])
+        self.assertIn("an unknown account", self.waiting()[1])
 
     def test_an_unreadable_graphql_answer_drops_it(self):
         self.fake.issue(1)
         self.fake.graphql_error.add(1)
         self.assertEqual(self.taken(), [])
         self.assertIn("approval dropped", self.waiting()[1])
-
-    def test_both_routes(self):
-        self.catalog("demo\t%s\tpr\t1\tapproval=author+label\n" % APPROVER)
-        self.fake.private = False
-        self.fake.issue(1)
-        self.fake.issue(2, author=OTHER, labels=["autopilot"])
-        self.fake.labeled(2, "autopilot", APPROVER)
-        self.assertEqual(self.taken(), [1, 2])
-
-    def test_with_both_routes_a_label_after_the_edit_approves_again(self):
-        self.catalog("demo\t%s\tpr\t1\tapproval=author+label\n" % APPROVER)
-        self.fake.issue(1, labels=["autopilot"])
-        self.fake.edits[1] = ("2026-01-02T09:00:00Z", OTHER)
-        self.assertEqual(self.taken(), [])
-        self.fake.labeled(1, "autopilot", APPROVER)  # at 10:00, after the edit
-        result = self.review()
-        self.assertEqual([(c.number, c.route) for c in result.candidates], [(1, "label")])
-
-    def test_a_repo_whose_visibility_cannot_be_read_is_an_error(self):
-        self.routes[("GET", BASE)] = (200, {"full_name": "x"})
-        self.fake.issue(1)
-        with self.assertRaises(ItmError):
-            self.review()
 
     def test_labels_that_keep_it_out(self):
         self.fake.issue(1, labels=["manual"])
@@ -597,7 +555,8 @@ class StatusTest(AutopilotCase):
         self.fake.issue(5, author=OTHER)
         code, out, err = self.itm("autopilot", "status")
         self.assertEqual(code, 0, err)
-        self.assertIn("would take:\n    #1 Issue 1 (approved by author)", out)
+        self.assertIn("issues opened by octo-dev", out)
+        self.assertIn("would take:\n    #1 Issue 1\n", out)
         self.assertIn("#2 Issue 2: waits for a free session", out)
         self.assertIn("#3 Issue 3: waits for #1", out)
         self.assertIn("kept out by manual: #4", out)
@@ -610,7 +569,7 @@ class StatusTest(AutopilotCase):
         self.fake.issue(1)
         code, out, _ = self.itm("autopilot", "status")
         self.assertEqual(code, 0)
-        self.assertIn("missing labels: autopilot, on-hold, in-progress, needs-person, revert", out)
+        self.assertIn("missing labels: on-hold, in-progress, needs-person, revert", out)
         self.assertIn("Nothing would launch: octo-org/demo is missing labels.", out)
         self.assertOnlyReads()
 
@@ -621,7 +580,7 @@ class StatusTest(AutopilotCase):
         self.assertIn("Nothing would launch: no repo has an approved issue ready.", out)
 
     def test_a_repo_that_cannot_be_reviewed(self):
-        self.routes[("GET", BASE)] = (500, {"message": "Server Error"})
+        self.routes[("GET", BASE + "/issues")] = (500, {"message": "Server Error"})
         code, out, _ = self.itm("autopilot", "status")
         self.assertEqual(code, 1)
         self.assertIn("could not be reviewed", out)
@@ -666,14 +625,15 @@ class SetupTest(AutopilotCase):
         self.fake.labels = ["manual", "revert"]
         code, out = self.run_setup(stdin=self.Tty(), answers=["y"])
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.creations(), ["autopilot", "on-hold", "in-progress", "needs-person"])
+        self.assertEqual(self.creations(), ["on-hold", "in-progress", "needs-person"])
         self.assertIn("Every label of the autopilot exists", out)
 
     def test_with_yes(self):
         self.fake.labels = []
         code, out = self.run_setup(yes=True)
         self.assertEqual(code, 0, out)
-        self.assertEqual(len(self.creations()), 6)
+        self.assertEqual(len(self.creations()), 5)
+        self.assertNotIn("autopilot", self.creations())
 
     def test_nothing_missing_writes_nothing(self):
         code, out = self.run_setup(yes=True)

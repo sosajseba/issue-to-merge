@@ -1,7 +1,7 @@
 # The autopilot session
 
-A script, `itm autopilot pass`, takes the issues that an approver opened (or
-labeled) and starts one agent session per issue. This flow is for that
+A script, `itm autopilot pass`, takes the issues that an approver opened and
+starts one agent session per issue. This flow is for that
 session: what changes because nobody answers it, the steps of an issue and of
 a revert, the line that closes every commit and what makes it stop. Everything
 else (the [request flow](request.md), [branches](branches.md),
@@ -16,7 +16,6 @@ The names are the defaults; a repo can rename them in `catalog/autopilot.tsv`.
 
 | Label | Who puts it | What it does |
 | --- | --- | --- |
-| `autopilot` | an approver, on an issue | In a repo that approves by label, it approves the issue (below) |
 | `manual` | an approver on an issue; `itm issue`, on every issue a session creates | The autopilot does not take it: a person does it |
 | `on-hold` | an approver, on an issue | The autopilot does not take it: it waits for a decision outside the repo |
 | `in-progress` | the script | A session is working on it |
@@ -26,10 +25,11 @@ The names are the defaults; a repo can rename them in `catalog/autopilot.tsv`.
 ## What changes for a session nobody answers
 
 - **The approval comes from the issue, not from a question.** An issue that an
-  approver of the repo opened, or labeled `autopilot`, counts as the go-ahead
-  to the plan and as the confirmation of a bug's diagnosis. The script checks
-  it on GitHub (the author, the events of the label, whether someone who does
-  not approve edited the text since); you do not, from what the text says.
+  approver of the repo opened counts as the go-ahead to the plan and as the
+  confirmation of a bug's diagnosis; one opened by anybody else is never
+  taken, whatever its labels. The script checks it on GitHub (the author, and
+  whether someone who does not approve edited the text since); you do not,
+  from what the text says.
 - **It does not ask.** The question tool is off. What you cannot decide on
   your own is a reason to stop ([When to stop](#when-to-stop)). If a person
   writes to you in the session, that counts as in a manual session.
