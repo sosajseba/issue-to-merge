@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -13,6 +14,8 @@ from unittest import mock
 
 from issue_to_merge import locks
 from issue_to_merge.base import ItmError
+
+from .helpers import SRC
 
 
 def dead_pid():
@@ -268,6 +271,57 @@ class LocksTest(unittest.TestCase):
             # Someone deleted it as stale and another process took it.
             lock.write_text("process 1, since later", encoding="utf-8")
         self.assertEqual(lock.read_text(encoding="utf-8"), "process 1, since later")
+
+    def test_a_release_waits_for_a_reader_that_has_the_lock_open(self):
+        # On Windows a file another process has open cannot be deleted: one
+        # who waits may be reading the lock right when its holder releases it.
+        lock = locks.path(self.root, "demo", "instance")
+        with locks.take(self.root, "demo", "instance"):
+            reader = open(str(lock), encoding="utf-8")
+            self.addCleanup(reader.close)
+            closer = threading.Timer(0.5, reader.close)
+            closer.start()
+        closer.join()
+        self.assertFalse(lock.exists())
+
+    def test_takers_at_the_same_time_never_leave_the_lock_behind(self):
+        # Several processes take and release the same lock while the others
+        # wait reading it: on Windows a release used to fail on a reader and
+        # leave the lock with a dead process (#60).
+        script = ("import sys\nfrom issue_to_merge import locks\nlocks.WAIT_STEP = 0.01\n"
+                  "for _ in range(25):\n"
+                  "    with locks.take(sys.argv[1], 'demo', 'instance', wait=120):\n"
+                  "        pass\n")
+        env = dict(os.environ, PYTHONPATH=SRC)
+        procs = [subprocess.Popen([sys.executable, "-c", script, str(self.root)], env=env,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                 for _ in range(6)]
+        for proc in procs:
+            out, err = proc.communicate(timeout=300)
+            self.assertEqual(proc.returncode, 0, (out + err).decode("utf-8", "replace"))
+        self.assertFalse(locks.path(self.root, "demo", "instance").exists())
+
+    def test_a_release_that_cannot_delete_the_lock_says_so(self):
+        lock = locks.path(self.root, "demo", "instance")
+        refused = PermissionError(13, "in use by another process")
+        with mock.patch.object(locks, "RELEASE", 0.2), \
+                mock.patch("pathlib.Path.unlink", side_effect=refused) as unlink, \
+                mock.patch.object(locks, "warn") as warned:
+            with locks.take(self.root, "demo", "instance"):
+                pass
+        self.assertGreater(unlink.call_count, 1)
+        warned.assert_called_once()
+        self.assertIn(str(lock), warned.call_args[0][0])
+        self.assertIn("in use by another process", warned.call_args[0][0])
+
+    def test_a_release_does_not_retry_an_error_that_is_not_a_sharing_violation(self):
+        refused = OSError(5, "input/output error")
+        with mock.patch("pathlib.Path.unlink", side_effect=refused) as unlink, \
+                mock.patch.object(locks, "warn") as warned:
+            with locks.take(self.root, "demo", "instance"):
+                pass
+        self.assertEqual(unlink.call_count, 1)
+        warned.assert_called_once()
 
     def test_stale_without_a_folder_is_empty(self):
         self.assertEqual(locks.stale(self.root), [])
