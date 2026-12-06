@@ -44,10 +44,27 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
+      # The tmux launcher of the autopilot is tested on Linux and macOS: with
+      # ITM_TEST_TMUX its tests fail, instead of being skipped, without tmux.
+      - name: tmux
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if ! command -v tmux > /dev/null; then
+            if [ "$RUNNER_OS" = macOS ]; then
+              brew install tmux
+            else
+              sudo apt-get update -qq
+              sudo apt-get install -qq -y tmux
+            fi
+          fi
+          tmux -V
+
       - name: unit tests
         shell: bash
         env:
           PYTHONPATH: src
+          ITM_TEST_TMUX: "1"
         run: python -m unittest discover -s tests -t . -v
 
       - name: install and run
@@ -66,14 +83,16 @@ jobs:
     timeout-minutes: 15
     steps:
       # The image has no git, and without it the tests of hooks, mutate and
-      # the other git ones would be skipped here. Installed before checkout,
+      # the other git ones would be skipped here; nor tmux, for the tmux
+      # launcher of the autopilot. Installed before checkout,
       # so the checkout is a git repo as in the other jobs. The hooks need
       # git 2.36 or newer (--remerge-diff).
       - name: git
         run: |
           apt-get update -qq
-          apt-get install -qq -y --no-install-recommends git
+          apt-get install -qq -y --no-install-recommends git tmux
           git --version
+          tmux -V
           python -c 'import subprocess, sys; v = subprocess.check_output(["git", "--version"], text=True).split()[2]; sys.exit(0 if tuple(int(x) for x in v.split(".")[:2]) >= (2, 36) else "git " + v + " is older than 2.36")'
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,6 +105,7 @@ jobs:
       - name: unit tests
         env:
           PYTHONPATH: src
+          ITM_TEST_TMUX: "1"
         run: python -m unittest discover -s tests -t . -v
 
       - name: install and run

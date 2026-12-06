@@ -44,14 +44,13 @@ hour without a number) it waits for it, up to that limit.
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
-from .. import config, instances, locks, testenv
+from .. import config, instances, locks, processes, testenv
 from ..base import ItmError, info
 from ..repos import resolve_repo
 
@@ -133,17 +132,6 @@ def _check_cmd(program, arguments):
                            "calls (node, python...) directly." % (os.path.basename(program), bad[0]))
 
 
-def _kill_tree(proc):
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL)
-    else:
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-
-
 def run(cwd, command, variables, write, timeout=3600):
     """Run the command with the variables on top of the environment of itm,
     and give each line of its output, already hidden, to `write`. Returns its
@@ -153,10 +141,9 @@ def run(cwd, command, variables, write, timeout=3600):
     program = find_program(command[0], cwd)
     _check_cmd(program, command[1:])
     env = dict(os.environ, **variables)
-    apart = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     try:
         proc = subprocess.Popen([program] + list(command[1:]), cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **apart)
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **processes.apart())
     except OSError as error:
         raise ItmError("%s could not run: %s." % (command[0], error.strerror or error))
     values, always = list(variables.values()), testenv.always_hidden(variables)
@@ -164,31 +151,35 @@ def run(cwd, command, variables, write, timeout=3600):
 
     def stop():
         stopped.append(True)
-        _kill_tree(proc)
+        processes.kill_tree(proc.pid)
 
-    # A SIGTERM (an agent that stops itm) goes through the finally below, as
-    # Ctrl+C does.
-    previous = None
-    if os.name != "nt" and threading.current_thread() is threading.main_thread():
-        def interrupted(signum, frame):
-            raise KeyboardInterrupt()
-        previous = signal.signal(signal.SIGTERM, interrupted)
-    timer = threading.Timer(timeout, stop)
-    timer.daemon = True
-    timer.start()
-    finished = False
-    try:
+    # A SIGTERM (an agent that stops itm) or a CTRL_BREAK on Windows (the
+    # autopilot cutting a session) goes through the finally below, as Ctrl+C
+    # does.
+    # The output is read by a thread and the main thread waits in short
+    # slices: on Windows a CTRL_BREAK is only noticed between them, never
+    # inside a blocking read.
+    def read():
         for raw in proc.stdout:
             write(instances.redact(raw.decode("utf-8", "replace").rstrip("\r\n"), values, always))
-        code = proc.wait()
-        finished = True
-    finally:
-        timer.cancel()
-        if previous is not None:
-            signal.signal(signal.SIGTERM, previous)
-        if not finished:
-            _kill_tree(proc)
-            proc.wait()
+
+    reader = threading.Thread(target=read, daemon=True)
+    timer = threading.Timer(timeout, stop)
+    timer.daemon = True
+    with processes.interrupts_raise():
+        timer.start()
+        reader.start()
+        finished = False
+        try:
+            code = processes.wait(proc)
+            reader.join()
+            finished = True
+        finally:
+            timer.cancel()
+            if not finished:
+                processes.kill_tree(proc.pid)
+                proc.wait()
+                reader.join(5)
     return None if stopped else code
 
 

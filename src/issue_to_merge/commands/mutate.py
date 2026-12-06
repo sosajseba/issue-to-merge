@@ -107,7 +107,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -115,7 +114,7 @@ import time
 
 from pathlib import Path
 
-from .. import config, instances, locks, repos, testenv
+from .. import config, instances, locks, processes, repos, testenv
 from ..base import ItmError, info, warn
 
 LIMIT = 300
@@ -448,17 +447,6 @@ def _prepare(root, spec):
 
 # --- running a test
 
-def _kill_tree(process):
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    else:
-        try:
-            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-
-
 def run_test(cwd, command, limit, variables=None):
     """(exit code, output, hung). The command goes through the shell: it is a
     text of the spec, with whatever it needs (npx, go, variables).
@@ -469,7 +457,7 @@ def run_test(cwd, command, limit, variables=None):
     lands in the same second as the previous run. With the old .pyc the test
     runs the unmutated code and comes out a false GREEN. This way the
     __pycache__ folders of the repository are not touched either."""
-    extra = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    extra = processes.apart()
     pyc = tempfile.mkdtemp(prefix="itm-mutate-pyc-")
     try:
         env = dict(os.environ, **(variables or {}))
@@ -477,14 +465,22 @@ def run_test(cwd, command, limit, variables=None):
         process = subprocess.Popen(command, cwd=cwd, shell=True, stdin=subprocess.DEVNULL, env=env,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **extra)
         try:
-            output, _ = process.communicate(timeout=limit)
+            # In slices: on Windows a CTRL_BREAK is only noticed between them.
+            deadline = time.monotonic() + limit
+            while True:
+                try:
+                    output, _ = process.communicate(timeout=max(0.01, min(0.5, deadline - time.monotonic())))
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() >= deadline:
+                        raise
             return process.returncode, _shown(output, variables), False
         except subprocess.TimeoutExpired:
-            _kill_tree(process)
+            processes.kill_tree(process.pid)
             output, _ = process.communicate()
             return None, _shown(output, variables), True
         except KeyboardInterrupt:
-            _kill_tree(process)
+            processes.kill_tree(process.pid)
             process.communicate()
             raise
     finally:
@@ -668,7 +664,10 @@ def execute(args):
             handle.flush()
 
         try:
-            results = run(root, spec, args.limit, full=args.full, save=save, variables=variables)
+            # A SIGTERM, or a CTRL_BREAK on Windows (the autopilot cutting a
+            # session), restores the file as Ctrl+C does.
+            with processes.interrupts_raise():
+                results = run(root, spec, args.limit, full=args.full, save=save, variables=variables)
         except KeyboardInterrupt:
             info("\nInterrupted. If a mutation was in progress, its file was restored.")
             return 130

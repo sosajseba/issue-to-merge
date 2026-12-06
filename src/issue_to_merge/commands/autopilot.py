@@ -9,6 +9,14 @@ same controls as a manual session.
   itm autopilot finish <n> --merged <pr>     how a session ends: its pull request was merged
   itm autopilot finish <n> --needs-person "<reason>"
                                              or what it cannot decide or do on its own
+  itm autopilot logs <repo>@<n> [--follow]  the output of a session without a screen
+                                             (ITM_AUTOPILOT_LAUNCHER=headless); one in tmux
+                                             is seen with `tmux attach -t itm-autopilot`
+
+The sessions are started through a launcher (tmux, or headless), which runs
+`itm autopilot _run <repo>@<n>`: the wrapper that sets the session marker and
+starts the agent with an argument list, never through a shell. It is not run
+by hand.
 
 The repos, their approvers and the global settings are in
 catalog/autopilot.tsv and itm.env (`itm autopilot status --help` lists
@@ -30,6 +38,9 @@ SUBCOMMANDS = {
     "setup": ("autopilot.setup", "the labels a repo is missing, created after a confirmation"),
     "permission": ("agents", "the permission hook of an autopilot session (the agent calls it)"),
     "finish": ("finish", "how an autopilot session ends: --merged <pr> or --needs-person <reason>"),
+    "logs": ("launchers", "the output of a session without a screen; --follow until it ends"),
+    # The wrapper the launcher starts: not listed in the help.
+    "_run": ("launchers", None),
 }
 
 
@@ -48,10 +59,14 @@ def configure(parser):
     subparsers.required = True
     for name, (_, summary) in SUBCOMMANDS.items():
         module, configure_it = _function(name, "configure")
-        # A module of its own gives its docstring as the help; a shared one, the summary.
-        own = not hasattr(module, "configure_" + name.replace("-", "_"))
-        sub = subparsers.add_parser(name, help=summary, description=module.__doc__ if own else summary,
-                                    formatter_class=argparse.RawDescriptionHelpFormatter)
+        if summary is None:
+            # Not run by hand (the wrapper a launcher starts): not in the help.
+            sub = subparsers.add_parser(name, help=argparse.SUPPRESS)
+        else:
+            # A module of its own gives its docstring as the help; a shared one, the summary.
+            own = not hasattr(module, "configure_" + name.replace("-", "_"))
+            sub = subparsers.add_parser(name, help=summary, description=module.__doc__ if own else summary,
+                                        formatter_class=argparse.RawDescriptionHelpFormatter)
         configure_it(sub)
 
 
