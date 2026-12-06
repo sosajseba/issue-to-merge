@@ -37,12 +37,19 @@ A redirect to another origin (scheme, host or port) is followed without the
 token. An answer that is not JSON is not shown: the log of a job comes that
 way, and it is read with `itm ci <repo> <n> --log`, which quotes it and hides
 what looks like a credential.
+
+From an autopilot session (ITM_AUTOPILOT_SESSION), a write does not create or
+reopen issues and does not touch labels: itm issue creates them, with manual.
+In or out of a session, no write puts the revert label on an issue or a pull
+request: only a person does, on GitHub.
 """
 import json
 import re
 
-from .. import config, github
+from .. import config, github, session
 from ..base import ItmError
+from . import issue
+from .issue import MANUAL, REVERT
 
 METHODS = ("GET", "POST", "PATCH", "PUT", "DELETE")
 WRITE_PATH = re.compile(r"^repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")
@@ -51,6 +58,15 @@ MERGES = re.compile(r"^repos/[^/]+/[^/]+/(pulls/[^/]+/merge|merges)$", re.IGNORE
 # What comes with file contents or diffs, in the clear: itm read masks it.
 CLEAR_CONTENT = re.compile(r"^repos/[^/]+/[^/]+/(contents(/|$)|git/blobs(/|$)|pulls/[^/]+/files$|commits/[^/]+$"
                            r"|compare/)", re.IGNORECASE)
+# What an autopilot session does not write: a new issue (also through the
+# import API), anything under the labels of a repo or of an issue, and the
+# labels or the reopening of an issue or a pull request.
+NEW_ISSUE = re.compile(r"^repos/[^/]+/[^/]+/(import/)?issues$", re.IGNORECASE)
+LABELS = re.compile(r"^repos/[^/]+/[^/]+/(.+/)?labels(/|$)", re.IGNORECASE)
+ONE_ISSUE = re.compile(r"^repos/[^/]+/[^/]+/(issues|pulls)/[0-9]+$", re.IGNORECASE)
+# Where a write can put a label on an issue or a pull request, or rename one.
+LABELLED = re.compile(r"^repos/[^/]+/[^/]+/(import/)?(issues|pulls)(/|$)", re.IGNORECASE)
+ONE_LABEL = re.compile(r"^repos/[^/]+/[^/]+/labels/[^/]+$", re.IGNORECASE)
 
 
 def configure(parser):
@@ -122,6 +138,41 @@ def refusal(method, path):
     return None
 
 
+def session_refusal(method, path, data):
+    """Why an autopilot session does not make this write, or None. Outside a
+    session, and for a GET, always None."""
+    if method == "GET" or not session.current():
+        return None
+    # An allow-list of the shape: a query or a fragment could reach the same
+    # route without matching the rules below.
+    if not WRITE_PATH.match(path.strip("/")):
+        return "from a session, a write goes with a plain path under repos/<account>/<repo>/, without ? or #"
+    clean = _clean(path)
+    if method == "POST" and NEW_ISSUE.match(clean):
+        return "a new issue is created with itm issue, which adds %s" % MANUAL
+    if LABELS.match(clean) or (ONE_ISSUE.match(clean) and "labels" in data):
+        return "it does not touch labels"
+    if ONE_ISSUE.match(clean) and str(data.get("state", "")).strip().lower() == "open":
+        return "it does not reopen an issue: the autopilot would take it"
+    return None
+
+
+def adds_revert(method, path, data, names=(REVERT,)):
+    """True if this write would put the revert label on an issue or a pull
+    request, or give that name to another label (which puts it wherever that
+    one was). Creating the label in the repo adds it to nothing."""
+    if method in ("GET", "DELETE"):
+        return False
+    clean = _clean(path)
+    values = []
+    if LABELLED.match(clean):
+        labels = data.get("labels")
+        values = labels if isinstance(labels, list) else [labels]
+    elif ONE_LABEL.match(clean):
+        values = [data.get("new_name"), data.get("name")]
+    return any(isinstance(v, str) and v.strip().lower() in names for v in values)
+
+
 def execute(args):
     data = fields([(p, False) for p in args.field] + [(p, True) for p in args.typed_field])
     if args.method == "GET" and any(isinstance(v, list) for v in data.values()):
@@ -132,7 +183,20 @@ def execute(args):
         raise ItmError("itm api does not make that request: %s." % why)
     if args.paginate and args.method != "GET":
         raise ItmError("--paginate goes only with GET.")
-    cfg = config.load(config.require_root())
+    why = session_refusal(args.method, path, data)
+    if why:
+        raise ItmError("An autopilot session (%s) does not make that write: %s." % (session.current(), why))
+    root = config.require_root()
+    cfg = config.load(root)
+    names = [REVERT]
+    found = re.match(r"^repos/([^/]+)/([^/]+)/", _clean(path))
+    if found and args.method != "GET":
+        # The label the repo's row calls revert counts too.
+        row = issue.repo_settings(root, found.group(1), found.group(2))
+        if row:
+            names.append(row.label("revert").lower())
+    if adds_revert(args.method, path, data, names):
+        raise ItmError("itm api does not add the revert label: it is a person's approval, added on GitHub.")
     gh = github.client(cfg)
     if args.method == "GET":
         result = gh.paginate(path, data) if args.paginate else gh.get(path, data or None)

@@ -58,10 +58,10 @@ the same confirmations.
 | `itm ci` | The CI of a pull request: runs, failed steps, `--log`, `--rerun`, `--wait`, `--wait-merge` | available |
 | `itm merge` | Merge an own pull request, only if every control passes | available |
 | `itm review` | Publish a review, anchored to the reviewed commit | available |
-| `itm issue` | Create an issue, with the policy applied to its text | available |
+| `itm issue` | Create an issue, with the policy applied to its text; in a repo with the autopilot on, one it would take needs `## Acceptance criteria` (or `manual`); from an autopilot session it always carries `manual` | available |
 | `itm comment` | Comment on an issue or a pull request | available |
 | `itm read` | Read a repo or a pull request without cloning it, with configuration masked | available |
-| `itm api` | Read the GitHub API with the stored token; a write asks for confirmation | available |
+| `itm api` | Read the GitHub API with the stored token; a write asks for confirmation; an autopilot session does not create or reopen issues or touch labels, and no write adds `revert` | available |
 | `itm mutate` | Prove that a test catches a change: mutate, run, classify, restore | available |
 | `itm local` | An HTTP request to this machine only, instead of curl | available |
 | `itm pdf` | The text of a PDF, page by page, or where a text appears | available |
@@ -75,7 +75,7 @@ the same confirmations.
 | `itm seed` | Apply a file to the instance of a copy, with the repo's own `--seed` | available |
 | `itm test` | Run a repo's tests with its test environment and its instance | available |
 | `itm verify` | See an interface change in the browser, on the copy's instance | available |
-| `itm autopilot` | The autopilot of issues; in one of its sessions, `itm autopilot finish` is how it ends; `logs` shows the output of a session without a screen | available |
+| `itm autopilot` | The autopilot of approved issues: `status` (what it would take and why the rest waits, read-only), `task <n>` (the issue with only the approvers' comments), `setup <repo>` (its labels, with confirmation), `logs` (the output of a session without a screen); in one of its sessions, `itm autopilot finish` is how it ends | available |
 
 `git` directly also works (`git -C repos/<repo> ...`): the hooks apply the
 same. The commands add the order, the checks before acting and the repair of

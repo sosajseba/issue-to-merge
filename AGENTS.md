@@ -25,6 +25,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/published.py` | What the GitHub commands share: repo names and the policy applied to a text before it is published |
 | `src/issue_to_merge/repos.py` | The repos of the work folder (`repos/`, worktrees in `repos/.wt/`), identity, hooks path, SSH and branch policy |
 | `src/issue_to_merge/hooks.py` | The git hooks: the controls, the profile by real location, and the scripts `itm hooks` writes in `.itm/hooks/` |
+| `src/issue_to_merge/session.py` | The mark of an autopilot session (`ITM_AUTOPILOT_SESSION`) and the refusal to run on another repo |
 | `src/issue_to_merge/locks.py` | Locks between sessions in `.itm/locks/`, with stale ones detected |
 | `src/issue_to_merge/ssh.py` | git over SSH: the state of the agent and which account GitHub recognizes the key as |
 | `src/issue_to_merge/proxy.py` | The proxy of `itm measure`: connects only to public addresses that are not of this machine |
@@ -38,6 +39,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/agents.py` | What the autopilot needs from a coding agent (the adapter: command, permission gate, model per request, cost, budget), the Claude Code adapter and its permission hook (`itm autopilot permission`) |
 | `src/issue_to_merge/finish.py` | How an autopilot session ends (`itm autopilot finish`) and the check of that end on GitHub |
 | `src/issue_to_merge/catalog.py` | The catalog of repos of the work folder (`catalog/repos.tsv`) |
+| `src/issue_to_merge/autopilot/` | The autopilot: its configuration (`catalog/autopilot.tsv`, `ITM_AUTOPILOT_*`), the approval and the candidates, and one module per subcommand of `itm autopilot` (registered in `SUBCOMMANDS` of `commands/autopilot.py`) |
 | `src/issue_to_merge/rules/` | The base rules that ship with the package (`AGENTS.md` and `flows/`): `itm init` copies them to `.itm/rules/` of the work folder |
 | `docs/` | Documentation of contracts a repo can meet (`instances.md`) and the guide to try it on a Mac (`macos.md`), in English and Spanish |
 | `docs/demo/` | The demo of the README: `demo.py` runs the real circuit against a local remote and the fake GitHub of the tests and draws `circuit.svg`; `tests/test_demo.py` checks it is up to date |
