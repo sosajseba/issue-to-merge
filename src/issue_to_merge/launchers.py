@@ -371,3 +371,42 @@ def follow(root, name, write, follow=False, poll=0.5):
                     write(rest)
                 return
             time.sleep(poll)
+
+
+# --- the actions of `itm autopilot`
+
+def configure_logs(parser):
+    parser.add_argument("session", metavar="<repo>@<n>",
+                        help="the session: the repo and the issue number (<n> alone, if only one repo has it)")
+    parser.add_argument("--follow", action="store_true", help="keep showing it until the session ends")
+
+
+def execute_logs(args):
+    root = config.require_root()
+    name = args.session
+    if "@" not in name:
+        found = sorted(p.name for p in sessions_dir(root).glob("*-%s" % name)
+                       if p.name.rsplit("-", 1)[-1] == name) if name.isdigit() else []
+        if len(found) != 1:
+            raise ItmError("Name the session as <repo>@<n>%s." % (
+                ": there is more than one with %s (%s)" % (name, ", ".join(found)) if found else ""))
+        repo, n = found[0].rsplit("-", 1)
+        name = "%s@%s" % (repo, n)
+    parse_name(name)
+
+    def write(text):
+        sys.stdout.write(text)
+        sys.stdout.flush()
+
+    follow(root, name, write, follow=args.follow)
+    return 0
+
+
+def configure__run(parser):
+    parser.add_argument("session", metavar="<repo>@<n>")
+
+
+def execute__run(args):
+    root = config.require_root()
+    parse_name(args.session)
+    return run_session(root, args.session)

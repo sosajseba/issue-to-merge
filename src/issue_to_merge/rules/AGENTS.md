@@ -74,8 +74,8 @@ the same confirmations.
 | `itm instance` | Choose, reserve and prepare the instance of the local environment of a worktree | available |
 | `itm seed` | Apply a file to the instance of a copy, with the repo's own `--seed` | available |
 | `itm test` | Run a repo's tests with its test environment and its instance | available |
-| `itm autopilot` | Sessions of an agent that take issues to the merge; `logs` shows the output of one without a screen | available |
 | `itm verify` | See an interface change in the browser, on the copy's instance | available |
+| `itm autopilot` | The autopilot of issues; in one of its sessions, `itm autopilot finish` is how it ends; `logs` shows the output of a session without a screen | available |
 
 `git` directly also works (`git -C repos/<repo> ...`): the hooks apply the
 same. The commands add the order, the checks before acting and the repair of
