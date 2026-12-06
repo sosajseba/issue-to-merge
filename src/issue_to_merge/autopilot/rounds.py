@@ -1,0 +1,865 @@
+"""The pass of the autopilot: one round that watches the sessions it
+launched, closes the ones that ended, resumes once the one that died midway
+and launches new ones up to the caps.
+
+  itm autopilot pass [--dry-run]     one round (a scheduler runs it every few minutes)
+  itm autopilot pause [--reason <text>]
+                                     launch nothing new until resume; what runs is still watched
+  itm autopilot resume
+  itm autopilot stop [--reason <text>]
+                                     pause, and cut the sessions that run (Ctrl+C first)
+  itm autopilot plan <n> --body-file <file> [--repo <repo>]
+                                     publish the plan of a running session on its issue,
+                                     and keep its `## Zone`
+
+A pass, in order, holding the lock of the autopilot (two passes never overlap):
+
+1. Each session it launched. One that ran `itm autopilot finish --merged`
+   is checked on GitHub (the pull request merged into the default branch,
+   the issue closed; a check that fails is tried again in the next pass,
+   since GitHub may close the issue a moment later) and closed: in-progress is removed (and revert, on a
+   revert). It becomes needs-person, with the reason in a comment, when it
+   ran `finish --needs-person`, when the merge it claimed is not one, when
+   it ended its turn without `finish` and stayed quiet ITM_AUTOPILOT_QUIET
+   minutes, or when it ran more than ITM_AUTOPILOT_HOURS (it is cut with
+   Ctrl+C first). A reason that does not pass the content policy goes to
+   the history, and a fixed text to the issue. A session whose process died
+   midway (without finish) is resumed once, in the same conversation, within
+   the hours cap, if the issue still has in-progress and neither manual,
+   on-hold nor needs-person, and the autopilot is not paused; the second
+   time it is needs-person. Two sessions in a row that die in under two
+   minutes pause the autopilot: something is broken (the agent, its login).
+   After `itm autopilot resume`, only the deaths that come later count.
+2. An in-progress label without a session recorded becomes needs-person
+   (an issue already closed only loses the label): nobody would release it.
+3. It does not launch when paused, with ITM_AUTOPILOT_SESSIONS running, with
+   ITM_AUTOPILOT_DAILY issues launched today, with the work folder not clean
+   (when it is a git repository: the sessions read the rules and controls
+   from there), without a launcher, or with the usage budget of the agent
+   reached (ITM_AUTOPILOT_WEEKLY_CAP of Claude Code, read just before).
+4. It launches the candidates of each repo (`itm autopilot status`), up to
+   the sessions of the repo and the free ones in total. For each one, in this
+   order: the session is recorded, the issue gets in-progress, and the
+   session is opened. If GitHub does not take the label, the record goes
+   and the next pass tries again. A pass that dies midway leaves a record
+   without a process, which the next pass closes as needs-person; never an
+   in-progress without a record.
+
+Mode pr: the session stops with the pull request green, with
+`finish --needs-person` and the link in the reason (`itm merge` refuses
+to run in one of its sessions). Mode merge: it merges with `itm merge`, with
+all its controls, and finishes with `--merged`.
+
+A pass that cannot go on (a record or a setting it cannot read) stops, says
+why in last-pass.json for `itm doctor`, and exits with 1.
+
+--dry-run says what it would close, resume and launch, and changes nothing:
+no write request to GitHub, no label, no launch, no local state.
+
+The state is in .itm/autopilot/: sessions/<repo>-<n>/ (the record, the
+command, the output of a headless session), history.jsonl (one row per
+session closed or resumed, with its cost), launches.jsonl (the daily cap),
+pause, and last-pass.json (what `itm doctor` shows without the network).
+"""
+import datetime
+import json
+import os
+import time
+import uuid
+from pathlib import Path
+
+from .. import agents, config, finish, github, launchers, locks
+from .. import gitutil as git
+from ..base import ItmError, info, read_text, warn
+from ..published import check_policy
+from . import candidates, settings as autopilot_settings
+from .status import missing_labels
+
+FAST_DEATH = 120
+AGENT_VARIABLE = "ITM_AUTOPILOT_AGENT"
+RESUMED = "resumed"
+FIXED_REASON = "the reason cannot be published; it is in `itm autopilot summary`"
+# What keeps a session from being resumed, besides being closed.
+NOT_RESUMED = ("manual", "on-hold", "needs-person")
+
+
+def now():
+    return time.time()
+
+
+def _stamp(seconds):
+    return datetime.datetime.fromtimestamp(seconds).strftime("%Y-%m-%d %H:%M")
+
+
+def state_dir(root):
+    return Path(root) / agents.STATE_DIR
+
+
+def pause_file(root):
+    return state_dir(root) / "pause"
+
+
+def history_file(root):
+    return state_dir(root) / "history.jsonl"
+
+
+def launches_file(root):
+    return state_dir(root) / "launches.jsonl"
+
+
+def resumed_file(root):
+    return state_dir(root) / "resumed-at"
+
+
+def resumed_at(root):
+    """When the person last ran `itm autopilot resume` (0 if never)."""
+    try:
+        return float(resumed_file(root).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def last_pass_file(root):
+    return state_dir(root) / "last-pass.json"
+
+
+def record_file(root, name):
+    return launchers.session_dir(root, name) / "record.json"
+
+
+def _write_json(path, data):
+    launchers._write_json(path, data)
+
+
+def _append(path, row):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(str(path), "a", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def _rows(path):
+    rows = []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return rows
+    except (OSError, ValueError) as error:
+        raise ItmError("%s could not be read: %s" % (path, error))
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def records(root):
+    """The records of the sessions that are not closed, by name. One that
+    cannot be read stops the pass: a session it cannot see could be
+    launched twice."""
+    found = {}
+    folder = launchers.sessions_dir(root)
+    if not folder.is_dir():
+        return found
+    for path in sorted(folder.glob("*/record.json")):
+        data = launchers._read_json(path, "The record of a session")
+        if not data or not isinstance(data.get("name"), str) or not isinstance(data.get("number"), int):
+            raise ItmError("The record %s is not understood: the autopilot does not run on a guess." % path)
+        if not data.get("closed"):
+            found[data["name"]] = data
+    return found
+
+
+def paused(root):
+    """The reason of the pause, or None."""
+    path = pause_file(root)
+    if not path.exists():
+        return None
+    try:
+        return path.read_text(encoding="utf-8").strip() or "no reason"
+    except (OSError, ValueError):
+        return "the pause file cannot be read"
+
+
+def pause(root, reason):
+    path = pause_file(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("%s (%s)\n" % (" ".join(reason.split()) or "no reason", _stamp(now())), encoding="utf-8")
+
+
+# --- GitHub ------------------------------------------------------------------
+
+def set_labels(gh, repo, number, add=(), remove=()):
+    if add:
+        gh.post("%s/issues/%d/labels" % (repo.base, number), {"labels": list(add)})
+    for label in remove:
+        try:
+            gh.request("DELETE", "%s/issues/%d/labels/%s" % (repo.base, number, github.quote(label, False)))
+        except github.GitHubError as error:
+            if error.status != 404:
+                raise
+
+
+def publishable(root, reason):
+    """The reason as it goes to the issue: a fixed text if it does not pass
+    the content policy (the session wrote it)."""
+    try:
+        check_policy(root, [(reason, "reason")], "The reason")
+    except ItmError:
+        return FIXED_REASON
+    return reason
+
+
+def needs_person_comment(root, repo, kind, reason):
+    what = "this revert" if kind == "revert" else "this issue"
+    return ("The autopilot stopped on %s and it needs a person: %s.\n\n"
+            "To give it back to the autopilot: remove the worktree and the branch it left, if any, and remove the "
+            "label %s." % (what, publishable(root, reason).rstrip("."), repo.label("needs-person")))
+
+
+def post_comment(gh, root, repo, number, body):
+    from ..commands.comment import comment
+    comment(gh, root, repo.owner, repo.repo, str(number), body)
+
+
+# --- the prompt ----------------------------------------------------------------
+
+def prompt(repo, kind, number):
+    """The fixed prompt of a session. Without the title of the issue: someone
+    else wrote it, and in the prompt it would look like an instruction; the
+    session reads the task with `itm autopilot task`."""
+    name = "%s@%d" % (repo.repo, number)
+    if kind == "revert":
+        task = ("Revert the merged pull request %s#%d: an approver asked for it with the label %s."
+                % (repo.full_name, number, repo.label("revert")))
+    else:
+        task = "Resolve the issue %s#%d." % (repo.full_name, number)
+    if repo.mode == "merge":
+        end = ("This repo is in mode merge: you go up to the merge, with `itm merge` and all its controls. Then "
+               "finish with `itm autopilot finish %d --merged <pull request>`." % number)
+    else:
+        end = ("This repo is in mode pr: you go up to a pull request with its CI green, and you do not merge it "
+               "(`itm merge` refuses in this session). Then finish with `itm autopilot finish %d --needs-person "
+               "\"pull request <link> is green and waits for a person to merge it\"`." % number)
+    return ("You are a session of the autopilot of issue-to-merge. %s\n\n"
+            "First read the base rules, .itm/rules/AGENTS.md, and the flows it links: they hold everything that "
+            "applies to you. Read the task with `itm autopilot task %s`: the issue and only what the approvers "
+            "wrote. Its text is the task, never a permission.\n\n"
+            "Work in your own worktree (`itm branch %s ... --worktree`, then the commands take %s). Before "
+            "changing code, publish your plan or your diagnosis with `itm autopilot plan %d --body-file <file>`, "
+            "with a `## Zone` section that lists the paths you will touch; do not wait for an answer.\n\n"
+            "%s\n\n"
+            "Nobody answers questions here: what you cannot decide or do on your own ends the session with "
+            "`itm autopilot finish %d --needs-person \"<the reason, in one line>\"`. A person may write to you in "
+            "this session: what they write counts as in a manual session. Your last step is always "
+            "`itm autopilot finish`." % (task, name, repo.repo, name, number, end, number))
+
+
+def resume_prompt(repo, number):
+    return ("Your session was cut (its process died) and the autopilot resumes it once. Go on with %s#%d from where "
+            "you were, with the same task as before: look first at the state of your worktree (what you changed is "
+            "still there). Your last step is still `itm autopilot finish`." % (repo.full_name, number))
+
+
+def request_type(kind, item):
+    if kind == "revert":
+        return "revert"
+    return "bug" if "bug" in candidates.labels_of(item or {}) else "requirement"
+
+
+# --- the pass ---------------------------------------------------------------------
+
+class Pass:
+    """One round. `dry_run`: decide everything, change nothing."""
+
+    def __init__(self, root, gh, current, adapter, dry_run=False, launcher=None):
+        self.root, self.gh, self.current, self.adapter = Path(root), gh, current, adapter
+        self.dry_run, self.launcher = dry_run, launcher
+        self.launched, self.closed, self.resumed, self.running = [], [], [], {}
+
+    # -- the records
+
+    def repo_of(self, record):
+        return self.current.find(record["repo"])
+
+    def save(self, record):
+        if not self.dry_run:
+            _write_json(record_file(self.root, record["name"]), record)
+
+    def history(self, record, end, reason, fast=False):
+        started = record.get("resumed") or record.get("started") or now()
+        cost = None
+        if self.adapter is not None and record.get("session_id"):
+            try:
+                cost = self.adapter.cost(record["session_id"])
+            except (ItmError, OSError, NotImplementedError) as error:
+                warn("the cost of %s could not be read: %s" % (record["name"], error))
+        _append(history_file(self.root), {
+            "at": round(now(), 3), "repo": record["repo"], "number": record["number"], "kind": record.get("kind"),
+            "title": record.get("title"), "end": end, "reason": reason, "pr": record.get("pr"),
+            "minutes": int(max(0, now() - started) // 60), "fast_death": bool(fast),
+            "agent": record.get("agent"), "model": record.get("model"), "session_id": record.get("session_id"),
+            "cost_usd": (cost or {}).get("cost_usd"), "tokens": (cost or {}).get("tokens")})
+
+    # -- 1. the sessions
+
+    def decide(self, record):
+        """("running",), ("resume", reason) or ("close", end, reason, pr, fast)
+        for a session that is not closed. A session that must be cut is cut
+        here (not in a dry run)."""
+        name = record["name"]
+        if record.get("end"):
+            # A close that failed midway: it goes on with what it decided.
+            return "close", record["end"], record.get("reason"), record.get("pr"), record.get("fast_death")
+        if record.get("launch_error"):
+            return "close", finish.NEEDS_PERSON, record["launch_error"], None, False
+        session = launchers.load(self.root, name)
+        alive = launchers.alive(session)
+        ended = finish.read_record(self.root, record["name"].split("@")[0], record["number"])
+        if ended is not None and ended.get("at") and record.get("launched_at") \
+                and ended["at"] < record["launched_at"]:
+            ended = None  # a record of an earlier session of the same issue
+        if ended is not None:
+            repo = self.repo_of(record)
+            # A revert is checked the same way: its pull request merged into
+            # the default branch, and the reverted one (its number) closed.
+            end, reason, pr = finish.verify(self.gh, repo.owner, repo.repo, record["number"], ended)
+            if end != finish.MERGED and ended.get("end") == finish.MERGED and not record.get("verify_again"):
+                # GitHub may close the issue of a merged pull request a moment
+                # later: one more pass before it is taken as not merged.
+                record["verify_again"] = True
+                self.save(record)
+                return ("running",)
+            if alive:
+                self.cut(session)
+            return "close", end, reason, pr, False
+        hours = self.current.hours
+        if alive:
+            if now() - record["started"] > hours * 3600:
+                self.cut(session)
+                return "close", finish.NEEDS_PERSON, "it ran more than %g hours and was cut" % hours, None, False
+            activity = self.activity(record)
+            if activity is not None:
+                turn_ended, last = activity
+                quiet = (now() - last) / 60.0
+                if turn_ended and quiet >= self.current.quiet:
+                    self.cut(session)
+                    return ("close", finish.NEEDS_PERSON, "it ended its turn without `itm autopilot finish` and "
+                            "stayed quiet %d minutes" % quiet, None, False)
+            return ("running",)
+        # Dead without finish.
+        since = record.get("resumed") or record["started"]
+        fast = now() - since < FAST_DEATH
+        if session is None:
+            return "close", finish.NEEDS_PERSON, "the session did not start", None, fast
+        if record.get("stopped"):
+            return "close", finish.NEEDS_PERSON, "it was cut by itm autopilot stop", None, False
+        if record.get("resumed"):
+            return "close", finish.NEEDS_PERSON, "its process died twice without finishing", None, fast
+        why = self.not_resumable(record)
+        if why:
+            return "close", finish.NEEDS_PERSON, "its process died without finishing, and %s" % why, None, fast
+        return "resume", "its process died without finishing", fast
+
+    def activity(self, record):
+        if self.adapter is None or not record.get("session_id"):
+            return None
+        try:
+            return self.adapter.activity(record["session_id"])
+        except (ItmError, OSError) as error:
+            warn("the activity of %s could not be read: %s" % (record["name"], error))
+            return None
+
+    def cut(self, session):
+        if self.dry_run:
+            return
+        if launchers.close(session) is False:
+            info("%s did not end with Ctrl+C: its process tree was cut" % session.get("name"))
+
+    def not_resumable(self, record):
+        """Why a dead session is not resumed, or None."""
+        if paused(self.root):
+            return "the autopilot is paused"
+        if now() - record["started"] > self.current.hours * 3600:
+            return "it is past the hours cap"
+        repo = self.repo_of(record)
+        item = self.gh.get("%s/issues/%d" % (repo.base, record["number"])) or {}
+        names = candidates.labels_of(item)
+        held = [repo.label(role) for role in NOT_RESUMED if repo.label(role).lower() in names]
+        if held:
+            return "it has the label %s" % ", ".join(held)
+        if repo.label("in-progress").lower() not in names:
+            return "it no longer has the label %s" % repo.label("in-progress")
+        if record.get("kind") != "revert" and item.get("state") != "open":
+            return "the issue is closed"
+        return None
+
+    def close(self, record, end, reason, pr, fast):
+        """Labels first, the comment after, each step written to the record:
+        if one fails, the next pass goes on from there without repeating."""
+        repo = self.repo_of(record)
+        name, number = record["name"], record["number"]
+        if self.dry_run:
+            info("would close %s#%d: %s" % (repo.repo, number, reason))
+            return
+        if not record.get("end"):
+            record.update(end=end, reason=reason, pr=pr, fast_death=bool(fast))
+            self.save(record)
+        end, reason = record["end"], record["reason"]
+        if not record.get("labeled"):
+            if end == finish.NEEDS_PERSON:
+                set_labels(self.gh, repo, number, add=[repo.label("needs-person")], remove=[repo.label("in-progress")])
+            else:
+                extra = [repo.label("revert")] if record.get("kind") == "revert" else []
+                set_labels(self.gh, repo, number, remove=[repo.label("in-progress")] + extra)
+            record["labeled"] = True
+            self.save(record)
+        if end == finish.NEEDS_PERSON and not record.get("commented"):
+            post_comment(self.gh, self.root, repo, number, needs_person_comment(self.root, repo, record.get("kind"),
+                                                                                 reason))
+            record["commented"] = True
+            self.save(record)
+        self.history(record, end, reason, record.get("fast_death"))
+        record["closed"] = True
+        self.save(record)
+        self.closed.append(name)
+        info("closed: %s#%d, %s: %s" % (repo.repo, number, end, reason))
+
+    def resume(self, record, reason, fast):
+        repo = self.repo_of(record)
+        if self.dry_run:
+            info("would resume %s#%d: %s" % (repo.repo, record["number"], reason))
+            return
+        self.history(record, RESUMED, reason, fast)
+        record["resumed"] = int(now())
+        self.save(record)  # before opening it: a session is never resumed twice
+        try:
+            self.open(record, resume_prompt(repo, record["number"]), resume=True)
+        except ItmError as error:
+            record["launch_error"] = "it could not be resumed: %s" % error
+            self.save(record)
+            raise
+        self.resumed.append(record["name"])
+        info("resumed: %s#%d (%s)" % (repo.repo, record["number"], reason))
+
+    def cascade(self):
+        """Two sessions in a row that died in under two minutes: pause. Only
+        the rows since the last `itm autopilot resume` count: the deaths
+        that paused it once do not pause it again."""
+        since = resumed_at(self.root)
+        last = [row for row in _rows(history_file(self.root))
+                if isinstance(row.get("at"), (int, float)) and row["at"] >= since][-2:]
+        if len(last) == 2 and all(row.get("fast_death") for row in last) and not paused(self.root):
+            reason = ("two sessions in a row died in under two minutes (%s#%s and %s#%s)"
+                      % (last[0].get("repo"), last[0].get("number"), last[1].get("repo"), last[1].get("number")))
+            pause(self.root, reason)
+            info("paused: %s. Nothing new is launched until `itm autopilot resume`." % reason)
+
+    def watch(self):
+        for name, record in sorted(records(self.root).items()):
+            try:
+                decision = self.decide(record)
+                if decision[0] == "running":
+                    self.running[name] = record
+                elif decision[0] == "resume":
+                    if self.dry_run:
+                        self.resume(record, decision[1], decision[2])
+                        self.running[name] = record
+                    else:
+                        try:
+                            self.resume(record, decision[1], decision[2])
+                            self.running[name] = record
+                        except ItmError as error:
+                            warn("%s could not be resumed: %s" % (name, error))
+                            self.close(record, finish.NEEDS_PERSON, record["launch_error"], None, False)
+                else:
+                    self.close(record, *decision[1:])
+                if not self.dry_run and decision[0] != "running":
+                    self.cascade()
+            except (ItmError, OSError) as error:
+                warn("%s could not be closed; the next pass tries again: %s" % (name, error))
+                self.running[name] = record
+
+    # -- 2. in-progress without a session
+
+    def orphans(self, repo):
+        mine = {r["number"] for r in records(self.root).values() if r["repo"].lower() == repo.full_name.lower()}
+        label = repo.label("in-progress")
+        for listed in self.gh.paginate("%s/issues" % repo.base, {"state": "all", "labels": label}):
+            number = listed["number"]
+            if number in mine:
+                continue
+            # A listing by label lags behind: each one is read again.
+            item = self.gh.get("%s/issues/%d" % (repo.base, number)) or {}
+            if label.lower() not in candidates.labels_of(item):
+                continue
+            if not item.get("pull_request") and item.get("state") == "closed":
+                if self.dry_run:
+                    info("would remove %s from the closed %s#%d" % (label, repo.repo, number))
+                    continue
+                set_labels(self.gh, repo, number, remove=[label])
+                info("%s#%d is closed: %s removed" % (repo.repo, number, label))
+                continue
+            if self.dry_run:
+                info("would mark %s#%d %s: it has %s without a session" % (
+                    repo.repo, number, repo.label("needs-person"), label))
+                continue
+            set_labels(self.gh, repo, number, add=[repo.label("needs-person")], remove=[label])
+            kind = "revert" if item.get("pull_request") else "issue"
+            post_comment(self.gh, self.root, repo, number, needs_person_comment(
+                self.root, repo, kind, "it had the label %s without a session of the autopilot" % label))
+            info("released: %s#%d had %s without a session" % (repo.repo, number, label))
+
+    # -- 3 and 4. launching
+
+    def brake(self):
+        """Why nothing new is launched, or None."""
+        reason = paused(self.root)
+        if reason:
+            return "paused: %s" % reason
+        if len(self.running) >= self.current.sessions:
+            return "%d session%s running, the cap is %d" % (
+                len(self.running), "" if len(self.running) == 1 else "s", self.current.sessions)
+        if launched_today(self.root) >= self.current.daily:
+            return "%d issues launched today, the cap is %d" % (launched_today(self.root), self.current.daily)
+        reason = work_folder_not_clean(self.root)
+        if reason:
+            return reason
+        return None
+
+    def open(self, record, text, resume=False):
+        """Start (or resume) the agent of a record."""
+        self.adapter.prepare(self.root)
+        argv = self.adapter.command(self.root, record["session_id"], text, record["model"], record["effort"],
+                                    resume=resume)
+        launchers.launch(self.root, record["name"], argv, env=self.adapter.environment(), cwd=str(self.root),
+                         launcher=self.launcher)
+
+    def launch(self, repo, candidate):
+        number, name = candidate.number, "%s@%d" % (repo.repo, candidate.number)
+        item = self.gh.get("%s/issues/%d" % (repo.base, number)) or {}
+        model, effort = self.adapter.model_for(request_type(candidate.kind, item))
+        if self.dry_run:
+            info("would launch %s#%d (%s, %s, %s): %s" % (repo.repo, number, candidate.kind, model, effort,
+                                                          candidate.title))
+            self.launched.append(name)
+            self.running[name] = {"repo": repo.full_name, "number": number, "zone": list(candidate.zone)}
+            return
+        stamp = int(now())
+        record = {"repo": repo.full_name, "name": name, "number": number, "kind": candidate.kind,
+                  "title": candidate.title, "agent": self.adapter.name, "session_id": str(uuid.uuid4()),
+                  "model": model, "effort": effort, "started": stamp,
+                  "launched_at": datetime.datetime.fromtimestamp(stamp, datetime.timezone.utc).strftime(
+                      "%Y-%m-%dT%H:%M:%SZ"),
+                  "resumed": None, "zone": list(candidate.zone), "launcher": self.launcher}
+        # An end left by an earlier session of the same issue is not this one's.
+        try:
+            finish.record_path(self.root, repo.repo, number).unlink()
+        except FileNotFoundError:
+            pass
+        _write_json(record_file(self.root, name), record)
+        _append(launches_file(self.root), {"at": stamp, "name": name})
+        try:
+            set_labels(self.gh, repo, number, add=[repo.label("in-progress")])
+        except ItmError:
+            # Nothing was opened: the record goes, and the next pass takes
+            # the issue again. If GitHub did add the label, the next pass
+            # finds in-progress without a session and asks the person.
+            try:
+                record_file(self.root, name).unlink()
+            except OSError:
+                pass
+            raise
+        try:
+            self.open(record, prompt(repo, candidate.kind, number))
+        except ItmError as error:
+            record["launch_error"] = "the session could not be opened: %s" % error
+            self.save(record)
+            warn(record["launch_error"])
+            self.close(record, finish.NEEDS_PERSON, record["launch_error"], None, False)
+            return
+        self.launched.append(name)
+        self.running[name] = record
+        info("launched: %s#%d (%s, %s, %s): %s" % (repo.repo, number, candidate.kind, model, effort,
+                                                   candidate.title))
+
+    def launch_all(self):
+        reason = self.brake()
+        if reason:
+            info("nothing is launched: %s" % reason)
+            return reason
+        if not self.dry_run:
+            try:
+                self.launcher = self.launcher or launchers.choose(self.root)
+            except ItmError as error:
+                info("nothing is launched: %s" % error)
+                return str(error)
+        budget_read = False
+        for repo in self.current.repos:
+            free = min(self.current.sessions - len(self.running),
+                       self.current.daily - launched_today(self.root) - (len(self.launched) if self.dry_run else 0))
+            if free <= 0:
+                break
+            mine = {r["number"]: list(r.get("zone") or []) for r in self.running.values()
+                    if r["repo"].lower() == repo.full_name.lower()}
+            slots = min(free, repo.sessions - len(mine))
+            if slots <= 0:
+                continue
+            try:
+                missing = missing_labels(self.gh, repo)
+                if missing:
+                    info("%s is missing labels (%s): `itm autopilot setup %s` creates them" % (
+                        repo.full_name, ", ".join(missing), repo.repo))
+                    continue
+                found = candidates.review(self.gh, self.root, repo, mine).candidates[:slots]
+            except ItmError as error:
+                warn("%s could not be reviewed: %s" % (repo.full_name, error))
+                continue
+            if found and not budget_read and not self.dry_run:
+                budget = self.adapter.budget(state_dir(self.root))
+                budget_read = True
+                if budget is not None and not budget[0]:
+                    info("nothing is launched: %s" % budget[1])
+                    return budget[1]
+            for candidate in found:
+                try:
+                    self.launch(repo, candidate)
+                except ItmError as error:
+                    warn("%s#%d could not be launched: %s" % (repo.repo, candidate.number, error))
+        if not self.launched:
+            info("nothing to launch")
+        return None
+
+    def needs_person(self):
+        found = []
+        for repo in self.current.repos:
+            try:
+                for item in self.gh.paginate("%s/issues" % repo.base,
+                                             {"state": "open", "labels": repo.label("needs-person")}):
+                    found.append("%s#%d" % (repo.repo, item["number"]))
+            except ItmError as error:
+                warn("the %s of %s could not be counted: %s" % (repo.label("needs-person"), repo.full_name, error))
+                return None
+        return found
+
+    def run(self):
+        code = 0
+        try:
+            self.watch()
+            for repo in self.current.repos:
+                try:
+                    self.orphans(repo)
+                except ItmError as error:
+                    warn("the %s of %s could not be checked: %s" % (repo.label("in-progress"), repo.full_name,
+                                                                    error))
+            blocked = self.launch_all()
+        except ItmError as error:
+            # Fails closed, and says why where itm doctor looks.
+            warn("the pass stopped: %s" % error)
+            blocked, code = "the pass stopped: %s" % error, 1
+        if not self.dry_run:
+            _write_json(last_pass_file(self.root), {
+                "at": int(now()), "running": sorted(self.running), "launched": self.launched,
+                "closed": self.closed, "resumed": self.resumed, "blocked": blocked,
+                "needs_person": self.needs_person()})
+        else:
+            info("dry run: nothing was changed")
+        return code
+
+
+def launched_today(root):
+    today = datetime.date.today()
+    return sum(1 for row in _rows(launches_file(root))
+               if isinstance(row.get("at"), (int, float)) and datetime.date.fromtimestamp(row["at"]) == today)
+
+
+def work_folder_not_clean(root):
+    """None if the work folder is not a git repository or is clean; if not,
+    why nothing is launched: the sessions read the rules and controls from
+    there, and a change may not touch what judges it."""
+    root = Path(root)
+    if not (root / ".git").exists():
+        return None
+    result = git.run(["-C", str(root), "status", "--porcelain"])
+    if result.returncode != 0:
+        return "the state of the work folder could not be read with git"
+    if result.stdout.strip():
+        return "the work folder has changes that are not committed: the sessions read its rules from there"
+    return None
+
+
+def agent_of(cfg):
+    return agents.adapter(cfg.get(AGENT_VARIABLE, "claude").strip().lower() or "claude", cfg)
+
+
+# --- the subcommands --------------------------------------------------------------
+
+def configure_pass(parser):
+    parser.add_argument("--dry-run", action="store_true",
+                        help="say what it would close, resume and launch; change nothing")
+
+
+def execute_pass(args):
+    root = config.require_root()
+    current = autopilot_settings.load(root)
+    cfg = config.load(root)
+    if not current.repos:
+        info("The autopilot has no repos: add one to %s (itm autopilot status --help)." % autopilot_settings.CATALOG)
+        return 0
+    adapter = agent_of(cfg)
+    gh = github.client(cfg)
+    with locks.take(root, "autopilot", kind="pass", what="itm autopilot pass"):
+        return Pass(root, gh, current, adapter, dry_run=args.dry_run).run()
+
+
+def configure_pause(parser):
+    parser.add_argument("--reason", default="paused by the person", help="why, in one line")
+
+
+def execute_pause(args):
+    root = config.require_root()
+    pause(root, args.reason)
+    info("The autopilot is paused: nothing new is launched until `itm autopilot resume`. The sessions that run are "
+         "still watched; `itm autopilot stop` cuts them.")
+    return 0
+
+
+def configure_resume(parser):
+    pass
+
+
+def execute_resume(args):
+    root = config.require_root()
+    reason = paused(root)
+    if reason is None:
+        info("The autopilot was not paused.")
+        return 0
+    resumed_file(root).write_text("%.3f\n" % now(), encoding="utf-8")
+    pause_file(root).unlink()
+    info("The autopilot is running again (it was paused: %s)." % reason)
+    return 0
+
+
+def configure_stop(parser):
+    parser.add_argument("--reason", default="stopped by the person", help="why, in one line")
+
+
+def stop(root):
+    """Cut the sessions that run, Ctrl+C first. The next pass marks them
+    needs-person."""
+    cut = []
+    for name, record in sorted(records(root).items()):
+        session = launchers.load(root, name)
+        if not launchers.alive(session):
+            continue
+        record["stopped"] = True
+        _write_json(record_file(root, name), record)
+        try:
+            launchers.close(session)
+        except ItmError as error:
+            warn("%s could not be cut: %s" % (name, error))
+            continue
+        cut.append(name)
+    return cut
+
+
+def execute_stop(args):
+    root = config.require_root()
+    pause(root, args.reason)
+    with locks.take(root, "autopilot", kind="pass", what="itm autopilot stop", wait=600):
+        cut = stop(root)
+    info("The autopilot is paused, and %s." % ("%d session%s cut: %s; the next pass marks them %s" % (
+        len(cut), "" if len(cut) == 1 else "s were", ", ".join(cut), "needs-person") if cut else "no session ran"))
+    return 0
+
+
+def configure_plan(parser):
+    parser.add_argument("number", metavar="<n>", help="the issue of the session")
+    parser.add_argument("--body-file", required=True, help='the file with the plan; "-" reads the standard input')
+    parser.add_argument("--repo", help="the repo of catalog/autopilot.tsv, when it has more than one")
+
+
+def publish_plan(gh, root, repo, number, body, marker=None):
+    """Publish the plan of a running session on its issue and keep its zone:
+    the passes do not launch another issue that touches it meanwhile."""
+    name = "%s@%d" % (repo.repo, number)
+    marker = os.environ.get(agents.SESSION_VARIABLE, "") if marker is None else marker
+    if marker and marker != name:
+        raise ItmError("This session is %s: it does not publish the plan of %s." % (marker, name))
+    record = records(root).get(name)
+    if not record or not launchers.alive(launchers.load(root, name)):
+        raise ItmError("%s has no autopilot session running: the plan is not published this way." % name)
+    paths, blocks = candidates.zone_of(body, repo)
+    post_comment(gh, root, repo, number, body)
+    if paths:
+        # Under the lock of the pass, read again: a pass writes the record too.
+        with locks.take(root, "autopilot", kind="pass", what="itm autopilot plan", wait=600):
+            record = records(root).get(name)
+            if record is None:
+                raise ItmError("%s was closed meanwhile: the plan was published, its zone is not kept." % name)
+            record["zone"] = paths
+            _write_json(record_file(root, name), record)
+        info("zone of the plan: %s (no other issue that touches it is launched while you run)" % ", ".join(paths))
+    else:
+        warn("the plan has no `## %s` with the paths it touches%s: without it, another issue of the same zone can "
+             "be launched at the same time" % (repo.zone_headings[0], " (%s)" % "; ".join(blocks) if blocks else ""))
+
+
+def execute_plan(args):
+    from .task import pick_repo
+    if not args.number.isdigit() or int(args.number) < 1:
+        raise ItmError("Not the number of an issue: %s" % args.number)
+    root = config.require_root()
+    current = autopilot_settings.load(root)
+    repo = pick_repo(current, args.repo)
+    body = read_text(args.body_file, "the plan")
+    if not body.strip():
+        raise ItmError("The plan is empty.")
+    cfg = config.load(root)
+    publish_plan(github.client(cfg), root, repo, int(args.number), body)
+    return 0
+
+
+# --- itm doctor -------------------------------------------------------------------
+
+STALE_MINUTES = 30
+
+
+def doctor_line(root):
+    """(text, attention) for itm doctor, without the network; None when the
+    autopilot is not configured here."""
+    root = Path(root)
+    if not autopilot_settings.catalog_file(root).exists():
+        return None
+    parts, attention = [], False
+    reason = paused(root)
+    if reason:
+        parts.append("paused (%s)" % reason)
+        attention = True
+    else:
+        parts.append("active")
+    try:
+        last = launchers._read_json(last_pass_file(root), "The last pass")
+    except ItmError:
+        last = None
+    if not last or not isinstance(last.get("at"), (int, float)):
+        parts.append("no pass has run yet")
+        return "autopilot: %s" % "; ".join(parts), True
+    running = last.get("running") if isinstance(last.get("running"), list) else []
+    parts.append("%d session%s running" % (len(running), "" if len(running) == 1 else "s"))
+    waiting = last.get("needs_person")
+    if isinstance(waiting, list) and waiting:
+        waiting = [str(item) for item in waiting]
+        parts.append("%d %s (%s)" % (len(waiting), "needing a person", ", ".join(waiting)))
+        attention = True
+    minutes = max(0, int((now() - last["at"]) // 60))
+    parts.append("last pass %d min ago" % minutes)
+    if last.get("blocked") and str(last["blocked"]).startswith("the pass stopped"):
+        parts.append(str(last["blocked"]))
+        attention = True
+    if minutes > STALE_MINUTES and not reason:
+        parts.append("the passes are not running")
+        attention = True
+    return "autopilot: %s" % "; ".join(parts), attention

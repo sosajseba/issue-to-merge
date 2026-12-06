@@ -5,6 +5,14 @@ same controls as a manual session.
   itm autopilot status            what would be taken, what waits and why (read-only)
   itm autopilot task <n>          the issue as a session reads it: body and approvers' comments
   itm autopilot setup <repo>      the labels the repo is missing, created after a confirmation
+  itm autopilot pass [--dry-run]  one round: watch, close, resume once and launch
+  itm autopilot pause [--reason]  launch nothing new; resume to go on
+  itm autopilot resume
+  itm autopilot stop [--reason]   pause, and cut the sessions that run
+  itm autopilot plan <n> --body-file <file>
+                                  a session publishes its plan, with its ## Zone
+  itm autopilot summary [--days N]
+                                  what it did, what stopped it, the cost
   itm autopilot permission --root <folder>   the permission hook of a Claude Code session (the agent calls it)
   itm autopilot finish <n> --merged <pr>     how a session ends: its pull request was merged
   itm autopilot finish <n> --needs-person "<reason>"
@@ -38,10 +46,20 @@ SUBCOMMANDS = {
     "setup": ("autopilot.setup", "the labels a repo is missing, created after a confirmation"),
     "permission": ("agents", "the permission hook of an autopilot session (the agent calls it)"),
     "finish": ("finish", "how an autopilot session ends: --merged <pr> or --needs-person <reason>"),
+    "pass": ("autopilot.rounds", "one round: watch and close the sessions, resume one that died, launch new ones"),
+    "pause": ("autopilot.rounds", "launch nothing new until resume; what runs is still watched"),
+    "resume": ("autopilot.rounds", "launch again after a pause"),
+    "stop": ("autopilot.rounds", "pause, and cut the sessions that run (Ctrl+C first)"),
+    "plan": ("autopilot.rounds", "publish the plan of a running session on its issue, with its ## Zone"),
+    "summary": ("autopilot.summary", "what it did: sessions merged, needing a person, resumed, and the cost"),
     "logs": ("launchers", "the output of a session without a screen; --follow until it ends"),
     # The wrapper the launcher starts: not listed in the help.
     "_run": ("launchers", None),
 }
+
+
+# Subcommands of a shared module whose help is the module's docstring.
+LONG_HELP = ("pass",)
 
 
 def _module(name):
@@ -64,7 +82,7 @@ def configure(parser):
             sub = subparsers.add_parser(name, help=argparse.SUPPRESS)
         else:
             # A module of its own gives its docstring as the help; a shared one, the summary.
-            own = not hasattr(module, "configure_" + name.replace("-", "_"))
+            own = not hasattr(module, "configure_" + name.replace("-", "_")) or name in LONG_HELP
             sub = subparsers.add_parser(name, help=summary, description=module.__doc__ if own else summary,
                                         formatter_class=argparse.RawDescriptionHelpFormatter)
         configure_it(sub)

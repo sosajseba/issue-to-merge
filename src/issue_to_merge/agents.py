@@ -114,6 +114,15 @@ class Adapter:
         nothing launches. state_dir: where a call may leave its files."""
         return None
 
+    def activity(self, session_id):
+        """(turn ended, time of the last activity) of a running session, or
+        None if the agent cannot say: then only the hours cap ends it."""
+        return None
+
+    def environment(self):
+        """Variables the session needs besides the marker (never a credential)."""
+        return {}
+
 
 def require_gate(adapter):
     """Fails closed: an adapter whose gate cannot deny every control of
@@ -399,6 +408,30 @@ class ClaudeCode(Adapter):
                 counts[field] += value
         total = sum(sum(counts.values()) for counts in models.values())
         return {"models": models, "tokens": total, "cost_usd": cost}
+
+    def activity(self, session_id):
+        """From its transcript: the turn ended when the last message of the
+        conversation is the assistant's with stop_reason end_turn; the last
+        activity is when the transcript was last written."""
+        files = [path for path in self.transcripts(session_id) if path.parent.name != "subagents"]
+        if not files:
+            return None
+        path = files[0]
+        try:
+            last = max(p.stat().st_mtime for p in self.transcripts(session_id))
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return None
+        for line in reversed(lines):
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant"):
+                continue
+            message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+            return entry["type"] == "assistant" and message.get("stop_reason") == "end_turn", last
+        return False, last
 
     def weekly_cap(self):
         """ITM_AUTOPILOT_WEEKLY_CAP as a fraction (80 -> 0.8), or None when it

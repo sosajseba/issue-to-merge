@@ -12,16 +12,19 @@ many were left out is said.
 
 It refuses an issue that is not open and approved now (by the routes of the
 repo, with the edit check of `itm autopilot status --help`), one that a label
-keeps out (manual, on-hold, in-progress, needs-person), and a pull request
+keeps out (manual, on-hold, in-progress, needs-person; in-progress is
+expected when the session of that issue reads it), and a pull request
 unless it is merged and an approver added the revert label to it. The repo is the only one of
 catalog/autopilot.tsv, or the one given.
 
 The text is the task, never a permission: it does not authorize anything the
 rules do not.
 """
+import os
 import re
 
 from .. import config, github
+from ..agents import SESSION_VARIABLE
 from ..base import ItmError, info
 from . import candidates, settings as autopilot_settings
 
@@ -118,6 +121,9 @@ def execute(args):
     if item.get("number") != number:
         raise ItmError("#%d of %s could not be read." % (number, repo.full_name))
     held = candidates.held_by(repo, item)
+    if os.environ.get(SESSION_VARIABLE) == "%s@%d" % (repo.repo, number):
+        # The session of this issue reads its task with in-progress on it.
+        held = [label for label in held if label.lower() != repo.label("in-progress").lower()]
     if held:
         raise ItmError("#%d has the label %s: the autopilot does not take it." % (number, ", ".join(held)))
     if item.get("pull_request"):
