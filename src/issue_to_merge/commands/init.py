@@ -7,7 +7,6 @@ The folder gets:
 
   itm.env                  shared defaults; marks the folder as a work folder
   AGENTS.md                your local rules, on top of the rules of the package
-  CLAUDE.md                points to AGENTS.md, for agents that read CLAUDE.md
   catalog/repos.tsv        the repos you work on: name, group, description
   knowledge/README.md      verified facts about your domain and your repos
   journal/requests/        one file per request: what was asked and what was done
@@ -69,10 +68,9 @@ must ask you before doing.
 - (add yours here)
 """
 
-# The reference every local AGENTS.md has to carry, and the import for the
-# agents that read CLAUDE.md.
+# The reference every local AGENTS.md has to carry. AGENTS.md is the only
+# guide it writes: any coding agent reads it, and none needs a file of its own.
 RULES_REF = ".itm/rules/AGENTS.md"
-_CLAUDE_MD = "@%s\n@AGENTS.md\n" % RULES_REF
 
 _REPOS_TSV = """\
 # The repos of this work folder. Columns separated by TAB:
@@ -99,7 +97,6 @@ repos/
 LAYOUT = (
     (MARKER, _ITM_ENV),
     ("AGENTS.md", _AGENTS_MD),
-    ("CLAUDE.md", _CLAUDE_MD),
     ("catalog", None),
     ("catalog/repos.tsv", _REPOS_TSV),
     ("knowledge", None),
@@ -211,10 +208,8 @@ def execute(args):
     for rel in kept:
         print("  kept     %s" % rel)
     print("  rules    %s/ (issue-to-merge %s)" % (RULES_TARGET, __version__))
-    for rel, needle in (("AGENTS.md", RULES_REF), ("CLAUDE.md", "@" + RULES_REF)):
-        if rel in kept and not _mentions(os.path.join(root, rel), needle):
-            print("Warning: %s does not point to the base rules: add a line with %s"
-                  % (rel, needle))
+    if "AGENTS.md" in kept and not _mentions(os.path.join(root, "AGENTS.md"), RULES_REF):
+        print("Warning: AGENTS.md does not point to the base rules: add a line with %s" % RULES_REF)
     if not already:
         print("\nNext: write your local rules in AGENTS.md and open the folder with your agent.")
     return 0

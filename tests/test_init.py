@@ -39,11 +39,11 @@ class InitTest(unittest.TestCase):
         run_itm("init", self.folder)
         with open(self.path("AGENTS.md"), "w", encoding="utf-8") as handle:
             handle.write("mine\n")
-        os.remove(self.path("CLAUDE.md"))
+        os.remove(self.path("catalog/repos.tsv"))
         code, out, err = run_itm("init", self.folder)
         self.assertEqual(code, 0, err)
         self.assertIn("already initialized", out)
-        self.assertIn("created  CLAUDE.md", out)
+        self.assertIn("created  catalog/repos.tsv", out)
         with open(self.path("AGENTS.md"), encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "mine\n")
 
@@ -79,7 +79,8 @@ class InitTest(unittest.TestCase):
     def test_local_files_point_to_the_base_rules(self):
         run_itm("init", self.folder)
         self.assertIn(RULES_REF, self.read("AGENTS.md"))
-        self.assertEqual(self.read("CLAUDE.md").splitlines(), ["@" + RULES_REF, "@AGENTS.md"])
+        # AGENTS.md is the only guide: no file for one agent.
+        self.assertFalse(os.path.exists(self.path("CLAUDE.md")))
         self.assertTrue(os.path.isfile(self.path(RULES_REF)))
         self.assertIn(".itm/", self.read(".gitignore").splitlines())
 
@@ -107,7 +108,9 @@ class InitTest(unittest.TestCase):
         code, out, err = run_itm("init", self.folder)
         self.assertEqual(code, 0, err)
         self.assertIn("Warning: AGENTS.md does not point to the base rules", out)
-        self.assertIn("Warning: CLAUDE.md does not point to the base rules", out)
+        # A CLAUDE.md the person has is theirs: kept, and not warned about.
+        self.assertNotIn("CLAUDE.md", out)
+        self.assertEqual(self.read("CLAUDE.md"), "mine\n")
         self.assertEqual(self.read("AGENTS.md"), "mine\n")
 
     def test_itm_that_is_a_file_stops_before_writing(self):
