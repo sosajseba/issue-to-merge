@@ -153,16 +153,22 @@ class BaselineTest(_Case):
     def test_a_test_that_does_not_pass_unmutated_stops_everything(self):
         write(os.path.join(self.root, "test_bad.py"), TEST.replace("== 5", "== 6"))
         write(os.path.join(self.root, "test_slow.py"), "import time\ntime.sleep(60)\n")
-        for name, command, reason in (
-            ("a command that does not start", "no-such-command-of-itm-mutate", "no-such-command-of-itm-mutate"),
-            ("a test that was already failing", PY + " test_bad.py", "the sum of 2 and 3 gave something else"),
-            ("a test that does not finish", PY + " test_slow.py", "did not finish in 3 seconds"),
+        # Failing after a few seconds: on a slow runner, starting the test can
+        # take that long, and the reason still has to come out.
+        write(os.path.join(self.root, "test_late_bad.py"), "import time\ntime.sleep(4)\n" + TEST.replace("== 5", "== 6"))
+        # The limit is only short where it is what is checked (a test that
+        # never ends); elsewhere it has ample margin.
+        for name, command, reason, limit in (
+            ("a command that does not start", "no-such-command-of-itm-mutate", "no-such-command-of-itm-mutate", 60),
+            ("a test that was already failing", PY + " test_bad.py", "the sum of 2 and 3 gave something else", 60),
+            ("a failing test slow to start", PY + " test_late_bad.py", "the sum of 2 and 3 gave something else", 60),
+            ("a test that does not finish", PY + " test_slow.py", "did not finish in 3 seconds", 3),
         ):
             spec = {"tests": {"py": {"folder": ".", "command": command}},
                     "mutations": [mutation("subtraction", "return a + b", "return a - b")]}
             lines = []
             with self.assertRaises(ItmError, msg=name) as caught:
-                run(self.root, spec, limit=3, show=lines.append)
+                run(self.root, spec, limit=limit, show=lines.append)
             self.assertIn("No mutation was run", str(caught.exception))
             self.assertIn(reason, str(caught.exception))
             self.assertFalse(any(l.startswith("== ") for l in lines), name)

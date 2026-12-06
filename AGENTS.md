@@ -86,6 +86,15 @@ PYTHONPATH=src python -m unittest discover -s tests -t . -v
   folders.
 - Tests never reach the network and never touch a real repository: they build
   disposable repos, remotes and servers in a temporary folder.
+- **Tests that hold on a slow runner** (Windows starts processes and writes
+  files slower, and a test that passes on Linux by milliseconds fails there):
+  - a time limit that is not what the test checks has ample margin (30 s or
+    more); only a test of something that never ends uses a short one;
+  - a file that another process reads is written aside and renamed when it is
+    complete, so it is never read half written;
+  - a CI failure that does not come from the change can be run again to go
+    on, but it becomes an issue naming the test: running it again without one
+    leaves the flaky test in place.
 - Code that only exists on one system is tested on that system: the CI runs
   Linux, macOS and Windows. The real Windows Credential Manager and the real
   macOS Keychain are only touched on a CI runner (the Keychain, in a
