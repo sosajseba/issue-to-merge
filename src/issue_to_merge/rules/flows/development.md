@@ -112,8 +112,8 @@ Stop and ask the person, instead of going on, if:
 - the dry run, a hook or a control refused something, or there is a conflict
   with the default branch;
 - something is not verified: a red test;
-- the pull request touches permissions, secrets, `.github/workflows/` or the
-  infrastructure.
+- the pull request touches permissions, secrets, `.github/workflows/`, the
+  infrastructure or a path reserved in `catalog/reserved.tsv`.
 
 If none of that happens, the same without `--dry-run`.
 
@@ -164,8 +164,10 @@ request only if the person asks.
   (if not, `itm sync-main`, push and wait for the CI again), no conflicts.
 - If a control does not pass, it is not forced: fix the cause (a red CI, a
   branch behind) or tell the person. Never a merge through `itm api`.
-- Pull requests that touch `.github/`, infrastructure, permissions or secrets
-  are merged by the person: `itm merge` refuses them. Tell them, with the
+- Pull requests that touch `.github/`, infrastructure, permissions, secrets or
+  a path of the repo reserved in `catalog/reserved.tsv` (its `--help` has the
+  format) are merged by the person: `itm merge` refuses them. Do not edit that
+  file to get a pull request through. Tell them, with the
   link: `FOR THE PERSON: merge <link>`. `itm ci <repo> <n> --wait-merge`, in
   the background, tells you when they do.
 - Merged: the person gets the link in one line. Check the issue, run
