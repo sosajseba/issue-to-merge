@@ -56,6 +56,11 @@ agente y toda persona, cada vez.
 - **Evidencia.** `itm verify` captura un cambio de interfaz en un navegador
   real (con control de accesibilidad), `itm measure` la carga de un sitio, e
   `itm usage` los tokens que consumió cada modelo.
+- **Un autopiloto.** `itm autopilot` toma los issues que aprobás y corre una
+  sesión de un agente por issue, hasta un pull request en verde o hasta el
+  merge, detrás de los mismos controles, con pausa y corte y los lanzadores y
+  programadores de los tres sistemas. Ver
+  [docs/autopilot.es.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.es.md).
 
 Anda con cualquier agente que lea `AGENTS.md`: Claude Code, Codex, Cursor,
 Copilot y otros. Python 3.8+ solo con la biblioteca estándar: no hay nada que
@@ -113,6 +118,7 @@ correrlo después de actualizar. Tus reglas propias van en `AGENTS.md`.
 | **El circuito** | `branch`, `commit`, `push`, `sync-main`, `ci`, `merge` |
 | **GitHub** | `issue`, `comment`, `review`, `read`, `api` |
 | **Controles** | `audit`, `mutate`, `test`, `verify`, `measure` |
+| **Autopiloto** | `autopilot` |
 | **Entorno local** | `instance`, `seed`, `local` |
 | **Leer sin riesgo** | `show-config`, `terraform-state`, `pdf`, `usage` |
 
@@ -122,10 +128,8 @@ correrlo después de actualizar. Tus reglas propias van en `AGENTS.md`.
 
 La primera versión está completa: los hooks, el circuito entero, los comandos
 de GitHub, los controles y las sesiones en paralelo con sus instancias,
-publicada en PyPI. Lo próximo:
-
-- un autopiloto que lleva solo hasta el merge los issues que abrís, una
-  sesión por issue, detrás de los mismos controles.
+publicada en PyPI, y ahora el autopiloto. Lo próximo: más agentes para el
+autopiloto (hoy Claude Code).
 
 ## Hecho con agentes
 

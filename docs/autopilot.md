@@ -1,0 +1,212 @@
+# The autopilot
+
+[Leer en castellano](autopilot.es.md)
+
+`itm autopilot` takes the issues you approve and runs one agent session per
+issue, up to a pull request with a green CI or up to the merge, behind the
+same controls as a manual session. It is a script, not an agent: it does not
+interpret the issue. Every pass (one round) it watches the sessions it
+launched, closes the ones that ended, resumes once one that died and
+launches new ones up to the caps. What a session follows is
+[the autopilot flow](https://github.com/sosajseba/issue-to-merge/blob/main/src/issue_to_merge/rules/flows/autopilot.md)
+of the base rules.
+
+Nothing runs until you set it up and turn it on. It never merges anything in
+a repo you did not put in `catalog/autopilot.tsv`.
+
+## Set it up
+
+1. Choose the repos and who approves, in `catalog/autopilot.tsv` of the work
+   folder, one row per repo, fields separated by a TAB:
+
+   ```
+   my-repo	your-login	pr	1
+   ```
+
+   | Field | What it is |
+   | --- | --- |
+   | repo | The name (of `ITM_GITHUB_OWNER`) or `account/repo` |
+   | approvers | GitHub logins separated by commas: who approves an issue |
+   | mode | `pr` (the default when empty) or `merge` ([modes](#modes)) |
+   | sessions | Sessions at the same time for that repo (1 when empty) |
+
+   After them, options as `name=value`, each in a field of its own:
+
+   | Option | What it does |
+   | --- | --- |
+   | `approval=author`, `label` or `author+label` | Which routes approve ([approval](#approval)). Without it: `label` in a public repo, `author` in a private one |
+   | `depends-on=<heading>\|...`, `zone=<heading>\|...` | Other headings read as `## Depends on` and `## Zone` (for issues written in another language) |
+   | `label-<role>=<name>` | The name of a label of the repo. The roles are `autopilot`, `manual`, `on-hold`, `in-progress`, `needs-person` and `revert` |
+
+   Lines that start with `#` are comments. A malformed row stops the
+   autopilot: nothing is taken from a catalog that cannot be read whole.
+
+2. The global settings go in `itm.env` (or `.itm/config.env`):
+
+   | Variable | Default | What it is |
+   | --- | --- | --- |
+   | `ITM_AUTOPILOT_SESSIONS` | 2 | Sessions at the same time, in total |
+   | `ITM_AUTOPILOT_HOURS` | 2 | Hours a session may run before it is cut |
+   | `ITM_AUTOPILOT_QUIET` | 20 | Minutes a session may stay quiet after its turn ended without `finish` |
+   | `ITM_AUTOPILOT_DAILY` | 10 | Issues launched per day, at most |
+   | `ITM_AUTOPILOT_LAUNCHER` | `tmux` if installed | `tmux` or `headless` ([launchers](#launchers)) |
+   | `ITM_AUTOPILOT_AGENT` | `claude` | The agent ([adapters](#adapters)) |
+
+3. `itm autopilot setup <repo>` shows the labels the repo is missing and, after
+   your confirmation, creates them (`--yes` skips the question: only after you
+   confirmed). `itm autopilot status <repo>` and `task <n> --repo <repo>` limit
+   themselves to one repo. Until they exist nothing is launched there.
+4. `itm autopilot status` shows what would be taken, what waits and why (an
+   unfinished dependency, a zone that overlaps another session's, an
+   approval that an edit dropped), without changing anything. `itm autopilot
+   pass --dry-run` says what a pass would do.
+5. Run the passes: `itm autopilot loop` in a terminal, or the system's
+   scheduler ([schedulers](#schedulers)).
+
+## Approval
+
+An issue is taken only if it is open, an approver approved it, and no label
+keeps it out (`manual`, `on-hold`, `in-progress`, `needs-person`). Two routes,
+both checked by the script on GitHub and never by the text of the issue:
+
+- **author:** the issue was opened by one of the approvers.
+- **label:** an approver added the label `autopilot`, which the script reads in
+  the events of the issue.
+
+On either route, if someone who is not an approver edited the body after it
+was opened (or labeled), the approval falls and the issue waits.
+
+A session does not see what anybody writes: `itm autopilot task <n>` gives it
+the body and only the comments of the approvers (and not those an outsider
+edited later). What it reads is the task, never a permission.
+
+An issue waits for the ones it names under `## Depends on` (numbers like
+`#12, #13`) until they are done, and for a session that is already running on
+the same `## Zone` (paths in backticks). Both fail closed: a number it cannot
+resolve, or a section with text and no `#N`, leaves the issue waiting with
+the reason. `revert` on a merged pull request, added by an approver, launches
+a session that reverts it.
+
+`itm issue`, in a repo of the autopilot, refuses an issue it would take that
+has no `## Acceptance criteria` with at least one line (or it carries
+`manual`), and from an autopilot session an issue always carries `manual`:
+the autopilot does not feed itself.
+
+## Modes
+
+- **`pr`** (the default): the session goes up to a pull request with its CI
+  green and stops, with the link, as `needs-person`. `itm merge` refuses in its
+  session. It is the mode to start in, and the one for a repo that is not
+  yours.
+- **`merge`**: it goes up to `itm merge`, with every control of the merge. A pull
+  request that touches `.github/`, infrastructure, permissions, secrets or a
+  path of `catalog/reserved.tsv` is still merged by a person: it stops with
+  its link.
+
+Whatever the mode, the script checks the end on GitHub: a merge counts only if
+the pull request is merged and the issue is closed.
+
+## Launchers
+
+A launcher opens a session, says whether it is alive and closes it; it never
+reads the screen. Both start `itm autopilot _run <repo>@<n>` (an internal
+wrapper, never run by hand) that sets the session marker
+`ITM_AUTOPILOT_SESSION=<repo>@<n>` and starts the agent with an argument list,
+without a shell.
+
+| Launcher | Systems | You see and write to the session with |
+| --- | --- | --- |
+| `tmux` (the default where installed) | Linux, macOS | `tmux attach -t itm-autopilot`, one window per session |
+| `headless` | Linux, macOS, Windows | `itm autopilot logs <repo>@<n> [--follow]`; you cannot write to it |
+
+A session nobody can see is a decision of the person: `headless` is used only
+when `ITM_AUTOPILOT_LAUNCHER=headless` is set. Without tmux and without that
+variable nothing is launched.
+
+## Schedulers
+
+- `itm autopilot loop [--every 10m]`: a pass now and then one every few
+  minutes, in the foreground, on every system. Ctrl+C stops the passes, not
+  the sessions.
+- `itm autopilot install [--every 10m] [--enable]`: writes the scheduler of
+  the system for this work folder and says how to turn it on; `--enable` turns
+  it on, which is your call.
+
+  | System | Scheduler |
+  | --- | --- |
+  | Linux | A systemd user timer and service in `~/.config/systemd/user/`, with `KillMode=process` |
+  | macOS | A LaunchAgent in `~/Library/LaunchAgents/`, with `AbandonProcessGroup` |
+  | Windows | A task of the Task Scheduler, run while you are logged on |
+
+  In all of them the sessions outlive the pass that launched them. The
+  command prints how to turn the scheduler off.
+
+Two passes never overlap: a pass takes the lock of the autopilot or ends.
+
+## Stopping it, and watching it
+
+- `itm autopilot pause [--reason <text>]`: launches nothing new; what runs is
+  still watched. `itm autopilot resume` goes on.
+- `itm autopilot stop [--reason <text>]`: pauses and cuts the sessions that
+  run, with Ctrl+C first so that `itm mutate` restores its file. The next pass
+  leaves the cut ones as `needs-person`.
+- It pauses by itself when two sessions in a row die in under two minutes
+  (something is broken: the agent, its login), and it does not launch with the
+  daily cap reached, with the work folder not clean or with the budget of the
+  agent reached. A session that passes `ITM_AUTOPILOT_HOURS` is cut and its
+  issue becomes `needs-person`.
+- `itm autopilot status` (what would be taken), `itm autopilot summary
+  [--days N]` (what it did, what stopped it and the cost) and the autopilot
+  line of `itm doctor`, which reads the last pass without the network.
+
+The state is in `.itm/autopilot/`: `sessions/<repo>-<n>/`, `history.jsonl`,
+`launches.jsonl`, `pause` and `last-pass.json`, among other files of its own.
+It is never versioned.
+
+An issue that stopped as `needs-person` is taken again when you remove its
+worktree and branch and the label.
+
+## What a session cannot do
+
+The session runs in its own worktree, with the marker above. With it, `itm
+branch`, `itm commit`, `itm sync-main`, `itm push` and `itm merge` refuse
+another repo; `itm issue` adds `manual`; `itm api` neither creates issues nor
+touches labels; nothing adds `revert`. The permission hook of the agent
+approves what a manual session would ask you, and denies `gh`, `curl` and
+`wget`, the connectors (MCP), `terraform plan` and `apply`, and editing the
+work folder outside `repos/`. The controls come from the installed package, not
+from the clone the session edits; the rules the session reads are the copy in
+`.itm/rules/` of the work folder (`itm init` refreshes it after an upgrade);
+and the autopilot does not launch from a work folder with uncommitted changes.
+
+## Adapters
+
+An adapter (`src/issue_to_merge/agents.py`) is what the autopilot needs from a
+coding agent. It gives five things:
+
+| What | Method | Contract |
+| --- | --- | --- |
+| The command of a session | `command(root, session_id, prompt, model, effort, resume=False)` | An argument list: a new session, or the same conversation resumed. Never a shell line |
+| The permission gate | `prepare(root)` and `denials` | A control of the agent itself, not the session's text, that denies `gh-curl-wget`, `work-folder` and `connectors` (`REQUIRED_DENIALS`) |
+| The model and the effort | `models` (level `small`, `medium`, `large`) and `model_for(request_type)` | From the levels of the base rules |
+| The cost | `cost(session_id)` | What a finished session consumed, or `None` |
+| A budget (optional) | `budget(state_dir)` | `None`, or `(allowed, reason)`; without the figure nothing is launched |
+
+It may also give `activity(session_id)` (whether the turn ended and when the
+last activity was, so a quiet session is detected; without it only the hours
+cap ends it) and `environment()` (variables the session needs, never a
+credential).
+
+**It fails closed:** an adapter whose gate cannot deny each control of
+`REQUIRED_DENIALS` is not launched (`require_gate`). A session ends by running
+`itm autopilot finish <n> --merged <pr>` or `--needs-person "<reason>"`, for any
+agent; the script verifies it on GitHub.
+
+The first adapter is Claude Code (`ITM_AUTOPILOT_AGENT=claude`), with its
+permission hook (`itm autopilot permission`, called by the agent). Its
+settings: `ITM_AUTOPILOT_CLAUDE_COMMAND` (the executable, `claude`),
+`ITM_AUTOPILOT_CLAUDE_SMALL`, `_MEDIUM` and `_LARGE` (the model of each level,
+`haiku`, `sonnet` and `opus` by default) and `ITM_AUTOPILOT_WEEKLY_CAP` (a
+percentage of the weekly usage of the subscription from which nothing is
+launched; off by default). To add another agent, write its adapter, register it
+in `ADAPTERS`, and prove its gate with the tests of `tests/test_agents.py`.
