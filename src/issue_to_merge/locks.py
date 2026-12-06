@@ -27,7 +27,9 @@ taken as abandoned: its creator may not have written it yet, or may be
 releasing it. So an abandoned one is refused after that grace, also without
 `wait`.
 
-Locks are released at the end, also on an error or Ctrl+C. A lock says the
+Locks are released at the end, also on an error or Ctrl+C; on Windows a
+lock that another process has open cannot be deleted, so the release tries
+again for RELEASE seconds and says so if it stays behind. A lock says the
 process that took it: if that process died without releasing it, stale()
 lists it and the refusal message says which file to delete. Nothing deletes a
 lock on its own.
@@ -39,7 +41,7 @@ import re
 import time
 from pathlib import Path
 
-from .base import ItmError, info
+from .base import ItmError, info, warn
 from .config import STATE_DIR
 
 DESCRIPTIONS = {
@@ -65,6 +67,10 @@ DEFAULT_WAIT = 1800
 FRESH = 2
 # Seconds between looks at a lock that does not say its process yet.
 FRESH_STEP = 0.05
+# What a release keeps trying to delete a lock that another process has open
+# (on Windows, one who waits reading it), and the seconds between attempts.
+RELEASE = 5
+RELEASE_STEP = 0.05
 
 
 def folder(root):
@@ -205,13 +211,37 @@ def take(root, name, kind="mutate", what=None, reason=None, wait=0, where=None):
             handle.write(mine)
         yield
     finally:
-        # Only our own lock: if someone deleted it and another process took
-        # it meanwhile, that one is not released from here.
+        _release(lock, mine)
+
+
+def _release(lock, mine):
+    """Delete the lock if it is still ours: if someone deleted it and another
+    process took it meanwhile, that one is not released from here. On Windows
+    a file another process has open (one who waits, reading it) cannot be
+    deleted: the delete is tried again for RELEASE seconds, and a lock left
+    behind is said, not swallowed."""
+    limit = time.monotonic() + RELEASE
+    while True:
         try:
-            if lock.read_text(encoding="utf-8").strip() in (mine, ""):
-                lock.unlink()
-        except (OSError, ValueError):
-            pass
+            if lock.read_text(encoding="utf-8").strip() not in (mine, ""):
+                return
+            lock.unlink()
+            return
+        except FileNotFoundError:
+            return
+        except ValueError:
+            return  # not text we wrote: not ours
+        except PermissionError as error:
+            # The sharing violation of Windows: someone has it open now.
+            if time.monotonic() < limit:
+                time.sleep(RELEASE_STEP)
+                continue
+            failure = error
+        except OSError as error:
+            failure = error
+        warn("the lock %s could not be released (%s) and stays behind: if no other run is going on, delete it."
+             % (lock, failure.strerror or failure))
+        return
 
 
 def process_alive(pid):
