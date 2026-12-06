@@ -44,8 +44,20 @@ trailing / gives) stops the merge of the repo its first column names, and of
 every repo if that column is not a repo name. A file that cannot be read stops
 every merge.
 
+catalog/mutations.tsv of the work folder makes a repo require mutations: in
+a repo it names, the head of the pull request has to be the commit recorded
+by a complete itm mutate run with every mutation red
+(branch.<branch>.itmmutated, which itm mutate writes only with everything
+committed on the branch: a run with uncommitted changes does not count). Two
+columns separated by TAB, repo and reason, with comments (#) and blank lines;
+the repo is its name, without the account or .git. Without the file, or
+without a row of the repo, nothing is required. A malformed row (not those
+two columns) stops the merge of the repo its first column names, and of every
+repo if that column is not a repo name; a file that cannot be read stops
+every merge. The check shows in its own line, [OK] or [NO], in a dry run too.
+
 A pull request that only changes documentation that no test reads does not
-need a CI run, and it says so in one line. It counts as such, with a closed
+need a CI run, nor mutations, and it says so in one line. It counts as such, with a closed
 control, if:
 
   - GitHub lists all its files and each one (and its previous path, if it was
@@ -122,6 +134,11 @@ RESERVED = [
 
 # The paths each work folder reserves on top of those, per repo.
 RESERVED_CATALOG = "catalog/reserved.tsv"
+# The repos whose pull requests need a complete itm mutate run on the head.
+MUTATIONS_CATALOG = "catalog/mutations.tsv"
+# What itm mutate records on the branch: the commit where every mutation was
+# red (commands/mutate.py, CONFIG_KEY).
+MUTATED_KEY = "itmmutated"
 
 # Documentation: a .md anywhere, or what is in docs/.
 DOCUMENTATION = re.compile(r"\.md$|^docs/", _I)
@@ -138,25 +155,61 @@ def configure(parser):
     parser.add_argument("--dry-run", action="store_true", help="run the controls without merging")
 
 
-def load_reserved(root, names):
-    """[(pattern, reason)] that catalog/reserved.tsv of the work folder
-    reserves for a repo known by any of `names` (case ignored). Without the
-    file, none. Fails closed (ItmError): a file that cannot be read, or a
-    malformed row of that repo or of one that cannot be told."""
-    source = Path(root) / RESERVED_CATALOG
+def _catalog_text(root, name):
+    """The text of a catalog file of the work folder, or None if it is not
+    there. Fails closed (ItmError): only "it is not there" means there is no
+    file; a folder that cannot be searched, a link loop or catalog being a
+    file is a refusal."""
+    source = Path(root) / name
     try:
-        # Only "it is not there" means there is no file: a folder that cannot
-        # be searched, a link loop or catalog being a file is a refusal.
         try:
             os.lstat(str(source))
         except FileNotFoundError:
             folder = str(source.parent)
             if os.path.lexists(folder) and not os.path.isdir(folder):
                 raise
-            return []
-        text = source.read_text(encoding="utf-8-sig")
+            return None
+        return source.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as error:
-        raise ItmError("%s cannot be read: %s" % (RESERVED_CATALOG, error))
+        raise ItmError("%s cannot be read: %s" % (name, error))
+
+
+def _named(repo):
+    return bool(REPO_NAME_RE.match(repo)) and repo not in (".", "..") and not repo.lower().endswith(".git")
+
+
+def load_mutations(root, names):
+    """The reason why catalog/mutations.tsv of the work folder requires
+    mutations of a repo known by any of `names` (case ignored), or None.
+    Without the file, None. Fails closed (ItmError): a file that cannot be
+    read, or a malformed row of that repo or of one that cannot be told."""
+    text = _catalog_text(root, MUTATIONS_CATALOG)
+    if text is None:
+        return None
+    wanted = {name.lower() for name in names if name}
+    reasons = []
+    for line_number, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = [c.strip() for c in line.split("\t")]
+        named = _named(cols[0])
+        if named and cols[0].lower() not in wanted:
+            continue
+        if not named or len(cols) != 2 or not all(cols):
+            raise ItmError("%s:%d: two columns separated by TAB are required: repo (its name) and reason"
+                           % (MUTATIONS_CATALOG, line_number))
+        reasons.append(cols[1])
+    return "; ".join(reasons) if reasons else None
+
+
+def load_reserved(root, names):
+    """[(pattern, reason)] that catalog/reserved.tsv of the work folder
+    reserves for a repo known by any of `names` (case ignored). Without the
+    file, none. Fails closed (ItmError): a file that cannot be read, or a
+    malformed row of that repo or of one that cannot be told."""
+    text = _catalog_text(root, RESERVED_CATALOG)
+    if text is None:
+        return []
     wanted = {name.lower() for name in names if name}
     found = []
     for line_number, line in enumerate(text.splitlines(), 1):
@@ -164,7 +217,7 @@ def load_reserved(root, names):
             continue
         cols = [c.strip() for c in line.split("\t")]
         repo = cols[0]
-        named = bool(REPO_NAME_RE.match(repo)) and repo not in (".", "..") and not repo.lower().endswith(".git")
+        named = _named(repo)
         if named and repo.lower() not in wanted:
             continue
         where = "%s:%d" % (RESERVED_CATALOG, line_number)
@@ -406,10 +459,37 @@ def _with_mergeable(gh, base, num, attempts=5, pause=3, sleep=time.sleep):
     return pr
 
 
-def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sleep):
-    """(pr, problems, notes). Empty problems: it can be merged. notes: what
-    was not required, and why. root: the work folder, whose catalog reserves
-    paths; clone: the name of the repo's folder in repos/."""
+def check_mutations(root, names, sha, mutated, docs, copy=None):
+    """(problems, notes) of the mutations: required only for a repo of
+    catalog/mutations.tsv, and then the head has to be the commit itm mutate
+    recorded (`mutated`). A pull request of documentation only needs none."""
+    try:
+        reason = load_mutations(root, names)
+    except ItmError as error:
+        return [str(error)], []
+    if not reason:
+        return [], []
+    if docs:
+        return [], [("--", "the repo requires mutations (%s), not for documentation only" % reason)]
+    if mutated == sha:
+        return [], [("OK", "mutations: a complete itm mutate run, every mutation red, recorded on the head %s (%s)"
+                     % (sha[:12], MUTATIONS_CATALOG))]
+    if mutated:
+        found = "the last run recorded is on %s, not on the head" % mutated[:12]
+    else:
+        found = "no run is recorded on this branch"
+    return ["the repo requires mutations in %s (%s) and %s %s: with everything committed on the head, run "
+            "itm mutate <spec.json> --repo %s until every mutation is red"
+            % (MUTATIONS_CATALOG, reason, found, sha[:12], copy or "<the copy of the branch>")], []
+
+
+def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sleep, mutated=None, copy=None):
+    """(pr, problems, notes). Empty problems: it can be merged. notes:
+    [(mark, text)], what passed (OK) or was not required (--), and why. root:
+    the work folder, whose catalog reserves paths and requires mutations;
+    clone: the name of the repo's folder in repos/; mutated: the commit itm
+    mutate recorded on the branch; copy: the folder of that copy, for the
+    command to run."""
     base = "repos/%s/%s" % (owner, repo)
     try:
         repo_data = gh.get(base) or {}
@@ -453,8 +533,11 @@ def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sl
     notes = []
     docs = only_documentation(gh, base, sha, files, pr.get("changed_files"))
     if docs:
-        notes.append("it only changes documentation that no pull request workflow looks at (.md or docs/): "
-                     "a CI run is not required")
+        notes.append(("--", "it only changes documentation that no pull request workflow looks at (.md or docs/): "
+                      "a CI run is not required"))
+    more_problems, more_notes = check_mutations(root, names, sha, mutated, docs, copy=copy)
+    problems.extend(more_problems)
+    notes.extend(more_notes)
     paths = [p for f in files for p in (f.get("filename"), f.get("previous_filename")) if p]
     problems.extend(check_ci(gh, base, sha, no_runs_ok=docs, paths=paths))
     if main:
@@ -478,14 +561,16 @@ def merge_method(repo_data):
     raise ItmError("The repo allows no merge method.")
 
 
-def merge(gh, owner, repo, num, pushed, root, clone=None, dry_run=False, pause=3, sleep=time.sleep, out=info):
+def merge(gh, owner, repo, num, pushed, root, clone=None, dry_run=False, pause=3, sleep=time.sleep, out=info,
+          mutated=None, copy=None):
     """Run the controls and, unless dry_run, merge. Returns the final pull
     request (None in a dry run)."""
-    pr, problems, notes = check(gh, owner, repo, num, pushed, root, clone=clone, pause=pause, sleep=sleep)
+    pr, problems, notes = check(gh, owner, repo, num, pushed, root, clone=clone, pause=pause, sleep=sleep,
+                                mutated=mutated, copy=copy)
     out("# Merge of the pull request %s of %s/%s: %s" % (num, owner, repo, pr.get("title")))
     out("head: %s (%s) -> %s" % (pr["head"]["sha"], pr["head"]["ref"], pr["base"]["ref"]))
-    for note in notes:
-        out("  [--] " + note)
+    for mark, note in notes:
+        out("  [%s] %s" % (mark, note))
     if problems:
         for problem in problems:
             out("  [NO] " + problem)
@@ -550,10 +635,11 @@ def execute(args):
     except (GitHubError, KeyError, TypeError) as error:
         raise ItmError("The pull request %s of %s/%s could not be read: %s" % (num, owner, repo, error))
     pushed = git.out(["-C", repo_dir, "config", "--local", "--get", "branch.%s.%s" % (branch, PUSHED_KEY)])
+    mutated = git.out(["-C", repo_dir, "config", "--local", "--get", "branch.%s.%s" % (branch, MUTATED_KEY)])
     name = display_name(root, repo_dir)
     worktree = WORKTREE_NAME_RE.match(name)
     merge(gh, owner, repo, num, pushed, root, clone=worktree.group("repo") if worktree else name,
-          dry_run=args.dry_run)
+          dry_run=args.dry_run, mutated=mutated, copy=os.path.relpath(str(repo_dir), str(root)))
     if not args.dry_run:
         info("If the repo deploys on every merge to its default branch, the deploy already started. The branch "
              "cleanup is done by itm update-repos (in %s)." % name)

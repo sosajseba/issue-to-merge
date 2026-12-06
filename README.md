@@ -39,7 +39,8 @@ time.
   whose head is the commit you pushed, with every CI run green and the branch
   up to date. Changes to `.github/`, permissions, secrets or infrastructure are
   merged by a person, and so are the paths you reserve per repo in
-  `catalog/reserved.tsv`.
+  `catalog/reserved.tsv`. A repo listed in `catalog/mutations.tsv` also needs
+  an `itm mutate` run, every mutation red, on the head.
 - **Credential custody.** The GitHub token lives in the operating system
   store (Windows Credential Manager, the macOS Keychain, `systemd-creds` on
   Linux) and is read
