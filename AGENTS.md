@@ -34,6 +34,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/testenv.py` | The test environment of a repo (`.itm/test-env/<repo>.env`), the copy's instance on top, and the suite locks (`catalog/serial-suites.tsv`) |
 | `src/issue_to_merge/cleanup.py` | Cleanup of merged work branches, local and remote, and of their worktrees |
 | `src/issue_to_merge/catalog.py` | The catalog of repos of the work folder (`catalog/repos.tsv`) |
+| `src/issue_to_merge/autopilot/` | The autopilot: its configuration (`catalog/autopilot.tsv`, `ITM_AUTOPILOT_*`), the approval and the candidates, and one module per subcommand of `itm autopilot` (registered in `SUBCOMMANDS` of `commands/autopilot.py`) |
 | `src/issue_to_merge/rules/` | The base rules that ship with the package (`AGENTS.md` and `flows/`): `itm init` copies them to `.itm/rules/` of the work folder |
 | `docs/` | Documentation of contracts a repo can meet (`instances.md`) and the guide to try it on a Mac (`macos.md`), in English and Spanish |
 | `docs/demo/` | The demo of the README: `demo.py` runs the real circuit against a local remote and the fake GitHub of the tests and draws `circuit.svg`; `tests/test_demo.py` checks it is up to date |
