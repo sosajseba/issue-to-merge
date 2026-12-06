@@ -26,8 +26,16 @@ From an autopilot session (ITM_AUTOPILOT_SESSION) the issue always carries
 manual: it is created with the person's account, and without the label the
 autopilot would feed itself. No issue is created with revert: only a person
 adds it, on GitHub.
+
+In a repo of catalog/autopilot.tsv, an issue the autopilot would take (its
+author approves it by the repo's route, and it carries none of manual,
+on-hold, in-progress or needs-person) stops if its body has no
+"## Acceptance criteria" with at least one line: write them, or add manual.
+Outside a session, one that passes says so in a line. The label names are the
+ones of the repo's row.
 """
 from .. import config, github, session
+from ..autopilot import candidates, settings as autopilot
 from ..base import ItmError, info, read_text
 from ..published import check_policy, plain, repo_name
 
@@ -35,6 +43,7 @@ from ..published import check_policy, plain, repo_name
 # merged pull request is a person's approval to revert it.
 MANUAL = "manual"
 REVERT = "revert"
+CRITERIA = ("Acceptance criteria",)
 
 
 def configure(parser):
@@ -44,6 +53,34 @@ def configure(parser):
                         help='the file with the body of the issue; "-" reads the standard input')
     parser.add_argument("--label", action="append", default=[], help="a label that already exists in the repo; repeat it")
     parser.add_argument("--dry-run", action="store_true", help="run every check without creating anything")
+
+
+def repo_settings(root, owner, repo):
+    """The row of the repo in catalog/autopilot.tsv, or None if the autopilot
+    is not on there. A catalog that cannot be read stops the command."""
+    for row in autopilot.load_catalog(root, owner):
+        if row.owner.lower() == owner.lower() and row.repo.lower() == repo.lower():
+            return row
+    return None
+
+
+def takes(gh, row, labels):
+    """True if the autopilot would take an issue the logged-in account
+    creates with these labels: that account approves it by a route of the
+    repo, and no label keeps it out."""
+    names = {label.lower() for label in labels}
+    if candidates.held_by(row, {"labels": [{"name": n} for n in names]}):
+        return False
+    login = ((gh.get("user") or {}).get("login") or "")
+    if not row.is_approver(login):
+        return False
+    routes = candidates.routes_of(gh, row)
+    return "author" in routes or ("label" in routes and row.label("autopilot").lower() in names)
+
+
+def has_criteria(body):
+    text = candidates.section(body, CRITERIA)
+    return bool(text and text.strip())
 
 
 def create(gh, root, owner, repo, title, body, labels, dry_run=False):
@@ -56,12 +93,19 @@ def create(gh, root, owner, repo, title, body, labels, dry_run=False):
         raise ItmError("The body of the issue is empty.")
     labels = list(dict.fromkeys(label.strip() for label in labels if label.strip()))
     # With the stored token it would count as added by the person.
-    if any(label.lower() == REVERT for label in labels):
-        raise ItmError("itm issue does not add the %s label: it is a person's approval, added on GitHub." % REVERT)
+    row = repo_settings(root, owner, repo)
+    manual, revert = (row.label("manual"), row.label("revert")) if row else (MANUAL, REVERT)
+    if any(label.lower() in (REVERT, revert.lower()) for label in labels):
+        raise ItmError("itm issue does not add the %s label: it is a person's approval, added on GitHub." % revert)
     # A session creates the issue with the person's account: without manual,
     # the autopilot would feed itself.
-    if session.current() and not any(label.lower() == MANUAL for label in labels):
-        labels.append(MANUAL)
+    if session.current() and not any(label.lower() == manual.lower() for label in labels):
+        labels.append(manual)
+    # An issue the autopilot would take needs criteria it can be checked by.
+    autopilot_takes = bool(row) and takes(gh, row, labels)
+    if autopilot_takes and not has_criteria(body):
+        raise ItmError("The autopilot would take this issue and its body has no \"## Acceptance criteria\" with "
+                       "at least one line: write them, or add the %s label." % manual)
 
     # 1. The same policy a pull request gets.
     check_policy(root, [(title, "issue title"), (body, "issue body")], "The title or the body of the issue")
@@ -85,6 +129,8 @@ def create(gh, root, owner, repo, title, body, labels, dry_run=False):
     info("issue in %s/%s: %s" % (owner, repo, title))
     info("labels: %s" % (", ".join(labels) or "none"))
     info("policy: no findings")
+    if autopilot_takes:
+        info("the autopilot will take this issue: it has criteria and nothing keeps it out.")
     if dry_run:
         info("dry run: nothing was created.")
         return None

@@ -48,6 +48,7 @@ import re
 
 from .. import config, github, session
 from ..base import ItmError
+from . import issue
 from .issue import MANUAL, REVERT
 
 METHODS = ("GET", "POST", "PATCH", "PUT", "DELETE")
@@ -156,7 +157,7 @@ def session_refusal(method, path, data):
     return None
 
 
-def adds_revert(method, path, data):
+def adds_revert(method, path, data, names=(REVERT,)):
     """True if this write would put the revert label on an issue or a pull
     request, or give that name to another label (which puts it wherever that
     one was). Creating the label in the repo adds it to nothing."""
@@ -169,7 +170,7 @@ def adds_revert(method, path, data):
         values = labels if isinstance(labels, list) else [labels]
     elif ONE_LABEL.match(clean):
         values = [data.get("new_name"), data.get("name")]
-    return any(isinstance(v, str) and v.strip().lower() == REVERT for v in values)
+    return any(isinstance(v, str) and v.strip().lower() in names for v in values)
 
 
 def execute(args):
@@ -185,9 +186,17 @@ def execute(args):
     why = session_refusal(args.method, path, data)
     if why:
         raise ItmError("An autopilot session (%s) does not make that write: %s." % (session.current(), why))
-    if adds_revert(args.method, path, data):
-        raise ItmError("itm api does not add the %s label: it is a person's approval, added on GitHub." % REVERT)
-    cfg = config.load(config.require_root())
+    root = config.require_root()
+    cfg = config.load(root)
+    names = [REVERT]
+    found = re.match(r"^repos/([^/]+)/([^/]+)/", _clean(path))
+    if found and args.method != "GET":
+        # The label the repo's row calls revert counts too.
+        row = issue.repo_settings(root, found.group(1), found.group(2))
+        if row:
+            names.append(row.label("revert").lower())
+    if adds_revert(args.method, path, data, names):
+        raise ItmError("itm api does not add the revert label: it is a person's approval, added on GitHub.")
     gh = github.client(cfg)
     if args.method == "GET":
         result = gh.paginate(path, data) if args.paginate else gh.get(path, data or None)

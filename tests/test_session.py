@@ -134,6 +134,96 @@ class IssueSessionTest(GitHubCase):
         self.assertNoWrites()
 
 
+class IssueCriteriaTest(GitHubCase):
+    """In a repo where the autopilot is on, an issue it would take needs
+    acceptance criteria. Each test fails without its check."""
+    GOOD = "Why.\n\n## Acceptance criteria\n- It works.\n"
+
+    def setUp(self):
+        super().setUp()
+        self.created = []
+        self.routes[("GET", BASE + "/issues")] = (200, [])
+
+        def post(request):
+            self.created.append(request.json())
+            return 201, {"number": 10, "html_url": "u10"}
+
+        self.routes[("POST", BASE + "/issues")] = post
+        self.routes[("GET", BASE + "/issues/10")] = lambda r: (200, dict(
+            self.created[-1], labels=[{"name": n} for n in self.created[-1]["labels"]]))
+        self.routes[("GET", "/user")] = (200, {"login": "approver"})
+        self.routes[("GET", "/repos/octo-org/demo")] = (200, {"private": True})
+        self.routes[("GET", BASE + "/labels")] = (200, [{"name": n} for n in ("bug", "manual", "on-hold", "tracked")])
+
+    def catalog(self, options=""):
+        path = self.root / "catalog"
+        path.mkdir(exist_ok=True)
+        (path / "autopilot.tsv").write_text("demo\tapprover,other\tpr\t1\t%s\n" % options, encoding="utf-8")
+
+    def issue(self, body, *extra):
+        return self.itm("issue", "demo", "--title", "A title", "--body-file", self.body_file(body), *extra)
+
+    def test_without_criteria_it_stops(self):
+        self.catalog()
+        for body in ("What and why.\n", "## Acceptance criteria\n\n## Other\nx\n", "## Acceptance criteria\n   \n"):
+            code, _, err = self.issue(body)
+            self.assertEqual(code, 1, body)
+            self.assertIn("## Acceptance criteria", err)
+        self.assertNoWrites()
+
+    def test_with_criteria_it_is_created_and_says_the_autopilot_takes_it(self):
+        self.catalog()
+        code, out, err = self.issue(self.GOOD)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("the autopilot will take this issue", out)
+
+    def test_manual_or_a_label_that_keeps_it_out_needs_no_criteria(self):
+        self.catalog()
+        for label in ("manual", "on-hold"):
+            code, out, err = self.issue("No criteria.\n", "--label", label)
+            self.assertEqual(code, 0, out + err)
+            self.assertNotIn("the autopilot will take", out)
+
+    def test_the_label_names_are_the_ones_of_the_repo(self):
+        self.catalog("label-manual=tracked")
+        code, _, _ = self.issue("No criteria.\n", "--label", "manual")
+        self.assertEqual(code, 1)
+        code, out, err = self.issue("No criteria.\n", "--label", "tracked")
+        self.assertEqual(code, 0, out + err)
+
+    def test_someone_who_does_not_approve_is_not_checked(self):
+        self.catalog()
+        self.routes[("GET", "/user")] = (200, {"login": "stranger"})
+        code, out, err = self.issue("No criteria.\n")
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn("the autopilot will take", out)
+
+    def test_on_the_label_route_the_label_is_what_makes_it_a_candidate(self):
+        self.catalog("approval=label")
+        self.routes[("GET", BASE + "/labels")] = (200, [{"name": "autopilot"}])
+        self.assertEqual(self.issue("No criteria.\n")[0], 0)
+        self.assertEqual(self.issue("No criteria.\n", "--label", "autopilot")[0], 1)
+
+    def test_a_repo_outside_the_catalog_is_not_checked(self):
+        self.catalog()
+        (self.root / "catalog" / "autopilot.tsv").write_text("other\tapprover\n", encoding="utf-8")
+        code, out, err = self.issue("No criteria.\n")
+        self.assertEqual(code, 0, out + err)
+
+    def test_a_session_issue_is_manual_so_it_needs_no_criteria(self):
+        self.catalog()
+        marked(self, "demo@7")
+        code, out, err = self.issue("No criteria.\n")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.created[-1]["labels"], ["manual"])
+
+    def test_the_revert_label_of_the_repo_is_refused(self):
+        self.catalog("label-revert=undo")
+        code, _, err = self.issue(self.GOOD, "--label", "undo")
+        self.assertEqual(code, 1)
+        self.assertIn("does not add the undo label", err)
+
+
 class ApiSessionTest(GitHubCase):
     def refused(self, fragment, *args):
         code, out, err = self.itm("api", *args)
@@ -179,6 +269,13 @@ class ApiSessionTest(GitHubCase):
                      ("repos/octo-org/demo/labels",)):
             code, out, err = self.itm("api", *args)
             self.assertEqual(code, 0, out + err)
+
+    def test_the_revert_label_of_the_repo_is_not_added_either(self):
+        (self.root / "catalog").mkdir()
+        (self.root / "catalog" / "autopilot.tsv").write_text("demo\tapprover\tpr\t1\tlabel-revert=undo\n",
+                                                             encoding="utf-8")
+        self.refused("does not add the revert label", "repos/octo-org/demo/issues/3/labels", "-X", "POST",
+                     "-f", "labels[]=undo")
 
     def test_no_write_adds_revert_even_outside_a_session(self):
         for method, path, extra in (
