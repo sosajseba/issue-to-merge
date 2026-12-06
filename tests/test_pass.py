@@ -54,7 +54,7 @@ if step.startswith("merged:"):
 elif step.startswith("needs:"):
     subprocess.run(itm + ["--needs-person", step.split(":", 1)[1]], check=True)
 elif step == "idle":
-    open(os.path.join(out, number + ".turn"), "w").close()
+    open(os.path.join(out, sys.argv[1] + ".turn"), "w").close()
 for _ in range(1200):
     time.sleep(0.1)
 '''
@@ -94,10 +94,10 @@ class FakeAdapter(agents.Adapter):
         return self.allowed
 
     def activity(self, session_id):
-        turns = sorted(self.out.glob("*.turn"))
-        if not turns:
+        turn = self.out / (session_id + ".turn")
+        if not turn.is_file():
             return False, time.time()
-        return True, turns[0].stat().st_mtime
+        return True, turn.stat().st_mtime
 
     def environment(self):
         return {"FAKE_OUT": str(self.out), "PYTHONPATH": SRC}
@@ -238,13 +238,23 @@ class LaunchTest(PassCase):
         self.assertIn("mode merge", prompt)
         self.assertNotIn("Issue 7", prompt, "the title, written by someone else, is not in the prompt")
 
-    def test_a_pass_that_dies_after_the_record_leaves_no_orphan(self):
+    def test_a_label_github_does_not_take_is_tried_again(self):
         self.issue(7)
         self.agent_does(7, "work")
         self.routes[("POST", "%s/issues/7/labels" % BASE)] = lambda r: (500, {"message": "boom"})
         self.run_pass()
         self.assertFalse((self.out / "7.count").exists(), "without in-progress the session is not opened")
+        self.assertFalse(rounds.record_file(self.root, "demo@7").exists())
         self.writable(7)
+        self.run_pass()
+        self.started(7)
+        self.assertEqual(self.labels(7), ["in-progress"])
+
+    def test_a_pass_that_died_after_the_record_leaves_no_orphan(self):
+        self.issue(7)
+        write(rounds.record_file(self.root, "demo@7"), json.dumps({
+            "repo": "%s/demo" % OWNER, "name": "demo@7", "number": 7, "kind": "issue", "session_id": "x",
+            "started": int(time.time()) - 60}))
         self.run_pass()
         self.assertIn("needs-person", self.labels(7))
         self.assertIn("did not start", self.comments[-1][1])
@@ -302,6 +312,17 @@ class BrakeTest(PassCase):
         self.run_pass()
         self.launched_nothing()
 
+    def test_a_clean_git_work_folder_launches(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        write(self.root / ".gitignore", "repos/\n.itm/\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Dev", "-c", "user.email=dev@example.invalid",
+                        "-c", "core.hooksPath=", "commit", "-q", "-m", "work folder"], check=True)
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.started(7)
+
     def test_a_work_folder_with_changes(self):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         self.issue(7)
@@ -332,6 +353,8 @@ class EndTest(PassCase):
         self.run_pass()
         self.finished(7)
         self.pull(12, merged=False)
+        self.run_pass()
+        self.assertEqual(self.labels(7), ["in-progress"], "checked again in the next pass")
         self.run_pass()
         self.assertEqual(self.labels(7), ["needs-person"])
         self.assertIn("is not merged", self.comments[-1][1])
@@ -372,7 +395,7 @@ class EndTest(PassCase):
         self.issue(7)
         self.agent_does(7, "idle")
         self.run_pass()
-        turn = self.out / "7.turn"
+        turn = self.out / (self.record(7)["session_id"] + ".turn")
         self.assertTrue(wait_for(turn.is_file))
         self.run_pass()
         self.assertIn("in-progress", self.labels(7), "quiet for less than the minutes: it keeps running")
@@ -478,16 +501,28 @@ class ResumeTest(PassCase):
     def test_two_fast_deaths_in_a_row_pause(self):
         self.issue(7)
         self.issue(8)
-        self.agent_does(7, "die")
-        self.agent_does(8, "die")
+        self.agent_does(7, "die", "work")
+        self.agent_does(8, "die", "work")
         self.run_pass()
         self.dead(7)
         self.dead(8)
-        # Past the hours cap: they are not resumed, they die for good.
-        for number in (7, 8):
-            self.edit_record(number, started=int(time.time()) - 3 * 3600, resumed=int(time.time()) - 10)
         self.run_pass()
         self.assertIn("two sessions in a row died", rounds.paused(self.root))
+        self.started(7, 1)
+        self.started(8, 1)
+        # The person resumes: the deaths before it do not count again. One
+        # more fast death does not pause it.
+        code, out, err = self.itm("autopilot", "resume")
+        self.assertEqual(code, 0, err)
+        self.catalog("demo\t%s\tmerge\t3\n" % APPROVER)
+        write(self.root / "itm.env", "ITM_AUTOPILOT_SESSIONS=3\n")
+        self.issue(9)
+        self.agent_does(9, "die", "work")
+        self.run_pass()
+        self.dead(9)
+        self.run_pass()
+        self.started(9, 1)
+        self.assertIsNone(rounds.paused(self.root))
 
     def test_one_fast_death_does_not_pause(self):
         self.issue(7)
@@ -496,6 +531,38 @@ class ResumeTest(PassCase):
         self.dead(7)
         self.run_pass()
         self.assertIsNone(rounds.paused(self.root))
+
+
+class FailureTest(PassCase):
+    def test_a_pass_that_cannot_go_on_says_why(self):
+        self.issue(7)
+        self.adapter.budget = mock.Mock(side_effect=ItmError("ITM_AUTOPILOT_WEEKLY_CAP is not a percentage"))
+        self.assertEqual(self.run_pass(), 1)
+        text, attention = rounds.doctor_line(self.root)
+        self.assertTrue(attention)
+        self.assertIn("not a percentage", text)
+
+    def test_stop_goes_on_after_a_session_it_cannot_cut(self):
+        self.issue(7)
+        self.issue(8)
+        self.agent_does(7, "work")
+        self.agent_does(8, "work")
+        self.run_pass()
+        self.started(7)
+        self.started(8)
+        real = launchers.close
+        calls = []
+
+        def close(session, grace=launchers.GRACE):
+            calls.append(session["name"])
+            if len(calls) == 1:
+                raise ItmError("could not be cut")
+            return real(session, grace)
+        with mock.patch.object(launchers, "close", close), \
+                contextlib.redirect_stderr(io.StringIO()):
+            cut = rounds.stop(self.root)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(cut), 1)
 
 
 class OrphanTest(PassCase):
@@ -661,10 +728,6 @@ class MergeModeTest(PassCase):
         self.assertEqual(self.gh_server.requests, [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ClaudeActivityTest(unittest.TestCase):
     """The activity of a Claude Code session, from its transcript."""
 
@@ -698,3 +761,7 @@ class ClaudeActivityTest(unittest.TestCase):
         self.lines({"type": "assistant", "message": {"stop_reason": "tool_use"}},
                    {"type": "user", "message": {"role": "user"}})
         self.assertFalse(agents.ClaudeCode().activity(self.session)[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -16,7 +16,8 @@ A pass, in order, holding the lock of the autopilot (two passes never overlap):
 
 1. Each session it launched. One that ran `itm autopilot finish --merged`
    is checked on GitHub (the pull request merged into the default branch,
-   the issue closed) and closed: in-progress is removed (and revert, on a
+   the issue closed; a check that fails is tried again in the next pass,
+   since GitHub may close the issue a moment later) and closed: in-progress is removed (and revert, on a
    revert). It becomes needs-person, with the reason in a comment, when it
    ran `finish --needs-person`, when the merge it claimed is not one, when
    it ended its turn without `finish` and stayed quiet ITM_AUTOPILOT_QUIET
@@ -28,6 +29,7 @@ A pass, in order, holding the lock of the autopilot (two passes never overlap):
    on-hold nor needs-person, and the autopilot is not paused; the second
    time it is needs-person. Two sessions in a row that die in under two
    minutes pause the autopilot: something is broken (the agent, its login).
+   After `itm autopilot resume`, only the deaths that come later count.
 2. An in-progress label without a session recorded becomes needs-person
    (an issue already closed only loses the label): nobody would release it.
 3. It does not launch when paused, with ITM_AUTOPILOT_SESSIONS running, with
@@ -38,14 +40,18 @@ A pass, in order, holding the lock of the autopilot (two passes never overlap):
 4. It launches the candidates of each repo (`itm autopilot status`), up to
    the sessions of the repo and the free ones in total. For each one, in this
    order: the session is recorded, the issue gets in-progress, and the
-   session is opened. A pass that dies midway leaves a record without a
-   process, which the next pass closes as needs-person; never an
+   session is opened. If GitHub does not take the label, the record goes
+   and the next pass tries again. A pass that dies midway leaves a record
+   without a process, which the next pass closes as needs-person; never an
    in-progress without a record.
 
 Mode pr: the session stops with the pull request green, with
 `finish --needs-person` and the link in the reason (`itm merge` refuses
 to run in one of its sessions). Mode merge: it merges with `itm merge`, with
 all its controls, and finishes with `--merged`.
+
+A pass that cannot go on (a record or a setting it cannot read) stops, says
+why in last-pass.json for `itm doctor`, and exits with 1.
 
 --dry-run says what it would close, resume and launch, and changes nothing:
 no write request to GitHub, no label, no launch, no local state.
@@ -99,6 +105,18 @@ def history_file(root):
 
 def launches_file(root):
     return state_dir(root) / "launches.jsonl"
+
+
+def resumed_file(root):
+    return state_dir(root) / "resumed-at"
+
+
+def resumed_at(root):
+    """When the person last ran `itm autopilot resume` (0 if never)."""
+    try:
+        return float(resumed_file(root).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 0
 
 
 def last_pass_file(root):
@@ -279,7 +297,7 @@ class Pass:
             except (ItmError, OSError, NotImplementedError) as error:
                 warn("the cost of %s could not be read: %s" % (record["name"], error))
         _append(history_file(self.root), {
-            "at": int(now()), "repo": record["repo"], "number": record["number"], "kind": record.get("kind"),
+            "at": round(now(), 3), "repo": record["repo"], "number": record["number"], "kind": record.get("kind"),
             "title": record.get("title"), "end": end, "reason": reason, "pr": record.get("pr"),
             "minutes": int(max(0, now() - started) // 60), "fast_death": bool(fast),
             "agent": record.get("agent"), "model": record.get("model"), "session_id": record.get("session_id"),
@@ -308,6 +326,12 @@ class Pass:
             # A revert is checked the same way: its pull request merged into
             # the default branch, and the reverted one (its number) closed.
             end, reason, pr = finish.verify(self.gh, repo.owner, repo.repo, record["number"], ended)
+            if end != finish.MERGED and ended.get("end") == finish.MERGED and not record.get("verify_again"):
+                # GitHub may close the issue of a merged pull request a moment
+                # later: one more pass before it is taken as not merged.
+                record["verify_again"] = True
+                self.save(record)
+                return ("running",)
             if alive:
                 self.cut(session)
             return "close", end, reason, pr, False
@@ -421,8 +445,12 @@ class Pass:
         info("resumed: %s#%d (%s)" % (repo.repo, record["number"], reason))
 
     def cascade(self):
-        """Two sessions in a row that died in under two minutes: pause."""
-        last = _rows(history_file(self.root))[-2:]
+        """Two sessions in a row that died in under two minutes: pause. Only
+        the rows since the last `itm autopilot resume` count: the deaths
+        that paused it once do not pause it again."""
+        since = resumed_at(self.root)
+        last = [row for row in _rows(history_file(self.root))
+                if isinstance(row.get("at"), (int, float)) and row["at"] >= since][-2:]
         if len(last) == 2 and all(row.get("fast_death") for row in last) and not paused(self.root):
             reason = ("two sessions in a row died in under two minutes (%s#%s and %s#%s)"
                       % (last[0].get("repo"), last[0].get("number"), last[1].get("repo"), last[1].get("number")))
@@ -448,7 +476,7 @@ class Pass:
                             self.close(record, finish.NEEDS_PERSON, record["launch_error"], None, False)
                 else:
                     self.close(record, *decision[1:])
-                if not self.dry_run:
+                if not self.dry_run and decision[0] != "running":
                     self.cascade()
             except (ItmError, OSError) as error:
                 warn("%s could not be closed; the next pass tries again: %s" % (name, error))
@@ -533,7 +561,17 @@ class Pass:
             pass
         _write_json(record_file(self.root, name), record)
         _append(launches_file(self.root), {"at": stamp, "name": name})
-        set_labels(self.gh, repo, number, add=[repo.label("in-progress")])
+        try:
+            set_labels(self.gh, repo, number, add=[repo.label("in-progress")])
+        except ItmError:
+            # Nothing was opened: the record goes, and the next pass takes
+            # the issue again. If GitHub did add the label, the next pass
+            # finds in-progress without a session and asks the person.
+            try:
+                record_file(self.root, name).unlink()
+            except OSError:
+                pass
+            raise
         try:
             self.open(record, prompt(repo, candidate.kind, number))
         except ItmError as error:
@@ -607,13 +645,20 @@ class Pass:
         return found
 
     def run(self):
-        self.watch()
-        for repo in self.current.repos:
-            try:
-                self.orphans(repo)
-            except ItmError as error:
-                warn("the %s of %s could not be checked: %s" % (repo.label("in-progress"), repo.full_name, error))
-        blocked = self.launch_all()
+        code = 0
+        try:
+            self.watch()
+            for repo in self.current.repos:
+                try:
+                    self.orphans(repo)
+                except ItmError as error:
+                    warn("the %s of %s could not be checked: %s" % (repo.label("in-progress"), repo.full_name,
+                                                                    error))
+            blocked = self.launch_all()
+        except ItmError as error:
+            # Fails closed, and says why where itm doctor looks.
+            warn("the pass stopped: %s" % error)
+            blocked, code = "the pass stopped: %s" % error, 1
         if not self.dry_run:
             _write_json(last_pass_file(self.root), {
                 "at": int(now()), "running": sorted(self.running), "launched": self.launched,
@@ -621,7 +666,7 @@ class Pass:
                 "needs_person": self.needs_person()})
         else:
             info("dry run: nothing was changed")
-        return 0
+        return code
 
 
 def launched_today(root):
@@ -691,6 +736,7 @@ def execute_resume(args):
     if reason is None:
         info("The autopilot was not paused.")
         return 0
+    resumed_file(root).write_text("%.3f\n" % now(), encoding="utf-8")
     pause_file(root).unlink()
     info("The autopilot is running again (it was paused: %s)." % reason)
     return 0
@@ -710,7 +756,11 @@ def stop(root):
             continue
         record["stopped"] = True
         _write_json(record_file(root, name), record)
-        launchers.close(session)
+        try:
+            launchers.close(session)
+        except ItmError as error:
+            warn("%s could not be cut: %s" % (name, error))
+            continue
         cut.append(name)
     return cut
 
@@ -744,8 +794,13 @@ def publish_plan(gh, root, repo, number, body, marker=None):
     paths, blocks = candidates.zone_of(body, repo)
     post_comment(gh, root, repo, number, body)
     if paths:
-        record["zone"] = paths
-        _write_json(record_file(root, name), record)
+        # Under the lock of the pass, read again: a pass writes the record too.
+        with locks.take(root, "autopilot", kind="pass", what="itm autopilot plan", wait=600):
+            record = records(root).get(name)
+            if record is None:
+                raise ItmError("%s was closed meanwhile: the plan was published, its zone is not kept." % name)
+            record["zone"] = paths
+            _write_json(record_file(root, name), record)
         info("zone of the plan: %s (no other issue that touches it is launched while you run)" % ", ".join(paths))
     else:
         warn("the plan has no `## %s` with the paths it touches%s: without it, another issue of the same zone can "
@@ -791,15 +846,19 @@ def doctor_line(root):
         last = None
     if not last or not isinstance(last.get("at"), (int, float)):
         parts.append("no pass has run yet")
-        return "autopilot: %s" % "; ".join(parts), attention
-    running = last.get("running") or []
+        return "autopilot: %s" % "; ".join(parts), True
+    running = last.get("running") if isinstance(last.get("running"), list) else []
     parts.append("%d session%s running" % (len(running), "" if len(running) == 1 else "s"))
     waiting = last.get("needs_person")
-    if waiting:
+    if isinstance(waiting, list) and waiting:
+        waiting = [str(item) for item in waiting]
         parts.append("%d %s (%s)" % (len(waiting), "needing a person", ", ".join(waiting)))
         attention = True
     minutes = max(0, int((now() - last["at"]) // 60))
     parts.append("last pass %d min ago" % minutes)
+    if last.get("blocked") and str(last["blocked"]).startswith("the pass stopped"):
+        parts.append(str(last["blocked"]))
+        attention = True
     if minutes > STALE_MINUTES and not reason:
         parts.append("the passes are not running")
         attention = True
