@@ -136,6 +136,7 @@ the local and remote branches. If it is dirty, nothing is touched.
 - **Merge someone else's pull request, or an own one without `itm merge`.**
   The own one is merged by `itm merge`, with its controls
   ([development](development.md), "The merge"); the ones it refuses
-  (`.github/`, infrastructure, permissions, secrets), by the person on GitHub.
+  (`.github/`, infrastructure, permissions, secrets, reserved paths), by the
+  person on GitHub.
 - **Push to the default branch** or rewrite its history.
 - **Delete a branch that is not merged** without confirmation.
