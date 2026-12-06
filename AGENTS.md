@@ -118,7 +118,9 @@ PYTHONPATH=src python -m unittest discover -s tests -t . -v
 ## Releases
 
 - The version lives in `src/issue_to_merge/__init__.py` and changes through a
-  pull request like any other change.
+  pull request like any other change: the last one before the release, not a
+  pull request of its own. Every pull request runs the six jobs of the CI, and
+  one that only changes the number adds nothing.
 - A release is published on GitHub with the tag `v<version>`;
   `.github/workflows/publish.yml` builds it and publishes it on PyPI. A tag
   that is not the version of the package is refused.
