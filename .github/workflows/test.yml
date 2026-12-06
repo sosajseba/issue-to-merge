@@ -1,5 +1,7 @@
-# Tests on every pull request and on main: the unit tests, then the package
-# installed as a user would install it, with its two commands.
+# Tests on every pull request: the unit tests, then the package installed as
+# a user would install it, with its two commands. Not again on the push to
+# main: the rule of main requires the branch to be up to date, so a merge puts
+# there the tree its pull request already tested.
 #
 # Only GitHub-hosted runners. This repository is public: a pull request from a
 # fork runs its own code, and on a self-hosted runner that code would run on
@@ -8,8 +10,6 @@ name: test
 
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
