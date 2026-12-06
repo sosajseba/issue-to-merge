@@ -3,13 +3,16 @@ and one test per control that breaks it and shows the refusal (nothing is
 merged). Also the reading of workflow path filters, the documentation-only
 exemption, and the commit itm push recorded in a real clone."""
 import os
+import shutil
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from issue_to_merge.base import ItmError
 from issue_to_merge.commands import merge
-from issue_to_merge.commands.merge import path_pattern, pr_filters, reserved_paths
+from issue_to_merge.commands.merge import load_reserved, path_pattern, pr_filters, reserved_paths
 
 from .fakegithub import BASE, HEAD, MAIN_SHA, ME, OWNER, REPO, GitHubCase
 from .gitfixtures import needs_git
@@ -39,6 +42,102 @@ class PathsTest(unittest.TestCase):
     def test_the_previous_path_of_a_rename_counts(self):
         found = reserved_paths([{"filename": "notes/readme.txt", "previous_filename": ".github/CODEOWNERS"}])
         self.assertEqual([p for p, _ in found], [".github/CODEOWNERS"])
+
+
+class ReservedCatalogTest(unittest.TestCase):
+    """catalog/reserved.tsv: the paths a work folder reserves per repo."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="itm-reserved-"))
+        self.addCleanup(shutil.rmtree, str(self.tmp), ignore_errors=True)
+
+    def catalog(self, *lines):
+        write(self.tmp / "catalog" / "reserved.tsv", "".join(line + "\n" for line in lines))
+
+    def stopped(self, names, *paths):
+        extra = load_reserved(self.tmp, names)
+        return [p for p, _ in reserved_paths([{"filename": p} for p in paths], extra)]
+
+    def test_without_the_file_nothing_more_is_reserved(self):
+        self.assertEqual(load_reserved(self.tmp, [REPO]), [])
+
+    def test_the_paths_of_the_repo_and_only_of_it(self):
+        self.catalog("# repo\tpattern\treason", "", "demo\tsrc/gate.py\tthe gate", "other\tsrc/app.py\tthe app")
+        self.assertEqual(self.stopped([REPO], "src/gate.py", "src/app.py"), ["src/gate.py"])
+        self.assertEqual(self.stopped(["other"], "src/gate.py", "src/app.py"), ["src/app.py"])
+        self.assertEqual(self.stopped(["third"], "src/gate.py", "src/app.py"), [])
+
+    def test_patterns_from_the_root_with_case_ignored(self):
+        self.catalog("Demo\tsrc/*.py\tcode", "demo\t**/gate/**\tgates", "demo\ttools\ttools")
+        paths = ["SRC/App.py", "a/b/gate/x.txt", "tools/deep/run.sh", "lib/src/app.py", "gate.txt", "my-tools/x",
+                 "docs/tools.txt"]
+        self.assertEqual(self.stopped([REPO], *paths), paths[:3])
+
+    def test_everything_under_a_folder_reserves_the_folder_too(self):
+        # A submodule is listed by its folder.
+        self.catalog("demo\tvendor/gate/**\tthe gate")
+        self.assertEqual(self.stopped([REPO], "vendor/gate", "vendor/gate/a.py", "vendor/gates"),
+                         ["vendor/gate", "vendor/gate/a.py"])
+
+    def test_a_catalog_folder_that_is_a_file(self):
+        write(self.tmp / "catalog", "")
+        with self.assertRaisesRegex(ItmError, "cannot be read"):
+            load_reserved(self.tmp, [REPO])
+
+    def test_a_link_that_points_nowhere(self):
+        for link in ("catalog/reserved.tsv", "catalog"):
+            root = self.tmp / link.replace("/", "-")
+            (root / link).parent.mkdir(parents=True)
+            try:
+                os.symlink(str(self.tmp / "missing"), str(root / link))
+            except (OSError, NotImplementedError):
+                self.skipTest("this system does not create symbolic links")
+            with self.assertRaisesRegex(ItmError, "cannot be read", msg=link):
+                load_reserved(root, [REPO])
+
+    def test_a_catalog_that_cannot_be_looked_at(self):
+        with mock.patch("os.lstat", side_effect=PermissionError("denied")):
+            with self.assertRaisesRegex(ItmError, "cannot be read"):
+                load_reserved(self.tmp, [REPO])
+
+    def test_the_previous_path_of_a_rename_counts(self):
+        self.catalog("demo\tsrc/gate.py\tthe gate")
+        found = reserved_paths([{"filename": "src/other.py", "previous_filename": "src/gate.py"}],
+                               load_reserved(self.tmp, [REPO]))
+        self.assertEqual(found, [("src/gate.py", "a path reserved in catalog/reserved.tsv (the gate)")])
+
+    def test_a_byte_order_mark_is_not_part_of_the_first_line(self):
+        self.catalog("\ufeff# comment", "demo\tgate.py\tthe gate")
+        self.assertEqual(self.stopped([REPO], "gate.py"), ["gate.py"])
+
+    def test_a_malformed_row_of_the_repo_fails(self):
+        for row in ("demo", "demo\tsrc/x", "demo\tsrc/x\t", "demo\t\treason", "demo\tsrc/x\treason\textra",
+                    "demo\t!src/x\treason", "demo\tsrc/[ab]\treason", "demo\tsrc\\x\treason",
+                    "demo\t/src/x\treason", "demo\tsrc/\treason", "demo\t./src\treason",
+                    "demo\tsrc/../x\treason", "demo\tsrc//x\treason", "demo\tsrc/*.jsx?\treason",
+                    "demo\t\"src/x\"\treason", "demo\t'src/x'\treason"):
+            self.catalog("# head", row)
+            with self.assertRaisesRegex(ItmError, "catalog/reserved.tsv:2", msg=repr(row)):
+                load_reserved(self.tmp, [REPO])
+            self.assertEqual(load_reserved(self.tmp, ["other"]), [], repr(row))
+
+    def test_a_row_whose_repo_cannot_be_told_fails_for_every_repo(self):
+        for row in ("demo src/x reason", "demo,src/x,reason", "octo-org/demo\tsrc/x\treason", "\tsrc/x\treason",
+                    "..\tsrc/x\treason", "demo.git\tsrc/x\treason"):
+            self.catalog(row)
+            with self.assertRaisesRegex(ItmError, "catalog/reserved.tsv:1", msg=repr(row)):
+                load_reserved(self.tmp, ["other"])
+
+    def test_a_file_that_cannot_be_read(self):
+        (self.tmp / "catalog" / "reserved.tsv").mkdir(parents=True)
+        with self.assertRaisesRegex(ItmError, "cannot be read"):
+            load_reserved(self.tmp, [REPO])
+
+    def test_a_file_that_is_not_utf8(self):
+        write(self.tmp / "catalog" / "reserved.tsv", "")
+        (self.tmp / "catalog" / "reserved.tsv").write_bytes(b"demo\tgate\t\xff\n")
+        with self.assertRaisesRegex(ItmError, "cannot be read"):
+            load_reserved(self.tmp, [REPO])
 
 
 class FiltersTest(unittest.TestCase):
@@ -103,10 +202,14 @@ class MergeCase(GitHubCase):
 
         r[("PUT", BASE + "/pulls/5/merge")] = put
         self.lines = []
+        self.merge_options = {}
+
+    def reserve(self, *lines):
+        write(self.tmp / "work" / "catalog" / "reserved.tsv", "".join(line + "\n" for line in lines))
 
     def merge(self, pushed=HEAD, dry_run=False):
-        return merge.merge(self.gh_server.client(), OWNER, REPO, "5", pushed, dry_run=dry_run,
-                           sleep=lambda s: None, out=self.lines.append)
+        return merge.merge(self.gh_server.client(), OWNER, REPO, "5", pushed, self.tmp / "work", dry_run=dry_run,
+                           sleep=lambda s: None, out=self.lines.append, **self.merge_options)
 
     def refused(self, fragment, pushed=HEAD):
         with self.assertRaisesRegex(ItmError, "Not merged"):
@@ -172,6 +275,35 @@ class MergeTest(MergeCase):
         self.files.append({"filename": ".github/workflows/test.yml"})
         self.pr["changed_files"] = 2
         self.refused("it touches the CI or the GitHub configuration")
+
+    def test_a_path_the_work_folder_reserves(self):
+        self.reserve("demo\tsrc/app.py\tthe code of the controls")
+        self.refused("it touches a path reserved in catalog/reserved.tsv (the code of the controls): src/app.py. "
+                     "The person merges")
+
+    def test_the_same_path_reserved_in_another_repo(self):
+        self.reserve("other\tsrc/app.py\tthe code of the controls")
+        self.merge()
+
+    def test_the_previous_path_of_a_renamed_file(self):
+        self.reserve("demo\tsrc/gate.py\tthe gate")
+        self.files = [{"filename": "src/app.py", "previous_filename": "src/gate.py", "status": "renamed"}]
+        self.refused("src/gate.py")
+
+    def test_the_name_github_gives_a_renamed_repo(self):
+        self.repo["full_name"] = "%s/new-name" % OWNER
+        self.pr["head"]["repo"] = {"full_name": "%s/new-name" % OWNER}
+        self.reserve("new-name\tsrc/app.py\tthe app")
+        self.refused("reserved in catalog/reserved.tsv")
+
+    def test_the_name_of_the_folder_of_the_clone(self):
+        self.merge_options["clone"] = "my-folder"
+        self.reserve("my-folder\tsrc/app.py\tthe app")
+        self.refused("reserved in catalog/reserved.tsv")
+
+    def test_a_malformed_reserved_row(self):
+        self.reserve("demo\tsrc/app.py")
+        self.refused("catalog/reserved.tsv:1: three columns")
 
     def test_a_red_run(self):
         self.runs[0]["conclusion"] = "failure"
@@ -328,6 +460,30 @@ class MergeCommandTest(MergeCase):
         self.assertEqual(code, 1)
         self.assertIn("no push of fix/5-thing recorded", out)
         self.assertIn("Not merged", err)
+        self.assertEqual(self.gh_server.sent("PUT"), [])
+
+    def test_the_catalog_of_the_work_folder_reserves_a_path(self):
+        self.record(HEAD)
+        write(self.root / "catalog" / "reserved.tsv", "%s\tsrc/app.py\tthe app\n" % REPO)
+        code, out, _ = self.itm("merge", REPO, "5")
+        self.assertEqual(code, 1)
+        self.assertIn("a path reserved in catalog/reserved.tsv (the app): src/app.py", out)
+        self.assertEqual(self.gh_server.sent("PUT"), [])
+
+    def test_a_clone_in_a_folder_with_another_name_and_its_worktree(self):
+        folder = self.root / "repos" / "my-folder"
+        self.clone.rename(folder)
+        self.clone = folder
+        self.record(HEAD)
+        for args in (["config", "user.name", "Dev Example"], ["config", "user.email", "dev@example.invalid"],
+                     ["commit", "-q", "--allow-empty", "-m", "start"],
+                     ["worktree", "add", "-q", "-b", "fix/7-x", str(self.root / "repos" / ".wt" / "my-folder-7")]):
+            subprocess.run(["git", "-C", str(folder)] + args, check=True)
+        write(self.root / "catalog" / "reserved.tsv", "my-folder\tsrc/app.py\tthe app\n")
+        for name in ("my-folder", "my-folder@7"):
+            code, out, _ = self.itm("merge", name, "5")
+            self.assertEqual(code, 1, name)
+            self.assertIn("reserved in catalog/reserved.tsv", out, name)
         self.assertEqual(self.gh_server.sent("PUT"), [])
 
     def test_a_repo_that_is_not_in_the_work_folder(self):
