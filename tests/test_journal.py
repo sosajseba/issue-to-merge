@@ -313,11 +313,10 @@ class PushTest(JournalCase):
 
     def test_a_lock_held_by_a_live_process_makes_it_wait_and_give_up(self):
         self.make_journal(remote=False)
-        lock = locks.path(self.root, jr.LOCK_NAME, jr.LOCK_KIND)
-        write(lock, "process %d, since 2026-01-01 00:00:00" % os.getpid())
         write(self.journal / "requests" / "a.md", "a\n")
-        self.assertFails(self.itm("journal", "commit", "requests/a.md", "-m", "a", "--wait", "1"),
-                         "a commit or push of the journal is running")
+        with locks.take(self.root, jr.LOCK_NAME, jr.LOCK_KIND):
+            result = self.itm("journal", "commit", "requests/a.md", "-m", "a", "--wait", "1")
+        self.assertFails(result, "a commit or push of the journal is running")
         self.assertFalse(jr.has_commits(self.journal) and "requests/a.md" in self.files_of("HEAD"))
 
 
