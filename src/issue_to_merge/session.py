@@ -8,6 +8,12 @@ repo; itm issue always adds the manual label, so that the autopilot does not
 feed itself; itm api does not create or reopen issues and does not touch
 labels.
 
+The mark also signs what the session does: itm commit adds the trailer
+Autopilot-Session: <repo>@<n> to every commit message (the identity stays the
+person's), and itm push --pr puts at the foot of the pull request body who
+opened it and the same trailer. That tells a change that went from issue to
+merge without a person apart from one a person directed.
+
 A variable that is set but is not <repo>@<n> is still a session, one that owns
 no repo: it fails closed.
 """
@@ -17,6 +23,7 @@ from .base import ItmError
 from .repos import WORKTREE_NAME_RE
 
 MARKER = "ITM_AUTOPILOT_SESSION"
+TRAILER = "Autopilot-Session"
 
 
 def current():
@@ -37,3 +44,27 @@ def require_repo(name, command):
         raise ItmError("%s is %r, which is not <repo>@<n>: %s does not run." % (MARKER, mark, command))
     if (name or "").split("@", 1)[0] != own.group("repo"):
         raise ItmError("This autopilot session is of %s: %s does not run on %s." % (mark, command, name))
+
+
+def trailer():
+    """The attribution trailer of a commit, or "" outside a session."""
+    mark = current()
+    return "%s: %s" % (TRAILER, mark) if mark else ""
+
+
+def pr_footer():
+    """The footer of the body of a pull request opened by a session, or ""."""
+    mark = current()
+    if not mark:
+        return ""
+    return ("Opened by the autopilot session `%s`: the plan was approved by whoever opened the issue, not by a "
+            "person in the session.\n\n%s" % (mark, trailer()))
+
+
+def mark_body(body):
+    """The body of a pull request with the footer of the session, if it runs
+    in one; as it came otherwise."""
+    footer = pr_footer()
+    if not footer:
+        return body
+    return (body or "").rstrip() + "\n\n---\n" + footer + "\n"

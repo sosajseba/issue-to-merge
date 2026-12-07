@@ -41,7 +41,9 @@ agente y toda persona, cada vez.
   infraestructura los mergea una persona, igual que las rutas que reserves por
   repo en `catalog/reserved.tsv`. Un repo que figura en `catalog/mutations.tsv`
   pide además una corrida de `itm mutate`, con todas las mutaciones en rojo,
-  sobre el head.
+  sobre el head. Cada merge queda anotado, e `itm autopilot summary` dice si
+  lo que se mergeó sin una persona acertó: reversiones, bugs que causó,
+  vueltas de CI, tiempo hasta el merge.
 - **Custodia de credenciales.** El token de GitHub vive en el almacén del
   sistema operativo (Administrador de credenciales de Windows, el Llavero de
   macOS, `systemd-creds` en Linux) y se lee dentro del proceso de la herramienta. Ningún comando lo
@@ -61,7 +63,8 @@ agente y toda persona, cada vez.
 - **Un autopiloto.** `itm autopilot` toma los issues que aprobás y corre una
   sesión de un agente por issue, hasta un pull request en verde o hasta el
   merge, detrás de los mismos controles, con pausa y corte y los lanzadores y
-  programadores de los tres sistemas. Ver
+  programadores de los tres sistemas. Sus commits y pull requests llevan el
+  trailer `Autopilot-Session: <repo>@<n>`, así los distinguís de los tuyos. Ver
   [docs/autopilot.es.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.es.md).
 
 Anda con cualquier agente que lea `AGENTS.md`: Claude Code, Codex, Cursor,

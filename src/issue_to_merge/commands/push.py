@@ -40,6 +40,11 @@ refuses, with or without --pr, and the dry run says so.
 After a push, the pushed commit stays in the git configuration of the branch
 (branch.<name>.itmpushed): itm merge only merges a pull request whose head is
 that commit.
+
+In an autopilot session (ITM_AUTOPILOT_SESSION), the body of the pull request
+gets at its foot who opened it (the session <repo>@<n>) and the trailer
+Autopilot-Session, as its commits do; the dry run says so. The policy checks
+the body with the footer. Outside those sessions, the body goes as it came.
 """
 import re
 import sys
@@ -154,7 +159,7 @@ def _pr_text(args):
         raise ItmError("The pull request needs --title.")
     if not (args.body or args.body_file):
         raise ItmError("The pull request needs --body or --body-file.")
-    return args.title, _body(args)
+    return args.title, session.mark_body(_body(args))
 
 
 def _body(args):
@@ -193,6 +198,8 @@ def dry_run(root, repo, branch, base, args, name):
         check_pr_text(root, title, body)
         check_closings(body)
         info("policy: the title and the body have no findings")
+        if args.pr and session.current():
+            info("attribution: the body carries at its foot the autopilot session %s" % session.current())
     if args.pr:
         check_github_remote(repo, name)
     remote = "refs/remotes/origin/" + branch

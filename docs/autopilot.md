@@ -116,6 +116,13 @@ wrapper, never run by hand) that sets the session marker
 `ITM_AUTOPILOT_SESSION=<repo>@<n>` and starts the agent with an argument list,
 without a shell.
 
+The marker also signs what the session does: `itm commit` adds the trailer
+`Autopilot-Session: <repo>@<n>` to each commit (the author stays the person
+of `.itm/config.env`) and `itm push --pr` puts at the foot of the pull request
+body who opened it and the same trailer. `git log
+--format='%(trailers:key=Autopilot-Session,valueonly)'` lists them. Outside a
+session, nothing is added.
+
 | Launcher | Systems | You see and write to the session with |
 | --- | --- | --- |
 | `tmux` (the default where installed) | Linux, macOS | `tmux attach -t itm-autopilot`, one window per session |
@@ -158,8 +165,31 @@ Two passes never overlap: a pass takes the lock of the autopilot or ends.
   agent reached. A session that passes `ITM_AUTOPILOT_HOURS` is cut and its
   issue becomes `needs-person`.
 - `itm autopilot status` (what would be taken), `itm autopilot summary
-  [--days N]` (what it did, what stopped it and the cost) and the autopilot
-  line of `itm doctor`, which reads the last pass without the network.
+  [--days N] [--quality]` (what it did, what stopped it, the cost, and
+  whether what was merged got it right) and the autopilot line of
+  `itm doctor`, which reads the last pass without the network.
+
+### Whether the merges got it right
+
+To decide with data what `itm merge` may merge on its own, `itm autopilot
+summary` ends with the quality of what the autopilot merged alone and of
+everything `itm merge` merged:
+
+- `itm merge` records every merge in `.itm/merges.jsonl`: the CI rounds (the
+  distinct heads of the branch that ran the pull request CI), the hours from
+  the pull request opened to the merge, the version it ran with and the
+  autopilot session, if any.
+- Each session keeps the version it ran with and, merged, the hours from the
+  issue to the merge, in its history row.
+- The version is the package version and, when the work folder is a git
+  repository, its commit (`0.3.0+1a2b3c4d5e6f`): with more than one in the
+  period, the quality is also shown per version, to compare before and after
+  a change of rules.
+- Reverted pull requests come from the history without the network (a revert
+  session). With `--quality`, the summary also reads GitHub, GET only and once
+  per pull request: the revert label or a merged pull request titled
+  "Revert" that names it marks it reverted, and an issue with the `bug`
+  label, opened after the merge, that names it counts as a bug it caused.
 
 The state is in `.itm/autopilot/`: `sessions/<repo>-<n>/`, `history.jsonl`,
 `launches.jsonl`, `pause` and `last-pass.json`, among other files of its own.

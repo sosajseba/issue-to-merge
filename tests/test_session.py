@@ -1,5 +1,7 @@
 """The mark of an autopilot session (ITM_AUTOPILOT_SESSION): one test per
 refusal, each of which fails without its check."""
+import io
+import json
 import os
 import unittest
 from unittest import mock
@@ -7,8 +9,12 @@ from unittest import mock
 from issue_to_merge import session
 
 from .fakegithub import BASE, GitHubCase
+from issue_to_merge.github import GitHub
+
 from .gitfixtures import needs_git
+from .helpers import write
 from .test_circuit import CircuitCase
+from .test_github import FakeServer
 
 REFUSED = "This autopilot session is of other@7"
 
@@ -78,6 +84,79 @@ class CircuitSessionTest(CircuitCase):
                 self.assertFails(self.itm("branch", "demo", "--branch", "feature/x", "--task", "t", "--offline"),
                                  "which is not <repo>@<n>")
         self.assertEqual(self.branch(self.repo), "main")
+
+
+@needs_git
+class AttributionTest(CircuitCase):
+    """A session signs its commits and pull requests (Autopilot-Session); a
+    manual session does not."""
+
+    def message(self):
+        return self.git("-C", self.repo, "log", "-1", "--format=%B").stdout.strip()
+
+    def author(self, ref="HEAD"):
+        return self.git("-C", self.repo, "log", "-1", "--format=%an <%ae>", ref).stdout.strip()
+
+    def test_a_commit_of_a_session_carries_the_trailer_with_the_same_identity(self):
+        self.work_branch()
+        self.assertAccepted(self.commit_file(self.repo, "a.txt", "a", "feat: a"))
+        marked(self, "demo@5")
+        write(self.repo / "b.txt", "b\n")
+        self.assertOk(self.itm("commit", "demo", "--stage-all", "-m", "feat: b", "-m", "The body."))
+        self.assertEqual(self.message(), "feat: b\n\nThe body.\n\nAutopilot-Session: demo@5")
+        self.assertEqual(self.author(), self.author("HEAD~1"))
+
+    def test_with_a_file_or_the_standard_input_too(self):
+        self.work_branch()
+        marked(self, "demo@5")
+        write(self.repo / "a.txt", "a\n")
+        write(self.root / "message.txt", "feat: a\n")
+        self.assertOk(self.itm("commit", "demo", "--stage-all", "-F", str(self.root / "message.txt")))
+        trailers = "--format=%(trailers:key=Autopilot-Session,valueonly)"
+        self.assertEqual(self.git("-C", self.repo, "log", "-1", trailers).stdout.strip(), "demo@5")
+        stdin = mock.Mock()
+        stdin.buffer = io.BytesIO(b"feat: b\n")
+        write(self.repo / "b.txt", "b\n")
+        self.assertOk(self.itm("commit", "demo", "--stage-all", "-F", "-", stdin=stdin))
+        self.assertEqual(self.git("-C", self.repo, "log", "-1", trailers).stdout.strip(), "demo@5")
+
+    def test_a_manual_session_adds_nothing(self):
+        self.work_branch()
+        write(self.repo / "a.txt", "a\n")
+        self.assertOk(self.itm("commit", "demo", "--stage-all", "-m", "feat: a"))
+        self.assertEqual(self.message(), "feat: a")
+        self.assertEqual(session.trailer(), "")
+        self.assertEqual(session.mark_body("Closes #3"), "Closes #3")
+
+    def committed_branch(self):
+        self.work_branch()
+        self.assertAccepted(self.commit_file(self.repo, "a.txt", "a", "feat: a"))
+        self.git("-C", self.repo, "remote", "set-url", "origin", "https://github.com/octo-org/demo.git")
+        self.git("-C", self.repo, "remote", "set-url", "--push", "origin", self.remote)
+
+    def test_the_dry_run_says_it_only_in_a_session(self):
+        self.committed_branch()
+        args = ("push", "demo", "--pr", "--title", "Add a", "--body", "Closes #3", "--dry-run")
+        self.assertNotIn("attribution", self.assertOk(self.itm(*args)))
+        marked(self, "demo@3")
+        self.assertIn("attribution: the body carries at its foot the autopilot session demo@3",
+                      self.assertOk(self.itm(*args)))
+
+    def test_the_pull_request_of_a_session_carries_the_footer(self):
+        self.committed_branch()
+        api = FakeServer()
+        self.addCleanup(api.close)
+        api.routes["/repos/octo-org/demo/pulls"] = (
+            201, {"Content-Type": "application/json"},
+            json.dumps({"number": 5, "html_url": "https://github.com/octo-org/demo/pull/5"}).encode())
+        marked(self, "demo@3")
+        with mock.patch("issue_to_merge.github.client", return_value=GitHub("dummy-token", api=api.url(""))):
+            self.assertOk(self.itm("push", "demo", "--pr", "--title", "Add a", "--body", "Adds a.\n\nCloses #3\n"))
+        sent = [json.loads(body)["body"] for method, _, _, body in api.requests if method == "POST"]
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0].startswith("Adds a.\n\nCloses #3\n\n---\nOpened by the autopilot session `demo@3`"),
+                        sent[0])
+        self.assertTrue(sent[0].endswith("\n\nAutopilot-Session: demo@3\n"), sent[0])
 
 
 class MergeSessionTest(GitHubCase):

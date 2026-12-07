@@ -40,7 +40,9 @@ time.
   up to date. Changes to `.github/`, permissions, secrets or infrastructure are
   merged by a person, and so are the paths you reserve per repo in
   `catalog/reserved.tsv`. A repo listed in `catalog/mutations.tsv` also needs
-  an `itm mutate` run, every mutation red, on the head.
+  an `itm mutate` run, every mutation red, on the head. Every merge is
+  recorded, and `itm autopilot summary` tells whether what was merged without
+  a person got it right: reverts, bugs it caused, CI rounds, time to merge.
 - **Credential custody.** The GitHub token lives in the operating system
   store (Windows Credential Manager, the macOS Keychain, `systemd-creds` on
   Linux) and is read
@@ -61,7 +63,8 @@ time.
 - **An autopilot.** `itm autopilot` takes the issues you approve and runs one
   agent session per issue, up to a green pull request or up to the merge,
   behind the same controls, with a pause and a stop and the launchers and
-  schedulers of the three systems. See
+  schedulers of the three systems. Its commits and pull requests carry the
+  trailer `Autopilot-Session: <repo>@<n>`, so you can tell them from yours. See
   [docs/autopilot.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.md).
 
 It works with any agent that reads `AGENTS.md`: Claude Code, Codex, Cursor,
