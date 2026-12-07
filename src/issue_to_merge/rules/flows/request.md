@@ -100,6 +100,10 @@ wants to understand or evaluate.
 4. **Execution.** A `fix/<slug>` branch with `itm branch` and
    [the development flow](development.md), up to the merge: the confirmation in
    step 2 is the go-ahead. The pull request mentions the issue if there is one.
+5. **Retro, if it came from a merge.** If the diagnosis leads to a pull
+   request already merged, the request closes with the retro of why it got
+   through and the control that would have stopped it
+   ([improvements](improvements.md), "The retro of a defect that escaped").
 
 ### Requirement
 

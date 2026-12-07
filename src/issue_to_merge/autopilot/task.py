@@ -88,7 +88,10 @@ def render(item, repo, kind, comments, left):
     number = item["number"]
     if kind == "revert":
         lines += ["Revert the merged pull request #%d of %s. An approver added the label %s to it."
-                  % (number, repo.full_name, repo.label("revert")), ""]
+                  % (number, repo.full_name, repo.label("revert")), "",
+                  "The body of the revert pull request carries a `## Retro` section: what brought the "
+                  "defect, why the tests, the mutations and the verification did not stop it, and the "
+                  "control that would have (the rules, \"A revert\").", ""]
     else:
         lines += ["Issue #%d of %s." % (number, repo.full_name), ""]
         lines += [(item.get("body") or "").replace("\r", "").strip() or "(no body)", ""]

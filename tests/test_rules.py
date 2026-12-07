@@ -94,6 +94,20 @@ class RulesTest(unittest.TestCase):
             for old in ("`ws ", "./ws", "registro/", "flujos/", "catalogo/", "conocimiento/"):
                 self.assertNotIn(old, text, "%s: %s" % (rel, old))
 
+    def test_a_defect_that_escaped_to_a_merge_gets_a_retro(self):
+        improvements = read("flows/improvements.md")
+        self.assertIn("Five signals:", improvements)
+        self.assertIn("| **Defect that escaped to a merge** |", improvements)
+        self.assertIn("### The retro of a defect that escaped", improvements)
+        for part in ("**The origin pull request:**", "**Why it got through:**",
+                     "**The control that would have stopped it:**"):
+            self.assertIn(part, improvements)
+        self.assertIn("| escaped defect", improvements)
+        self.assertIn("**Retro, if it came from a merge.**", read("flows/request.md"))
+        revert = read("flows/autopilot.md").split("## A revert", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("`## Retro`", revert)
+        self.assertIn("five signals", read("AGENTS.md"))
+
     def test_package_data_covers_every_rule(self):
         with open(os.path.join(ROOT, "pyproject.toml"), encoding="utf-8") as handle:
             text = handle.read()
