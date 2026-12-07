@@ -131,8 +131,17 @@ only read. They are a guardrail, not a sandbox: the file rules cover the
 agent's file tools, not a `cat` through the shell, and the base rules forbid
 both. Run again on a folder that has them, it keeps your entries and only
 adds what is missing; `itm doctor` warns when one of its entries is gone. An
-agent without such settings is reported as unprotected: its manual sessions
-rely only on the hooks and on you.
+agent without such settings (or `ITM_AGENT=none`) is reported as unprotected:
+its manual sessions rely only on the hooks and on you.
+
+For your agent (Claude Code first; `ITM_AGENT` in `itm.env`, or `none`), `itm
+init` also installs two helper agents on a smaller model, with read-only tools:
+an **output reader** that reports each failing case of a saved test, `itm
+mutate` or CI output, and a **reviewer** that checks a diff or an analysis
+against the code without knowing your session's conclusion. And two skills,
+**request** and **development**, that point to the flows. What they return is
+verified by the main session before it states it. A helper you edit is kept;
+`itm doctor` lists what is installed.
 
 ## Commands
 

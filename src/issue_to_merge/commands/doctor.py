@@ -1,6 +1,7 @@
 """The state of the work folder: identity, tools, credentials, SSH, the
-permission settings of the agent, repos, worktrees, instances of the local
-environment, the autopilot, locks and the journal.
+permission settings of its agent, repos, worktrees, instances of the local
+environment, the autopilot, locks, the journal and the helper agents and
+skills of its agent.
 
   itm doctor              the full report
   itm doctor --summary    identity and only what needs attention
@@ -17,7 +18,7 @@ import os
 import platform
 import re
 
-from .. import agents, config, credstore, instances, locks, ssh
+from .. import agents, config, credstore, helpers, instances, locks, ssh
 from ..autopilot import rounds
 from .. import gitutil as git
 from ..base import ItmError
@@ -181,23 +182,24 @@ def check_worktrees(report, root, repos):
                 report.flag("repos/%s/%s is not a worktree of any repo: check it by hand." % (folder.name, sub.name))
 
 
-def check_agent_settings(report, root):
-    """The permission settings of a manual session, for each agent: missing,
-    unreadable, an entry of deny or ask that is not there, or a denied entry
-    that is also allowed. An agent without settings is unprotected: said, not
-    skipped."""
-    for name, cls in sorted(agents.ADAPTERS.items()):
-        adapter = cls()
-        path = adapter.manual_settings_path(root)
-        if path is None:
-            report.note("%s: the agent has no permission settings; its manual sessions are unprotected" % name)
-            continue
-        problems = adapter.manual_settings_problems(root)
-        if problems:
-            report.flag("%s: %s. itm init adds what is missing and keeps your entries" % (name, "; ".join(problems)))
-        else:
-            report.ok("%s: %s denies, asks and allows what issue-to-merge sets"
-                      % (name, os.path.relpath(str(path), str(root)).replace(os.sep, "/")))
+def check_agent_settings(report, root, cfg):
+    """The permission settings of a manual session of the work folder's agent
+    (ITM_AGENT): missing, unreadable, an entry of deny or ask that is not
+    there, or a denied entry that is also allowed. An agent without settings
+    is unprotected: said, not skipped."""
+    name = helpers.agent_name(cfg)
+    cls = agents.ADAPTERS.get(name) if name != "none" else None
+    adapter = cls() if cls is not None else None
+    path = adapter.manual_settings_path(root) if adapter is not None else None
+    if path is None:
+        report.note("%s: the agent has no permission settings; its manual sessions are unprotected" % name)
+        return
+    problems = adapter.manual_settings_problems(root)
+    if problems:
+        report.flag("%s: %s. itm init adds what is missing and keeps your entries" % (name, "; ".join(problems)))
+    else:
+        report.ok("%s: %s denies, asks and allows what issue-to-merge sets"
+                  % (name, os.path.relpath(str(path), str(root)).replace(os.sep, "/")))
 
 
 def check_instances(report, root):
@@ -239,6 +241,33 @@ def unpushed(report, path, label):
         report.note("%s: %d commit(s) not pushed, %d file(s) not committed" % (label, ahead, dirty))
     else:
         report.ok("%s up to date with its remote (as of the last fetch)" % label)
+
+
+HELPER_STATES = {
+    helpers.MISSING: "missing: itm init installs it",
+    helpers.OUTDATED: "from an older version: itm init updates it",
+}
+
+
+def check_helpers(report, root, cfg):
+    """What is installed of the helper agents and skills of the work folder's
+    agent. An agent without support is reported, not flagged: its session
+    does that work itself."""
+    try:
+        _, rows, reason = helpers.report(root, cfg)
+    except ItmError as error:
+        report.flag(str(error))
+        return
+    if reason:
+        report.note(reason)
+        return
+    for rel, current in rows:
+        if current == helpers.CURRENT:
+            report.ok("%s installed" % rel)
+        elif current == helpers.EDITED:
+            report.ok("%s installed, edited by you (itm init keeps it)" % rel)
+        else:
+            report.note("%s %s" % (rel, HELPER_STATES[current]))
 
 
 def pending_improvements(root):
@@ -330,7 +359,7 @@ def execute(args):
     report.section_end()
 
     report.section("Agent permissions (manual sessions)")
-    check_agent_settings(report, root)
+    check_agent_settings(report, root, cfg)
     report.section_end()
 
     report.section("Repos")
@@ -382,6 +411,10 @@ def execute(args):
                         % pending)
     else:
         report.note("there is no journal/: itm init creates it")
+    report.section_end()
+
+    report.section("Helper agents and skills (%s=%s)" % (helpers.AGENT_VARIABLE, helpers.agent_name(cfg)))
+    check_helpers(report, root, cfg)
     report.section_end()
 
     report.section("Sync")

@@ -84,6 +84,10 @@ class Adapter:
     name = ""
     denials = ()
     models = {}
+    # The helper agents and skills `itm init` installs for this agent
+    # (helpers.py): (its folder in the package's agent_files/, where it goes
+    # in the work folder). None: the agent has no support for them.
+    helpers = None
 
     def __init__(self, cfg=None):
         self.cfg = cfg
@@ -415,6 +419,7 @@ def _read_settings(path):
 
 class ClaudeCode(Adapter):
     name = "claude"
+    helpers = ("claude", ".claude")
     models = {"small": "haiku", "medium": "sonnet", "large": "opus"}
 
     def __init__(self, cfg=None, run=subprocess.run):

@@ -205,12 +205,20 @@ class InitSettingsTest(unittest.TestCase):
         class Bare(agents.Adapter):
             name = "bare"
 
+        write(os.path.join(self.folder, init.MARKER), "ITM_AGENT=bare\n")
         out = io.StringIO()
         with mock.patch.dict(agents.ADAPTERS, {"bare": Bare}), redirect_stdout(out):
             init.execute(mock.Mock(folder=self.folder))
-        self.assertIn("the agent bare has no permission settings: its manual sessions are unprotected",
+        self.assertIn("the agent bare (ITM_AGENT) has no permission settings: its manual sessions are unprotected",
                       out.getvalue())
-        self.assertTrue(os.path.isfile(self.settings))
+        self.assertFalse(os.path.exists(self.settings))
+
+    def test_no_agent_is_reported_unprotected(self):
+        write(os.path.join(self.folder, init.MARKER), "ITM_AGENT=none\n")
+        code, out, err = run_itm("init", self.folder)
+        self.assertEqual(code, 0, err)
+        self.assertIn("the agent none (ITM_AGENT) has no permission settings", out)
+        self.assertFalse(os.path.exists(self.settings))
 
 
 class DoctorSettingsTest(unittest.TestCase):
@@ -218,12 +226,13 @@ class DoctorSettingsTest(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, str(self.root), True)
         self.settings = self.root / ".claude" / "settings.json"
+        self.cfg = None
 
     def check(self):
         report = doctor.Report(False)
         out = io.StringIO()
         with redirect_stdout(out):
-            doctor.check_agent_settings(report, self.root)
+            doctor.check_agent_settings(report, self.root, self.cfg)
         return report.attention, out.getvalue()
 
     def edit(self, change):
@@ -272,7 +281,7 @@ class DoctorSettingsTest(unittest.TestCase):
         class Bare(agents.Adapter):
             name = "bare"
 
-        agents.ClaudeCode().write_manual_settings(self.root)
+        self.cfg = {"ITM_AGENT": "bare"}
         with mock.patch.dict(agents.ADAPTERS, {"bare": Bare}):
             attention, out = self.check()
         self.assertEqual(attention, 0)

@@ -131,8 +131,18 @@ leen. Son una baranda, no un encierro: las reglas de archivos cubren las
 herramientas de archivos del agente, no un `cat` por la terminal, y las reglas
 base prohíben las dos cosas. Si lo volvés a correr sobre una carpeta que ya los tiene, conserva tus
 entradas y solo agrega lo que falta; `itm doctor` avisa cuando falta una de sus
-entradas. Un agente sin esos permisos se informa como desprotegido: sus
-sesiones manuales dependen solo de los hooks y de vos.
+entradas. Un agente sin esos permisos (o `ITM_AGENT=none`) se informa como
+desprotegido: sus sesiones manuales dependen solo de los hooks y de vos.
+
+Para tu agente (primero Claude Code; `ITM_AGENT` en `itm.env`, o `none`), `itm
+init` instala además dos agentes auxiliares en un modelo más chico, con
+herramientas de solo lectura: un **lector de salidas** que informa cada caso
+que falló de una salida guardada de tests, de `itm mutate` o del CI, y un
+**revisor** que contrasta un diff o un análisis con el código sin conocer la
+conclusión de tu sesión. Y dos skills, **request** y **development**, que
+apuntan a los flujos. Lo que devuelven lo verifica la sesión principal antes
+de afirmarlo. Un auxiliar que editás se conserva; `itm doctor` lista lo
+instalado.
 
 ## Comandos
 
