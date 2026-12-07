@@ -4,8 +4,9 @@ All work starts here: a question, an idea, a bug, a review. The goal is that
 any agent, in any session, knows what was asked, what was decided and where it
 stands, without depending on the memory of one conversation.
 
-Before starting, the work folder is up to date ([the base rules](../AGENTS.md),
-"At the start of a session").
+Before starting, the work folder is up to date: `itm update`, at the start of
+every new request too ([the base rules](../AGENTS.md), "At the start of a
+session").
 
 ## 1. Understand
 
