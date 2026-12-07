@@ -154,9 +154,32 @@ Dos pasadas nunca se superponen: una toma el candado del autopiloto o termina.
   alcanzado, con la carpeta de trabajo sucia o con el presupuesto del agente
   agotado. Una sesión que pasa `ITM_AUTOPILOT_HOURS` se corta y su issue queda
   `needs-person`.
-- `itm autopilot status` (qué se tomaría), `itm autopilot summary [--days N]`
-  (qué hizo, qué lo frenó y el costo) y la línea del autopiloto de
-  `itm doctor`, que lee la última pasada sin red.
+- `itm autopilot status` (qué se tomaría), `itm autopilot summary [--days N]
+  [--quality]` (qué hizo, qué lo frenó, el costo y si lo mergeado acertó) y la
+  línea del autopiloto de `itm doctor`, que lee la última pasada sin red.
+
+### Si los merges acertaron
+
+Para decidir con datos qué puede mergear solo `itm merge`, `itm autopilot
+summary` termina con la calidad de lo que mergeó solo el autopiloto y de todo
+lo que mergeó `itm merge`:
+
+- `itm merge` anota cada merge en `.itm/merges.jsonl`: las vueltas de CI (los
+  heads distintos de la rama que corrieron el CI del pull request), las horas
+  desde que se abrió el pull request hasta el merge, la versión con que corrió
+  y la sesión del autopiloto, si la hay.
+- Cada sesión guarda la versión con que corrió y, mergeada, las horas desde el
+  issue hasta el merge, en su fila del historial.
+- La versión es la del paquete y, si la carpeta de trabajo es un repositorio
+  git, su commit (`0.3.0+1a2b3c4d5e6f`): con más de una en el período, la
+  calidad sale también por versión, para comparar antes y después de un
+  cambio de reglas.
+- Los pull requests revertidos salen del historial, sin red (una sesión de
+  reversión). Con `--quality`, el resumen lee además GitHub, solo GET y una
+  vez por pull request: la etiqueta revert o un pull request mergeado con
+  título "Revert" que lo nombra lo marcan revertido, y un issue con la
+  etiqueta `bug`, abierto después del merge, que lo nombra cuenta como un bug
+  que causó.
 
 El estado está en `.itm/autopilot/`: `sessions/<repo>-<n>/`, `history.jsonl`,
 `launches.jsonl`, `pause` y `last-pass.json`, entre otros archivos propios.

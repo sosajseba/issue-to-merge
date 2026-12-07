@@ -11,8 +11,9 @@ same controls as a manual session.
   itm autopilot stop [--reason]   pause, and cut the sessions that run
   itm autopilot plan <n> --body-file <file>
                                   a session publishes its plan, with its ## Zone
-  itm autopilot summary [--days N]
-                                  what it did, what stopped it, the cost
+  itm autopilot summary [--days N] [--quality]
+                                  what it did, what stopped it, the cost, and whether
+                                  what was merged got it right
   itm autopilot loop [--every 10m]
                                   a pass every few minutes, in the foreground, on every system
   itm autopilot install [--every 10m] [--enable]
@@ -56,7 +57,7 @@ SUBCOMMANDS = {
     "resume": ("autopilot.rounds", "launch again after a pause"),
     "stop": ("autopilot.rounds", "pause, and cut the sessions that run (Ctrl+C first)"),
     "plan": ("autopilot.rounds", "publish the plan of a running session on its issue, with its ## Zone"),
-    "summary": ("autopilot.summary", "what it did: sessions merged, needing a person, resumed, and the cost"),
+    "summary": ("autopilot.summary", "what it did: sessions merged, needing a person, resumed, the cost, and whether the merges got it right"),
     "loop": ("autopilot.schedulers", "a pass every few minutes, in the foreground, until Ctrl+C"),
     "install": ("autopilot.schedulers", "the system's scheduler runs the passes; --enable turns it on"),
     "logs": ("launchers", "the output of a session without a screen; --follow until it ends"),

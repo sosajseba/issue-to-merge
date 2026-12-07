@@ -74,7 +74,13 @@ The merge goes with the method the repo allows (merge commit, else squash,
 else rebase) and anchored to the checked head: if someone pushes in between,
 GitHub refuses it. Right before, it compares with the default branch again, in
 case another merge moved it meanwhile. Afterwards it checks that it was
-merged. GitHub deletes the branch, and the local cleanup is itm update-repos'.
+merged and records it in the log of merges (.itm/merges.jsonl of the work
+folder): the CI rounds (the distinct heads of the branch that ran the pull
+request CI), the hours from the pull request opened to the merge, the version
+it ran with (the package and the commit of the work folder) and the autopilot
+session, if any; itm autopilot summary reads it to measure whether merging
+without the person gets it right. If recording fails it warns: the merge is
+done. GitHub deletes the branch, and the local cleanup is itm update-repos'.
 
 In an autopilot session (ITM_AUTOPILOT_SESSION), it merges only when its repo
 is in mode merge in catalog/autopilot.tsv: in mode pr the session stops with
@@ -88,9 +94,9 @@ import re
 import time
 from pathlib import Path
 
-from .. import config, github, session
+from .. import config, github, merges, session
 from .. import gitutil as git
-from ..base import ItmError, info
+from ..base import ItmError, info, warn
 from ..github import GitHubError
 from ..published import number
 from ..repos import REPO_NAME_RE, WORKTREE_NAME_RE, display_name, resolve_repo
@@ -599,7 +605,28 @@ def merge(gh, owner, repo, num, pushed, root, clone=None, dry_run=False, pause=3
     out("pull request #%s merged into %s (%s, %s): %s" % (num, pr["base"]["ref"], method,
                                                          (final.get("merge_commit_sha") or "")[:12],
                                                          final.get("html_url")))
+    log_merge(gh, base, "%s/%s" % (owner, repo), int(num), pr, final, root)
     return final
+
+
+def log_merge(gh, base, full_name, num, pr, final, root):
+    """One row in the log of merges (merges.py), to measure later whether
+    the merge got it right. The merge is done: a failure here warns and
+    nothing else."""
+    try:
+        rounds = merges.ci_rounds(gh, base, pr["head"]["ref"])
+    except (GitHubError, ItmError) as error:
+        rounds = None
+        warn("the CI rounds of the pull request could not be counted: %s" % error)
+    try:
+        merges.record(root, {
+            "at": round(time.time(), 3), "repo": full_name, "pr": num, "title": pr.get("title"),
+            "branch": pr["head"]["ref"], "sha": final.get("merge_commit_sha"), "opened": pr.get("created_at"),
+            "merged": final.get("merged_at"), "hours": merges.hours_between(pr.get("created_at"),
+                                                                           final.get("merged_at")),
+            "ci_rounds": rounds, "version": merges.version(root), "autopilot": session.current() or None})
+    except OSError as error:
+        warn("the merge was not recorded in the log of merges: %s" % error)
 
 
 def require_merge_mode(root):
