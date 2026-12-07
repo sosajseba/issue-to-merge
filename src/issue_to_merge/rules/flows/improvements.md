@@ -32,7 +32,7 @@ The improvements of the work folder itself follow the cycle below.
 
 ## 1. Detect
 
-Four signals:
+Five signals:
 
 | Signal | Examples |
 | --- | --- |
@@ -40,9 +40,37 @@ Four signals:
 | **Correction by the person** | "no, that is a bug", "never without a pull request", "that is not how a branch is named": a rule is missing or wrong |
 | **New knowledge** | a domain, a repo, a convention, a procedure that had to be discovered or asked |
 | **Repeated manual work** | a procedure of several steps done by hand (building a payload, checking a publication) that a tool would do better and more safely |
+| **Defect that escaped to a merge** | a reverted pull request (`revert`), a bug whose diagnosis leads to a pull request already merged: the tests, the mutations or the verification let it through |
 
 If you had to ask or discover something that another request had already
 solved, or something the person expects you to know, it is a signal.
+
+### The retro of a defect that escaped
+
+When a bug is diagnosed as caused by a merged pull request, or a pull request
+is reverted, the session that fixes it does the retro as part of the request,
+without anybody asking for it:
+
+1. **The origin pull request:** its number, its repo and what change brought
+   the defect.
+2. **Why it got through:** what did not stop it; the tests (none covered the
+   case, or one covered it without asserting what mattered), the mutations
+   (that line was not mutated, or the mutation stayed green and nobody looked),
+   the verification (the screen or the path that was not seen) or the review.
+   With evidence: the test, the output of `itm mutate`, the verification line
+   of the pull request. If the gap is not found, say so.
+3. **The control that would have stopped it:** concrete and with a
+   destination. A test of the repo goes as an issue in that repo
+   ("Improvements to a repo", above) or in the same fix pull request, if it
+   fits its plan; a verification step, a rule or a tool of the work folder goes
+   as an entry in `journal/improvements/`, with the retro as evidence.
+
+The retro is proposed when the request closes, like the other improvements.
+Autopilot sessions do not write the journal: a revert session leaves the retro
+in the body of its pull request, in a `## Retro` section
+([autopilot](autopilot.md), "A revert"), and the manual session that learns of
+that revert (or that reviews what the autopilot did) moves it to
+`journal/improvements/`.
 
 ## 2. Record
 
@@ -108,7 +136,7 @@ record.
 # <short title of the improvement>
 
 - Detected: <YYYY-MM-DD>, in <request from journal/requests/ or a short description>
-- Signal: block | correction | knowledge | manual work
+- Signal: block | correction | knowledge | manual work | escaped defect
 - Destination: <files that would change>
 - Status: proposed | accepted (no change yet) | postponed (<reason>) | discarded (<reason>)
 
