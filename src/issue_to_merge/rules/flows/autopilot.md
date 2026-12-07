@@ -48,7 +48,11 @@ The names are the defaults; a repo can rename them in `catalog/autopilot.tsv`.
   (its rules, configuration and state: what judges you, you do not touch).
 - **Only your own worktree.** The session marker (`ITM_AUTOPILOT_SESSION`)
   makes `itm branch`, `itm commit`, `itm sync-main`, `itm push` and `itm merge`
-  refuse any repo other than the session's. You do not record the request in
+  refuse any repo other than the session's. It also signs your work:
+  `itm commit` adds the trailer `Autopilot-Session: <repo>@<n>` to every commit
+  (the identity stays the person's) and `itm push --pr` puts it at the foot of
+  the pull request body, so it is told apart from what a person directed. You
+  do not record the request in
   `journal/` nor propose improvements of the work folder: what you learned goes
   in the reason or in the pull request. If the fix needs another repo or the
   work folder, stop.

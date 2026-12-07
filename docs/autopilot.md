@@ -116,6 +116,13 @@ wrapper, never run by hand) that sets the session marker
 `ITM_AUTOPILOT_SESSION=<repo>@<n>` and starts the agent with an argument list,
 without a shell.
 
+The marker also signs what the session does: `itm commit` adds the trailer
+`Autopilot-Session: <repo>@<n>` to each commit (the author stays the person
+of `.itm/config.env`) and `itm push --pr` puts at the foot of the pull request
+body who opened it and the same trailer. `git log
+--format='%(trailers:key=Autopilot-Session,valueonly)'` lists them. Outside a
+session, nothing is added.
+
 | Launcher | Systems | You see and write to the session with |
 | --- | --- | --- |
 | `tmux` (the default where installed) | Linux, macOS | `tmux attach -t itm-autopilot`, one window per session |

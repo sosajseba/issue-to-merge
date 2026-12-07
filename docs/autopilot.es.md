@@ -115,6 +115,13 @@ interno, que no se corre a mano) que pone la marca de sesión
 `ITM_AUTOPILOT_SESSION=<repo>@<n>` y arranca el agente con una lista de
 argumentos, sin shell.
 
+La marca también firma lo que hace la sesión: `itm commit` le agrega a cada
+commit el trailer `Autopilot-Session: <repo>@<n>` (el autor sigue siendo la
+persona de `.itm/config.env`) e `itm push --pr` pone al pie del cuerpo del
+pull request quién lo abrió y el mismo trailer. `git log
+--format='%(trailers:key=Autopilot-Session,valueonly)'` los lista. Fuera de
+una sesión, no se agrega nada.
+
 | Lanzador | Sistemas | La ves y le escribís con |
 | --- | --- | --- |
 | `tmux` (el de siempre donde está instalado) | Linux, macOS | `tmux attach -t itm-autopilot`, una ventana por sesión |
