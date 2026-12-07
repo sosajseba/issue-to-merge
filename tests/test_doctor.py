@@ -8,7 +8,7 @@ from argparse import Namespace
 from contextlib import redirect_stdout
 from unittest import mock
 
-from issue_to_merge import config, credstore, ssh
+from issue_to_merge import config, credstore, locks, ssh
 from issue_to_merge.commands import doctor
 
 from .gitfixtures import GitCase, needs_git
@@ -165,13 +165,12 @@ class DoctorTest(GitCase):
         self.assertEqual(code, 1)
         self.assertIn("worktree demo-8: its folder is gone", out)
 
-    def test_a_stale_lock_is_flagged_and_not_deleted(self):
-        lock = self.root / ".itm" / "locks" / "demo.mutate.lock"
-        write(lock, "process 2147483646 (itm mutate)\n")
-        code, out = self.doctor()
-        self.assertEqual(code, 1)
-        self.assertIn("demo.mutate.lock", out)
-        self.assertTrue(lock.is_file())
+    def test_a_held_lock_is_noted_and_one_left_behind_says_nothing(self):
+        write(self.root / ".itm" / "locks" / "mutate-left.lock", "process 2147483646, since then\n")
+        with locks.take(self.root, "demo", "mutate"):
+            code, out = self.doctor()
+        self.assertIn("mutate-demo.lock: held now (process %d," % os.getpid(), out)
+        self.assertNotIn("mutate-left.lock", out)
 
     def test_pending_improvements_are_mentioned(self):
         write(self.root / "journal" / "improvements" / "2026-01-01-a.md", "# A\n\n- Status: proposed\n")

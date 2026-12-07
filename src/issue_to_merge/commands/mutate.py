@@ -79,8 +79,8 @@ is. Exit code 0 if every mutation came out red, 1 if one did not or if a test
 does not pass unmutated.
 
 Only one itm mutate runs at a time on a repository (or worktree): a second
-one is refused, and a lock left by a process that no longer exists is
-reported with the file to delete. In a repo of a work folder the lock is the
+one is refused while the other runs (the lock is released when its run
+ends, however it ends). In a repo of a work folder the lock is the
 shared one of .itm/locks/ (mutate-<repo>.lock, or mutate-<repo>@<n>.lock for
 a worktree): meanwhile itm commit refuses that repo, and the cleanup keeps
 its worktree. Outside a work folder it lives in the git folder of the copy
@@ -244,9 +244,8 @@ def lock_place(root, folder):
 
 
 def lock(root, folder):
-    """The mutate lock of the working copy: a second run is refused, and a
-    lock left by a process that no longer exists is reported with the file
-    to delete (locks.py)."""
+    """The mutate lock of the working copy: a second run is refused while
+    another holds it; the system releases it when that run ends (locks.py)."""
     work, name, where = lock_place(root, folder)
     return locks.take(work, name, "mutate", what="another itm mutate", where=where)
 

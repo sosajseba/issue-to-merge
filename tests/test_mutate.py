@@ -13,6 +13,7 @@ import tempfile
 import time
 import unittest
 
+from issue_to_merge import locks
 from issue_to_merge.base import ItmError
 from issue_to_merge.commands import mutate
 from issue_to_merge.commands.mutate import (lock, classify, new_output, not_recorded_warning, read_spec, run,
@@ -320,32 +321,28 @@ class LockTest(_Case):
     def path(self):
         return os.path.join(self.base, "itm", "locks", "mutate-repo.lock")
 
+    def held(self):
+        return locks.held(None, "repo", "mutate", where=os.path.dirname(self.path()))
+
     def test_one_run_at_a_time(self):
         with lock(self.base, self.base):
             self.assertTrue(os.path.exists(self.path()))
             with self.assertRaisesRegex(ItmError, "a mutation run is changing repo"):
                 with lock(self.base, self.base):
                     pass
-            self.assertTrue(os.path.exists(self.path()))
-        self.assertFalse(os.path.exists(self.path()))
+            self.assertIsNotNone(self.held())
+        self.assertIsNone(self.held())
 
     def test_released_after_an_error(self):
         with self.assertRaises(ItmError):
             with lock(self.base, self.base):
                 raise ItmError("a failure in the middle")
-        self.assertFalse(os.path.exists(self.path()))
+        self.assertIsNone(self.held())
 
-    def test_a_stale_lock_is_reported_with_the_file_to_delete(self):
-        for content in ("process 999999999, since yesterday\n", ""):
-            write(self.path(), content)
-            os.utime(self.path(), (1, 1))  # an empty lock that is not being taken right now
-            with self.assertRaises(ItmError) as caught:
-                with lock(self.base, self.base):
-                    pass
-            self.assertIn("no longer exists", str(caught.exception))
-            self.assertIn(self.path(), str(caught.exception))
-            self.assertTrue(os.path.exists(self.path()))
-        os.unlink(self.path())
+    def test_a_lock_left_by_a_run_that_ended_does_not_block(self):
+        write(self.path(), "process 999999999, since yesterday\n")
+        with lock(self.base, self.base):
+            self.assertTrue(self.held().startswith("process %d," % os.getpid()))
 
 
 @unittest.skipUnless(shutil.which("git"), "no git on this machine")
@@ -379,7 +376,7 @@ class CommandTest(_Case):
         shown = [l[len("Whole output: "):] for l in out.splitlines() if l.startswith("Whole output: ")]
         self.assertEqual(len(shown), 1, out)
         self.assertTrue(os.path.samefile(os.path.dirname(shown[0]), logs), shown)
-        self.assertFalse(os.path.exists(os.path.join(self.root, ".git", "itm", "locks", "mutate-repo.lock")))
+        self.assertIsNone(locks.held(None, "repo", "mutate", where=os.path.join(self.root, ".git", "itm", "locks")))
 
     def test_uncommitted_changes_warn_first_and_are_not_recorded(self):
         write(os.path.join(self.root, "untracked.txt"), "loose\n")
@@ -422,10 +419,10 @@ class CommandTest(_Case):
         code, _, err = run_itm("mutate", self.spec, "--repo", self.root, "--limit", "0")
         self.assertEqual(code, 1)
         self.assertIn("--limit", err)
-        write(os.path.join(self.root, ".git", "itm", "locks", "mutate-repo.lock"), "process 999999999, since yesterday\n")
-        code, out, err = run_itm("mutate", self.spec, "--repo", self.root)
+        with locks.take(None, "repo", "mutate", where=os.path.join(self.root, ".git", "itm", "locks")):
+            code, out, err = run_itm("mutate", self.spec, "--repo", self.root)
         self.assertEqual(code, 1)
-        self.assertIn("no longer exists", err)
+        self.assertIn("a mutation run is changing repo", err)
         self.assertNotIn("== subtraction", out)
         self.assertEqual(self.read("calc.py"), self.before)
 
