@@ -132,7 +132,15 @@ The script launches it for a merged pull request that an approver labeled
    what is reverted, stop: a person decides.
 4. Tests, a commit (`revert: <title of the pull request>`, with the
    verification line) and a pull request with the reason ("an approver asked
-   for it") and `Refs #<pr>`.
+   for it") and `Refs #<pr>`. The body of the pull request always carries,
+   before the verification line, the retro of what escaped, in a `## Retro`
+   section ([improvements](improvements.md), "The retro of a defect that
+   escaped"): what brought the defect, why the tests, the mutations and the
+   verification of the reverted pull request did not stop it (its
+   verification line says what was run) and the control that would have
+   stopped it. If what broke cannot be seen, say so and list what was checked.
+   The session does not record it or open issues for it: a manual session
+   moves it to `journal/improvements/`.
 5. The CI and the end as in an issue.
 
 ## The verification line
