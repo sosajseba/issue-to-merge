@@ -8,7 +8,7 @@ from argparse import Namespace
 from contextlib import redirect_stdout
 from unittest import mock
 
-from issue_to_merge import config, credstore, ssh
+from issue_to_merge import agents, config, credstore, ssh
 from issue_to_merge.commands import doctor
 
 from .gitfixtures import GitCase, needs_git
@@ -33,6 +33,7 @@ class DoctorTest(GitCase):
         patch(self, ssh, "agent_status", lambda: dict(GOOD_AGENT))
         patch(self, config, "require_root", lambda: self.root)
         self.use_protocol("https")
+        agents.ClaudeCode().write_manual_settings(self.root)
 
     def use_protocol(self, protocol):
         write(self.root / ".itm" / "config.env", "ITM_GIT_EMAIL=dev@example.invalid\nITM_GIT_NAME=Dev Example\n"

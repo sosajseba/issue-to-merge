@@ -119,6 +119,21 @@ are kept and how the work folder learns from its mistakes. `itm init` copies
 them to `.itm/rules/` and your `AGENTS.md` points to them; run it again after
 an upgrade. Your own rules go in `AGENTS.md`.
 
+`itm init` also writes the **permissions of a manual session** of your agent
+(for Claude Code, `.claude/settings.json`). They **deny** reading `.env`
+files, private keys and credential files (`~/.ssh` included), dumping the
+environment (`env`, `printenv`), printing the URL of a remote and skipping the
+git hooks (`--no-verify`, `core.hooksPath`); they **ask** before `curl`,
+`wget`, `gh`, `git push`, a write through `itm api` and an edit of `.claude/`
+or `.itm/`; and they **allow** the `itm` commands that the go-ahead to a plan
+already covers (`branch`, `commit`, `push`, `ci`, `merge`...) and those that
+only read. They are a guardrail, not a sandbox: the file rules cover the
+agent's file tools, not a `cat` through the shell, and the base rules forbid
+both. Run again on a folder that has them, it keeps your entries and only
+adds what is missing; `itm doctor` warns when one of its entries is gone. An
+agent without such settings is reported as unprotected: its manual sessions
+rely only on the hooks and on you.
+
 ## Commands
 
 | | |
