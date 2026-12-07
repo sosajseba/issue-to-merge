@@ -17,11 +17,11 @@ script.
 ## El contrato
 
 Declarás el repo en `catalog/instances.tsv` de tu carpeta de trabajo: tres
-columnas separadas por TAB.
+columnas separadas por TAB, y una cuarta si el repo tiene `--seed`.
 
 ```
-# repo	script	variable de la URL (- si no hay)
-my-app	dev.sh	APP_URL
+# repo	script	variable de la URL (- si no hay)	entrada de la siembra (opcional)
+my-app	dev.sh	APP_URL	psql
 ```
 
 - **script**: una ruta dentro del repo, con barras normales (un enlace que
@@ -31,6 +31,12 @@ my-app	dev.sh	APP_URL
   actual, con un tiempo límite por llamada.
 - **variable de la URL**: la variable de `--env` que tiene la dirección de
   la app, para los comandos que la abren en un navegador; `-` si no hay.
+- **entrada de la siembra**: qué hace `--seed` con el archivo, para
+  `itm seed`. `psql` si se lo pasa a psql (`psql -f -`,
+  `docker exec -i ... psql`): itm revisa el archivo antes (abajo). `other`
+  si lo lee de otra forma (sqlite3, una llamada HTTP) y revisarlo es asunto
+  suyo. Sin esta columna, `itm seed` se niega: no puede saber si el archivo
+  llega a una shell. Los demás comandos no la necesitan.
 
 El script entiende estas llamadas. `N` va del 1 al 9; `0` es el entorno de
 siempre, el que usa el clon.
@@ -80,7 +86,18 @@ Reglas para el script:
   temas, pasos, accesibilidad) y la baja al terminar. Si está a medias, o es
   de otro, frena sin tocarla.
 - `itm seed <repo>@<n> <archivo>`: corre `--seed` con el archivo en la
-  entrada estándar, contra la instancia de la copia.
+  entrada estándar, contra la instancia de la copia. Con la entrada `psql`,
+  antes lee el archivo como psql y lo rechaza entero, con la línea, si trae
+  algo con que psql corre un comando del sistema: `\!`, una salida a un
+  pipe (`\o |cmd`, `\g |cmd`, `\w |cmd`), comillas invertidas en un
+  metacomando, `\copy ... program`, el editor (`\e`), `\i` o `\ir` (otro
+  archivo que nadie revisó) o una variable sin comillas (`:nombre`, cuyo
+  valor psql vuelve a leer como si estuviera en el archivo). Las variables
+  con comillas (`:'nombre'`, `:"nombre"`), `\set`, `\gset`, `\echo` e
+  `\if` siguen andando; los textos, las comillas de dólar y los comentarios
+  no cuentan. Un archivo que no es UTF-8 se rechaza. `COPY ... FROM PROGRAM`
+  del lado del servidor es SQL, no psql: un control de texto no lo cierra;
+  lo cierra un `--seed` que no se conecta como superusuario.
 - Desde ahí, cada comando que usa el entorno de una copia toma su instancia
   solo. Una copia nunca corre contra la instancia de otra: un `--instance`
   que no es el suyo se niega. Un worktree sin su instancia también se niega:
