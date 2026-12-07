@@ -119,6 +119,16 @@ guardan las credenciales y cómo la carpeta de trabajo aprende de sus errores.
 `itm init` las copia a `.itm/rules/` y tu `AGENTS.md` apunta ahí; volvé a
 correrlo después de actualizar. Tus reglas propias van en `AGENTS.md`.
 
+Para tu agente (primero Claude Code; `ITM_AGENT` en `itm.env`, o `none`), `itm
+init` instala además dos agentes auxiliares en un modelo más chico, con
+herramientas de solo lectura: un **lector de salidas** que informa cada caso
+que falló de una salida guardada de tests, de `itm mutate` o del CI, y un
+**revisor** que contrasta un diff o un análisis con el código sin conocer la
+conclusión de tu sesión. Y dos skills, **request** y **development**, que
+apuntan a los flujos. Lo que devuelven lo verifica la sesión principal antes
+de afirmarlo. Un auxiliar que editás se conserva; `itm doctor` lista lo
+instalado.
+
 ## Comandos
 
 | | |

@@ -119,6 +119,15 @@ are kept and how the work folder learns from its mistakes. `itm init` copies
 them to `.itm/rules/` and your `AGENTS.md` points to them; run it again after
 an upgrade. Your own rules go in `AGENTS.md`.
 
+For your agent (Claude Code first; `ITM_AGENT` in `itm.env`, or `none`), `itm
+init` also installs two helper agents on a smaller model, with read-only tools:
+an **output reader** that reports each failing case of a saved test, `itm
+mutate` or CI output, and a **reviewer** that checks a diff or an analysis
+against the code without knowing your session's conclusion. And two skills,
+**request** and **development**, that point to the flows. What they return is
+verified by the main session before it states it. A helper you edit is kept;
+`itm doctor` lists what is installed.
+
 ## Commands
 
 | | |

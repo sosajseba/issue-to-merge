@@ -45,6 +45,8 @@ where = ["src"]
 
 # The base rules ship inside the package: itm init copies them to the work
 # folder. A new folder of rules needs its pattern here. measure.mjs is the
-# browser part of itm measure.
+# browser part of itm measure. agent_files/ holds the helper agents and skills
+# itm init installs for each agent.
 [tool.setuptools.package-data]
-issue_to_merge = ["rules/*.md", "rules/flows/*.md", "*.mjs"]
+issue_to_merge = ["rules/*.md", "rules/flows/*.md", "*.mjs", "agent_files/*/agents/*.md",
+                  "agent_files/*/skills/*/*.md"]
