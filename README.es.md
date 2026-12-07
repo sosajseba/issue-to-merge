@@ -119,6 +119,21 @@ guardan las credenciales y cómo la carpeta de trabajo aprende de sus errores.
 `itm init` las copia a `.itm/rules/` y tu `AGENTS.md` apunta ahí; volvé a
 correrlo después de actualizar. Tus reglas propias van en `AGENTS.md`.
 
+`itm init` también escribe los **permisos de una sesión manual** de tu agente
+(en Claude Code, `.claude/settings.json`). **Niegan** leer archivos `.env`,
+claves privadas y archivos de credenciales (`~/.ssh` incluido), volcar el
+entorno (`env`, `printenv`), imprimir la URL de un remoto y saltear los hooks
+de git (`--no-verify`, `core.hooksPath`); **preguntan** antes de `curl`,
+`wget`, `gh`, `git push`, una escritura por `itm api` y una edición de
+`.claude/` o `.itm/`; y **permiten** los comandos de `itm` que el visto bueno a
+un plan ya cubre (`branch`, `commit`, `push`, `ci`, `merge`...) y los que solo
+leen. Son una baranda, no un encierro: las reglas de archivos cubren las
+herramientas de archivos del agente, no un `cat` por la terminal, y las reglas
+base prohíben las dos cosas. Si lo volvés a correr sobre una carpeta que ya los tiene, conserva tus
+entradas y solo agrega lo que falta; `itm doctor` avisa cuando falta una de sus
+entradas. Un agente sin esos permisos (o `ITM_AGENT=none`) se informa como
+desprotegido: sus sesiones manuales dependen solo de los hooks y de vos.
+
 Para tu agente (primero Claude Code; `ITM_AGENT` en `itm.env`, o `none`), `itm
 init` instala además dos agentes auxiliares en un modelo más chico, con
 herramientas de solo lectura: un **lector de salidas** que informa cada caso

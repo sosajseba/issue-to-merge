@@ -197,6 +197,14 @@ También puede dar `activity(session_id)` (si el turno terminó y cuándo fue la
 horas la corta) y `environment()` (variables que la sesión necesita, nunca una
 credencial).
 
+Fuera del autopiloto, un adaptador puede dar los permisos de una sesión
+manual: `manual_settings_path(root)` (el archivo de configuración del propio
+agente en la carpeta de trabajo), `write_manual_settings(root)` (lo crea, o
+agrega solo lo que falta y conserva las entradas de la persona) y
+`manual_settings_problems(root)` (lo que marca `itm doctor`). Un adaptador cuyo
+`manual_settings_path` devuelve `None` no los tiene: `itm init` e `itm doctor`
+informan sus sesiones manuales como desprotegidas.
+
 **Falla cerrado:** un adaptador cuyo control no puede negar cada cosa de
 `REQUIRED_DENIALS` no se lanza (`require_gate`). Una sesión termina corriendo
 `itm autopilot finish <n> --merged <pr>` o `--needs-person "<motivo>"`, con

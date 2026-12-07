@@ -198,6 +198,14 @@ last activity was, so a quiet session is detected; without it only the hours
 cap ends it) and `environment()` (variables the session needs, never a
 credential).
 
+Outside the autopilot, an adapter may give the permission settings of a
+manual session: `manual_settings_path(root)` (the agent's own settings file in
+the work folder), `write_manual_settings(root)` (create it, or add only what is
+missing and keep the person's entries) and `manual_settings_problems(root)`
+(what `itm doctor` flags). An adapter whose `manual_settings_path` returns
+`None` has none: `itm init` and `itm doctor` report its manual sessions as
+unprotected.
+
 **It fails closed:** an adapter whose gate cannot deny each control of
 `REQUIRED_DENIALS` is not launched (`require_gate`). A session ends by running
 `itm autopilot finish <n> --merged <pr>` or `--needs-person "<reason>"`, for any

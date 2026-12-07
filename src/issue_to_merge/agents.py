@@ -127,6 +127,26 @@ class Adapter:
         """Variables the session needs besides the marker (never a credential)."""
         return {}
 
+    # The permission settings of a manual session: the agent's own settings
+    # file in the work folder, written by `itm init` and checked by
+    # `itm doctor`. An agent without them returns None from
+    # manual_settings_path: its manual sessions are unprotected, and both
+    # commands say so instead of skipping it.
+
+    def manual_settings_path(self, root):
+        """The settings file of a manual session in the work folder, or None
+        if the agent has no such settings."""
+        return None
+
+    def write_manual_settings(self, root):
+        """Create the settings, or add to the existing ones only what is
+        missing. Returns (path, "created" | "updated" | "kept", added)."""
+        raise NotImplementedError
+
+    def manual_settings_problems(self, root):
+        """What is missing or changed in the settings: a list of texts."""
+        raise NotImplementedError
+
 
 def require_gate(adapter):
     """Fails closed: an adapter whose gate cannot deny every control of
@@ -312,6 +332,91 @@ UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 DENY_RULES = ("Bash(gh:*)", "Bash(curl:*)", "Bash(wget:*)", "Bash(terraform plan:*)", "Bash(terraform apply:*)")
 
 
+def _program(*words):
+    """A command with and without arguments: Bash(curl) and Bash(curl *)."""
+    command = " ".join(words)
+    return ("Bash(%s)" % command, "Bash(%s *)" % command)
+
+
+# The permission settings of a manual session (.claude/settings.json of the
+# work folder). Claude Code applies deny before ask and ask before allow, and
+# splits a compound command (&&, ;, |) and checks each part.
+MANUAL_DENY = (
+    # Secrets in files: configuration is read with itm show-config.
+    # .env.* takes the templates too (.env.example): itm show-config reads them.
+    "Read(**/.env)", "Read(**/.env.*)", "Edit(**/.env)",
+    "Read(**/*.pem)", "Read(**/*.key)", "Read(**/*.p12)", "Read(**/*.pfx)",
+    "Read(**/*credentials.json)", "Read(**/secrets/**)",
+    # Keys and credential files of the account: nobody reads them.
+    "Read(~/.ssh/**)", "Edit(~/.ssh/**)", "Read(~/.git-credentials)", "Read(~/.aws/**)",
+    "Read(~/.config/gh/hosts.yml)", "Read(~/.config/itm/**)", "Edit(~/.config/itm/**)",
+    "Read(~/.claude/.credentials.json)",
+    # The environment holds tokens: it is never dumped.
+) + _program("env") + _program("printenv") + (
+    "Bash(gh auth token*)", "Bash(*security find-generic-password*)", "Bash(*security dump-keychain*)",
+    "Bash(*systemd-creds*)", "Bash(cmdkey *)",
+    # The URL of a remote can carry a token.
+    "Bash(git remote -v)", "Bash(git -C * remote -v)", "Bash(git remote get-url *)",
+    "Bash(git -C * remote get-url *)", "Bash(git remote show *)", "Bash(git -C * remote show *)",
+    "Bash(*remote.origin.url*)",
+    # The git hooks are never skipped.
+    "Bash(*--no-verify*)", "Bash(git commit -n)", "Bash(git commit -n *)", "Bash(git commit * -n)",
+    "Bash(git commit * -n *)", "Bash(git -C * commit -n)", "Bash(git -C * commit -n *)", "Bash(*core.hooksPath*)",
+    "Bash(*HUSKY=0*)",
+)
+MANUAL_ASK = _program("curl") + _program("wget") + _program("gh") + _program("git push") + (
+    "Bash(git -C * push)", "Bash(git -C * push *)",
+    # A write through itm api is confirmed each time.
+    # argparse takes -XPOST and abbreviations (--meth): the patterns are wide.
+    "Bash(itm api *-X*)", "Bash(itm api *--m*)",
+    "Bash(issue-to-merge api *-X*)", "Bash(issue-to-merge api *--m*)",
+    # What decides the agent's permissions and the hooks.
+    "Edit(./.claude/**)", "Edit(./.itm/**)",
+)
+# The itm commands the go-ahead to a plan (or one OK to a batch of issues)
+# already covers, and those that only read. Never one that runs a command or
+# a script it is given (test, mutate, verify, seed, instance): an allow rule
+# would let that command through without the deny and ask lists.
+MANUAL_ALLOW_COMMANDS = (
+    "branch", "commit", "sync-main", "push", "ci", "merge", "issue", "journal commit", "journal push",
+    "doctor", "catalog", "read", "api", "show-config", "terraform-state", "audit", "usage", "pdf", "local",
+    "update-repos", "autopilot status", "autopilot summary",
+)
+MANUAL_ALLOW = tuple(rule for prefix in ("itm", "issue-to-merge") for command in MANUAL_ALLOW_COMMANDS
+                     for rule in _program(prefix, command))
+MANUAL_PERMISSIONS = (("deny", MANUAL_DENY), ("ask", MANUAL_ASK), ("allow", MANUAL_ALLOW))
+
+
+def check_settings_file(path):
+    """The settings of a file, checked before anything is written: its folder
+    is a real folder and the file, if it exists, is a regular file with JSON
+    settings. Raises ItmError otherwise."""
+    folder = Path(path).parent
+    if os.path.lexists(str(folder)) and (os.path.islink(str(folder)) or not folder.is_dir()):
+        raise ItmError("%s is not a folder: fix it by hand." % folder)
+    return _read_settings(path)
+
+
+def _read_settings(path):
+    """The settings of a file: {} if it does not exist; an error if it cannot
+    be read or is not a JSON object with lists of permissions (it is never
+    rewritten then: fail closed, the person fixes it)."""
+    if not os.path.lexists(str(path)):
+        return {}
+    if os.path.islink(str(path)) or not os.path.isfile(str(path)):
+        raise ItmError("%s is not a regular file: fix it by hand." % path)
+    try:
+        # utf-8-sig: PowerShell 5.1 writes a BOM.
+        settings = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        raise ItmError("%s cannot be read as JSON (%s): fix it by hand." % (path, error))
+    permissions = settings.get("permissions", {}) if isinstance(settings, dict) else None
+    if not isinstance(permissions, dict) or not all(
+            isinstance(permissions.get(kind, []), list) for kind, _ in MANUAL_PERMISSIONS):
+        raise ItmError("%s is not settings with lists of permissions: fix it by hand." % path)
+    return settings
+
+
 class ClaudeCode(Adapter):
     name = "claude"
     helpers = ("claude", ".claude")
@@ -356,6 +461,62 @@ class ClaudeCode(Adapter):
         temporary.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
         os.replace(str(temporary), str(path))
         return path
+
+    def manual_settings_path(self, root):
+        """.claude/settings.json of the work folder: Claude Code reads it in
+        every session opened there (an autopilot session adds its own with
+        --settings, on top)."""
+        return Path(root) / ".claude" / "settings.json"
+
+    def write_manual_settings(self, root):
+        """The lists of MANUAL_PERMISSIONS, added to what the file already
+        has: an entry of the person is never removed or moved, and the rest
+        of the file is kept as it is."""
+        path = self.manual_settings_path(root)
+        folder = path.parent
+        settings = check_settings_file(path)
+        existed = bool(settings) or path.exists()
+        permissions = settings.setdefault("permissions", {})
+        added = []
+        for kind, rules in MANUAL_PERMISSIONS:
+            current = permissions.setdefault(kind, [])
+            for rule in rules:
+                if rule not in current:
+                    current.append(rule)
+                    added.append("%s %s" % (kind, rule))
+        if existed and not added:
+            return path, "kept", added
+        folder.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".tmp")
+        if os.path.lexists(str(temporary)):
+            os.unlink(str(temporary))  # a leftover, or a link: never write through it
+        with open(str(temporary), "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(settings, indent=2) + "\n")
+        os.replace(str(temporary), str(path))
+        return path, "updated" if existed else "created", added
+
+    def manual_settings_problems(self, root):
+        """Missing settings, an entry of deny or ask that is not there, or a
+        deny entry the person also allowed."""
+        path = self.manual_settings_path(root)
+        if not os.path.lexists(str(path)):
+            return ["%s is missing: a manual session asks for everything and denies nothing" % path.name]
+        try:
+            settings = _read_settings(path)
+        except ItmError as error:
+            return [str(error)]
+        permissions = settings.get("permissions", {})
+        problems = []
+        for kind, rules in MANUAL_PERMISSIONS[:2]:
+            missing = [rule for rule in rules if rule not in permissions.get(kind, [])]
+            if missing:
+                problems.append("%d %s entr%s missing (%s%s)" % (
+                    len(missing), kind, "y is" if len(missing) == 1 else "ies are",
+                    ", ".join(missing[:3]), ", ..." if len(missing) > 3 else ""))
+        allowed = [rule for rule in MANUAL_DENY if rule in permissions.get("allow", [])]
+        if allowed:
+            problems.append("allowed and denied at once: %s" % ", ".join(allowed))
+        return problems
 
     def command(self, root, session_id, prompt, model, effort, resume=False):
         if not isinstance(session_id, str) or not UUID_RE.match(session_id):

@@ -16,6 +16,9 @@ The folder gets:
   .gitignore               keeps repos/, .itm/ (personal settings) and journal/
                            (its own private repository: itm journal) out
   .itm/rules/              the base rules and their flows (not versioned)
+  .claude/settings.json    the permissions of a manual session of Claude Code:
+                           what it denies, what it asks and which itm commands
+                           it runs without asking
   .claude/agents/          for Claude Code (the agent of ITM_AGENT): two helper
   .claude/skills/          agents, output-reader and reviewer, and two skills,
                            request and development
@@ -35,10 +38,16 @@ kind (a file where a folder goes, or the other way around), nothing is written.
 base rules of the installed version there (and that version in
 .itm/rules/VERSION), so after an upgrade `itm init` brings them up to date.
 Your rules go in AGENTS.md, which points to them; do not edit the copy.
+
+The permission settings of the work folder's agent (ITM_AGENT) are written
+through its adapter (Claude Code: .claude/settings.json). If the file exists, the entries you added are kept and
+only the missing ones of issue-to-merge are added; a file that is not valid
+JSON stops the init before anything is written. An agent without such
+settings is reported as unprotected.
 """
 import os
 
-from .. import __version__, config, helpers
+from .. import __version__, agents, config, helpers
 from ..base import ItmError
 
 MARKER = "itm.env"
@@ -196,8 +205,23 @@ def _check(root):
             problems.append("%s exists and is not a file" % rel)
         elif not is_file and not os.path.isdir(path):
             problems.append("%s exists and is not a folder" % rel)
+    _, adapter = agent_of(_config(root))
+    path = adapter.manual_settings_path(root) if adapter is not None else None
+    if path is not None:
+        try:
+            agents.check_settings_file(path)
+        except ItmError as error:
+            problems.append(str(error))
     if problems:
         raise ItmError("nothing was written:\n  " + "\n  ".join(problems))
+
+
+def agent_of(cfg):
+    """(name, adapter) of the work folder's agent (ITM_AGENT); the adapter is
+    None for none or for an agent issue-to-merge has no adapter for."""
+    name = helpers.agent_name(cfg)
+    cls = agents.ADAPTERS.get(name) if name != "none" else None
+    return name, cls() if cls is not None else None
 
 
 def execute(args):
@@ -221,7 +245,9 @@ def execute(args):
         created.append(rel)
 
     _write_rules(root)
-    _, installed, reason = helpers.install(root, _config(root))
+    cfg = _config(root)
+    settings = _write_settings(root, cfg)
+    _, installed, reason = helpers.install(root, cfg)
 
     if already:
         print("Work folder already initialized: %s" % root)
@@ -232,6 +258,8 @@ def execute(args):
     for rel in kept:
         print("  kept     %s" % rel)
     print("  rules    %s/ (issue-to-merge %s)" % (RULES_TARGET, __version__))
+    for line in settings:
+        print(line)
     if reason:
         print("  helpers  %s" % reason)
     for rel, what in installed:
@@ -241,6 +269,21 @@ def execute(args):
     if not already:
         print("\nNext: write your local rules in AGENTS.md and open the folder with your agent.")
     return 0
+
+
+def _write_settings(root, cfg):
+    """The permission settings of a manual session of the work folder's
+    agent: the lines to report. An agent without them is reported, never
+    skipped in silence."""
+    name, adapter = agent_of(cfg)
+    if adapter is None or adapter.manual_settings_path(root) is None:
+        return ["Warning: the agent %s (%s) has no permission settings: its manual sessions are unprotected."
+                % (name, helpers.AGENT_VARIABLE)]
+    path, state, added = adapter.write_manual_settings(root)
+    rel = os.path.relpath(str(path), root).replace(os.sep, "/")
+    if state == "updated":
+        return ["  updated  %s (%s, %d entries added)" % (rel, name, len(added))]
+    return ["  %-8s %s (%s)" % (state, rel, name)]
 
 
 def _config(root):

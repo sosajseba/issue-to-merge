@@ -1,6 +1,7 @@
-"""The state of the work folder: identity, tools, credentials, SSH, repos,
-worktrees, instances of the local environment, the autopilot, locks, the
-journal and the helper agents and skills of its agent.
+"""The state of the work folder: identity, tools, credentials, SSH, the
+permission settings of its agent, repos, worktrees, instances of the local
+environment, the autopilot, locks, the journal and the helper agents and
+skills of its agent.
 
   itm doctor              the full report
   itm doctor --summary    identity and only what needs attention
@@ -13,10 +14,11 @@ An agent runs it at the start of a session. It does not reach the network
 nor the URL of a remote: only whether they are in order. Exits with 1 when
 something needs attention.
 """
+import os
 import platform
 import re
 
-from .. import config, credstore, helpers, instances, locks, ssh
+from .. import agents, config, credstore, helpers, instances, locks, ssh
 from ..autopilot import rounds
 from .. import gitutil as git
 from ..base import ItmError
@@ -180,6 +182,26 @@ def check_worktrees(report, root, repos):
                 report.flag("repos/%s/%s is not a worktree of any repo: check it by hand." % (folder.name, sub.name))
 
 
+def check_agent_settings(report, root, cfg):
+    """The permission settings of a manual session of the work folder's agent
+    (ITM_AGENT): missing, unreadable, an entry of deny or ask that is not
+    there, or a denied entry that is also allowed. An agent without settings
+    is unprotected: said, not skipped."""
+    name = helpers.agent_name(cfg)
+    cls = agents.ADAPTERS.get(name) if name != "none" else None
+    adapter = cls() if cls is not None else None
+    path = adapter.manual_settings_path(root) if adapter is not None else None
+    if path is None:
+        report.note("%s: the agent has no permission settings; its manual sessions are unprotected" % name)
+        return
+    problems = adapter.manual_settings_problems(root)
+    if problems:
+        report.flag("%s: %s. itm init adds what is missing and keeps your entries" % (name, "; ".join(problems)))
+    else:
+        report.ok("%s: %s denies, asks and allows what issue-to-merge sets"
+                  % (name, os.path.relpath(str(path), str(root)).replace(os.sep, "/")))
+
+
 def check_instances(report, root):
     """The declarations of catalog/instances.tsv and the reservations: a
     malformed declaration, a reservation that does not make sense or one
@@ -334,6 +356,10 @@ def execute(args):
             report.ok("work folder: identity, hooks and SSH")
     elif not (root / ".git").exists():
         report.ok("the work folder is not a git repository")
+    report.section_end()
+
+    report.section("Agent permissions (manual sessions)")
+    check_agent_settings(report, root, cfg)
     report.section_end()
 
     report.section("Repos")
