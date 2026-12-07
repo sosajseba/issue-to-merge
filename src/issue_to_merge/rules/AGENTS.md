@@ -55,6 +55,7 @@ the same confirmations.
 | `itm commit` | Commit with a diffstat first | available |
 | `itm push` | Push the work branch and, with `--pr`, open the pull request; `--dry-run` runs every check without publishing | available |
 | `itm sync-main` | Bring the current default branch into the work branch | available |
+| `itm update` | Bring the work folder (its rules) and the journal up to date, fast-forward only, asking the remote at most every 30 minutes (`--force` asks now), and clean up the merged branches of the work folder | available |
 | `itm update-repos` | Safe fast-forward of the clones and cleanup of merged branches | available |
 | `itm journal` | Commit the journal path by path and push it to its private remote at once, with a lock for parallel sessions; `push --list` shows what is pending; `init` and `remote` set it up | available |
 | `itm audit` | Search a whole repo, and its history, for credentials, local paths and copied agent configuration | available |
@@ -86,11 +87,27 @@ hooks that another tool may have overwritten.
 
 ## At the start of a session
 
-1. If the work folder is a git repository, bring it up to date with a
-   fast-forward only (`git pull --ff-only`). If it cannot (local changes that
-   collide, a history that diverged, no network), tell the person and go on
-   with what is local: never reset, stash, rebase or switch branches to make
-   it pass.
+1. **Bring it up to date, before anything else:** `itm update`. It brings the
+   latest of the work folder (its rules) and of the journal: what the person
+   changed from another machine and the pull requests already merged.
+   - Run it when the session opens and when each new request starts, without
+     thinking about it: it asks the remote at most once every 30 minutes
+     (`ITM_UPDATE_MINUTES`) and within that interval it does not go to the
+     network, unless the work folder is on a branch with commits that are not
+     on its default branch.
+   - `--force` only when the person says they just pushed or merged something
+     of the work folder or the journal.
+   - If it says `AGENTS.md` changed, read it again before going on: the copy
+     loaded when the session opened is old.
+   - Fast-forward only. If it reports something it could not bring (local
+     changes that collide, a history that diverged, no network), tell the
+     person and go on with what is local: never reset, stash, rebase or switch
+     branches to make it pass.
+   - It cleans up only the merged branches of the work folder: if the branch
+     in use is one of them and has no changes, it goes back to the default
+     branch and deletes it, locally and on GitHub.
+   - It does not touch the repos: `itm branch` brings the base of each one up
+     to date when a task starts, and `itm update-repos` all of them.
 2. If `.itm/rules/` is missing, or its `VERSION` is not the one
    `itm --version` prints, run `itm init`: it refreshes the base rules and
    never touches your files.

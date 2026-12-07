@@ -24,6 +24,7 @@ COMMANDS = {
     "commit": ("commit", "commit in a repo of the work folder, with the diffstat first"),
     "push": ("push", "push the work branch and open the pull request; --dry-run checks without publishing"),
     "sync-main": ("sync_main", "bring the current default branch into the work branch"),
+    "update": ("update", "pull the latest rules and journal and clean merged branches, at most every 30 minutes"),
     "update-repos": ("update_repos", "safe fast-forward of the clones and cleanup of merged branches"),
     "journal": ("journal", "commit and push the journal to a private remote, with a lock for parallel sessions"),
     "audit": ("audit", "search a whole repo, and its history, for credentials, leaks and agent configuration"),
