@@ -132,7 +132,7 @@ verified by the main session before it states it. A helper you edit is kept;
 
 | | |
 | --- | --- |
-| **Work folder** | `init`, `setup`, `credentials`, `doctor`, `hooks`, `catalog`, `clone`, `update-repos` |
+| **Work folder** | `init`, `setup`, `credentials`, `doctor`, `hooks`, `catalog`, `clone`, `update`, `update-repos` |
 | **The circuit** | `branch`, `commit`, `push`, `sync-main`, `ci`, `merge` |
 | **GitHub** | `issue`, `comment`, `review`, `read`, `api` |
 | **Checks** | `audit`, `mutate`, `test`, `verify`, `measure` |

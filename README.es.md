@@ -133,7 +133,7 @@ instalado.
 
 | | |
 | --- | --- |
-| **Carpeta de trabajo** | `init`, `setup`, `credentials`, `doctor`, `hooks`, `catalog`, `clone`, `update-repos` |
+| **Carpeta de trabajo** | `init`, `setup`, `credentials`, `doctor`, `hooks`, `catalog`, `clone`, `update`, `update-repos` |
 | **El circuito** | `branch`, `commit`, `push`, `sync-main`, `ci`, `merge` |
 | **GitHub** | `issue`, `comment`, `review`, `read`, `api` |
 | **Controles** | `audit`, `mutate`, `test`, `verify`, `measure` |
