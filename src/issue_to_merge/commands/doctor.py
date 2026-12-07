@@ -1,6 +1,6 @@
 """The state of the work folder: identity, tools, credentials, SSH, repos,
-worktrees, instances of the local environment, the autopilot, locks and the
-journal.
+worktrees, instances of the local environment, the autopilot, locks, the
+journal and the helper agents and skills of its agent.
 
   itm doctor              the full report
   itm doctor --summary    identity and only what needs attention
@@ -16,7 +16,7 @@ something needs attention.
 import platform
 import re
 
-from .. import config, credstore, instances, locks, ssh
+from .. import config, credstore, helpers, instances, locks, ssh
 from ..autopilot import rounds
 from .. import gitutil as git
 from ..base import ItmError
@@ -221,6 +221,33 @@ def unpushed(report, path, label):
         report.ok("%s up to date with its remote (as of the last fetch)" % label)
 
 
+HELPER_STATES = {
+    helpers.MISSING: "missing: itm init installs it",
+    helpers.OUTDATED: "from an older version: itm init updates it",
+}
+
+
+def check_helpers(report, root, cfg):
+    """What is installed of the helper agents and skills of the work folder's
+    agent. An agent without support is reported, not flagged: its session
+    does that work itself."""
+    try:
+        _, rows, reason = helpers.report(root, cfg)
+    except ItmError as error:
+        report.flag(str(error))
+        return
+    if reason:
+        report.note(reason)
+        return
+    for rel, current in rows:
+        if current == helpers.CURRENT:
+            report.ok("%s installed" % rel)
+        elif current == helpers.EDITED:
+            report.ok("%s installed, edited by you (itm init keeps it)" % rel)
+        else:
+            report.note("%s %s" % (rel, HELPER_STATES[current]))
+
+
 def pending_improvements(root):
     """How many improvements in journal/improvements/ wait for a decision or
     a pull request."""
@@ -358,6 +385,10 @@ def execute(args):
                         % pending)
     else:
         report.note("there is no journal/: itm init creates it")
+    report.section_end()
+
+    report.section("Helper agents and skills (%s=%s)" % (helpers.AGENT_VARIABLE, helpers.agent_name(cfg)))
+    check_helpers(report, root, cfg)
     report.section_end()
 
     report.section("Sync")
