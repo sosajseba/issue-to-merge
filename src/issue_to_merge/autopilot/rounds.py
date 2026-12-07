@@ -58,7 +58,8 @@ no write request to GitHub, no label, no launch, no local state.
 
 The state is in .itm/autopilot/: sessions/<repo>-<n>/ (the record, the
 command, the output of a headless session), history.jsonl (one row per
-session closed or resumed, with its cost), launches.jsonl (the daily cap),
+session closed or resumed, with its cost, the version it ran with and, when
+merged, the hours from the issue to the merge), launches.jsonl (the daily cap),
 pause, and last-pass.json (what `itm doctor` shows without the network).
 """
 import datetime
@@ -68,7 +69,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .. import agents, config, finish, github, launchers, locks
+from .. import agents, config, finish, github, launchers, locks, merges
 from .. import gitutil as git
 from ..base import ItmError, info, read_text, warn
 from ..published import check_policy
@@ -269,6 +270,20 @@ def request_type(kind, item):
     return "bug" if "bug" in candidates.labels_of(item or {}) else "requirement"
 
 
+def time_to_merge(gh, repo, number, pr, kind):
+    """From the issue (from the pull request, in a revert) to the merge:
+    {"merged_at": ..., "hours_to_merge": ...}. Read-only, and it never stops
+    the close: without the data, the hours are None."""
+    try:
+        pull = gh.get("%s/pulls/%d" % (repo.base, pr)) or {}
+        start = pull.get("created_at") if kind == "revert" else \
+            (gh.get("%s/issues/%d" % (repo.base, number)) or {}).get("created_at")
+    except ItmError as error:
+        warn("the time to merge of %s#%d could not be read: %s" % (repo.repo, number, error))
+        return {"merged_at": None, "hours_to_merge": None}
+    return {"merged_at": pull.get("merged_at"), "hours_to_merge": merges.hours_between(start, pull.get("merged_at"))}
+
+
 # --- the pass ---------------------------------------------------------------------
 
 class Pass:
@@ -301,7 +316,9 @@ class Pass:
             "title": record.get("title"), "end": end, "reason": reason, "pr": record.get("pr"),
             "minutes": int(max(0, now() - started) // 60), "fast_death": bool(fast),
             "agent": record.get("agent"), "model": record.get("model"), "session_id": record.get("session_id"),
-            "cost_usd": (cost or {}).get("cost_usd"), "tokens": (cost or {}).get("tokens")})
+            "cost_usd": (cost or {}).get("cost_usd"), "tokens": (cost or {}).get("tokens"),
+            "version": record.get("version"), "merged_at": record.get("merged_at"),
+            "hours_to_merge": record.get("hours_to_merge")})
 
     # -- 1. the sessions
 
@@ -408,6 +425,9 @@ class Pass:
             record.update(end=end, reason=reason, pr=pr, fast_death=bool(fast))
             self.save(record)
         end, reason = record["end"], record["reason"]
+        if end == finish.MERGED and record.get("pr") and "hours_to_merge" not in record:
+            record.update(time_to_merge(self.gh, repo, number, record["pr"], record.get("kind")))
+            self.save(record)
         if not record.get("labeled"):
             if end == finish.NEEDS_PERSON:
                 set_labels(self.gh, repo, number, add=[repo.label("needs-person")], remove=[repo.label("in-progress")])
@@ -553,7 +573,9 @@ class Pass:
                   "model": model, "effort": effort, "started": stamp,
                   "launched_at": datetime.datetime.fromtimestamp(stamp, datetime.timezone.utc).strftime(
                       "%Y-%m-%dT%H:%M:%SZ"),
-                  "resumed": None, "zone": list(candidate.zone), "launcher": self.launcher}
+                  "resumed": None, "zone": list(candidate.zone), "launcher": self.launcher,
+                  # The rules and controls it ran with: to compare before and after a change.
+                  "version": merges.version(self.root)}
         # An end left by an earlier session of the same issue is not this one's.
         try:
             finish.record_path(self.root, repo.repo, number).unlink()
