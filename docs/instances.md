@@ -16,11 +16,11 @@ the work, through a small contract that any repo can meet with a script.
 ## The contract
 
 Declare the repo in `catalog/instances.tsv` of your work folder: three
-columns separated by TAB.
+columns separated by TAB, and a fourth one if the repo has `--seed`.
 
 ```
-# repo	script	URL variable (- if none)
-my-app	dev.sh	APP_URL
+# repo	script	URL variable (- if none)	seed input (optional)
+my-app	dev.sh	APP_URL	psql
 ```
 
 - **script**: a path inside the repo, with forward slashes (a link that
@@ -30,6 +30,12 @@ my-app	dev.sh	APP_URL
   current folder, with a time limit per call.
 - **URL variable**: the variable of `--env` that holds the address of the
   app, for the commands that open it in a browser; `-` if there is none.
+- **seed input**: what `--seed` does with the file, for `itm seed`.
+  `psql` if it hands it to psql (`psql -f -`, `docker exec -i ... psql`):
+  itm checks the file first (below). `other` if it reads it some other way
+  (sqlite3, an HTTP call) and checking it is its own business. Without this
+  column, `itm seed` refuses: it cannot know whether the file reaches a
+  shell. The other commands do not need it.
 
 The script understands these calls. `N` goes from 1 to 9; `0` is the default
 environment, the one the clone uses.
@@ -78,7 +84,18 @@ Rules for the script:
   themes, steps, accessibility) and brings it down at the end. Half up, or
   someone else's, it stops without touching it.
 - `itm seed <repo>@<n> <file>`: runs `--seed` with the file on its standard
-  input, against the copy's instance.
+  input, against the copy's instance. With the seed input `psql`, it first
+  reads the file as psql does and refuses it whole, naming the line, if it
+  carries anything with which psql runs a system command: `\!`, an output
+  to a pipe (`\o |cmd`, `\g |cmd`, `\w |cmd`), backticks in a
+  meta-command, `\copy ... program`, the editor (`\e`), `\i` or `\ir`
+  (another file nobody checked) or an unquoted variable (`:name`, whose
+  value psql reads again as if it were in the file). Quoted variables
+  (`:'name'`, `:"name"`), `\set`, `\gset`, `\echo` and `\if` keep
+  working; strings, dollar quotes and comments do not count. A file that is
+  not UTF-8 is refused. `COPY ... FROM PROGRAM` on the server side is SQL,
+  not psql: a text check cannot close it; a `--seed` that does not connect
+  as a superuser does.
 - From then on, every command that uses the environment of a copy takes its
   instance by itself. A copy never runs against another copy's instance: an
   `--instance` that is not its own is refused. A worktree without its

@@ -32,6 +32,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/measure.mjs` | The browser part of `itm measure` (Playwright, run by node) |
 | `src/issue_to_merge/verify.mjs` | The browser part of `itm verify` (the repo's Playwright, run by node) |
 | `src/issue_to_merge/instances.py` | Instances of the local environment: the declarations of `catalog/instances.tsv`, the repo's script and the reservations in `.itm/instances/` |
+| `src/issue_to_merge/psqlcheck.py` | The check of a seed file handed to psql (`itm seed` with the seed input `psql`): what makes psql run a system command is refused |
 | `src/issue_to_merge/testenv.py` | The test environment of a repo (`.itm/test-env/<repo>.env`), the copy's instance on top, and the suite locks (`catalog/serial-suites.tsv`) |
 | `src/issue_to_merge/processes.py` | Processes started by itm: the fingerprint of their start time (a reused pid is not the same process), the interrupt and the cut of the tree, shared by `itm test`, `itm mutate` and the autopilot |
 | `src/issue_to_merge/launchers.py` | The launchers of the autopilot (tmux, headless): open, alive and close a session, and the wrapper `itm autopilot _run` |

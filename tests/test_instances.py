@@ -53,6 +53,14 @@ class DeclarationTest(GitCase):
         self.assertEqual(table["demo"].script, "scripts/dev.sh")
         self.assertEqual(table["demo"].url_variable, "APP_URL")
         self.assertIsNone(table["other"].url_variable)
+        self.assertIsNone(table["demo"].seed_input)
+
+    def test_the_seed_input_is_an_optional_fourth_column(self):
+        self.declare("a\tdev.sh\t-\tpsql\nb\tdev.py\t-\tother\nc\tdev.py\t-\n")
+        table = instances.load(self.root)
+        self.assertEqual(table["a"].seed_input, "psql")
+        self.assertEqual(table["b"].seed_input, "other")
+        self.assertIsNone(table["c"].seed_input)
 
     def test_malformed_rows_fail_closed(self):
         for row, fragment in [
@@ -67,6 +75,9 @@ class DeclarationTest(GitCase):
             ("demo\t-x.sh\t-\n", "relative path"),
             ("demo\tdev.sh\tAPP-URL\n", "not a variable name"),
             ("demo\tdev.sh\t-\ndemo\tdev.py\t-\n", "already declared"),
+            ("demo\tdev.sh\t-\tsqlite\n", "psql or other"),
+            ("demo\tdev.sh\t-\tPSQL\n", "psql or other"),
+            ("demo\tdev.sh\t-\tpsql\textra\n", "three columns"),
         ]:
             self.declare(row)
             with self.assertRaises(ItmError, msg=row) as caught:
@@ -240,7 +251,7 @@ class EndToEndTest(GitCase):
         self.git("-C", self.repo, "add", "-A")
         self.git("-C", self.repo, "commit", "-q", "--no-verify", "-m", "feat: demo app")
         self.git("-C", self.repo, "push", "-q", "--no-verify", "origin", "main")
-        write(self.root / "catalog" / "instances.tsv", "demo\tdev.py\tDEMO_URL\n")
+        write(self.root / "catalog" / "instances.tsv", "demo\tdev.py\tDEMO_URL\tother\n")
 
     def worktree(self, n):
         path = self.root / "repos" / ".wt" / ("demo-%d" % n)
@@ -316,6 +327,35 @@ class EndToEndTest(GitCase):
         self.assertNotEqual(code, 0)
         self.assertIn("has no instance", err)
         self.assertFalse((self.home / "default.sqlite").exists())
+
+    def test_seed_without_a_declared_seed_input_is_refused(self):
+        write(self.root / "catalog" / "instances.tsv", "demo\tdev.py\tDEMO_URL\n")
+        self.worktree(11)
+        self.assertEqual(self.itm("instance", "demo@11")[0], 0)  # the other commands take the row as it is
+        sql = self.tmp / "seed.sql"
+        write(sql, "INSERT INTO notes (text) VALUES ('x');\n")
+        code, out, err = self.itm("seed", "demo@11", str(sql))
+        self.assertNotEqual(code, 0)
+        self.assertIn("fourth column", err)
+        self.assertNotIn("seeding", out)
+        self.assertEqual(self.notes(1), ["welcome to instance 1"])
+
+    def test_seed_for_psql_refuses_what_runs_a_system_command(self):
+        write(self.root / "catalog" / "instances.tsv", "demo\tdev.py\tDEMO_URL\tpsql\n")
+        self.worktree(11)
+        self.assertEqual(self.itm("instance", "demo@11")[0], 0)
+        sql = self.tmp / "shell.sql"
+        write(sql, "BEGIN;\nINSERT INTO notes (text) VALUES ('x');\n\\! id\nCOMMIT;\n")
+        code, out, err = self.itm("seed", "demo@11", str(sql))
+        self.assertNotEqual(code, 0)
+        self.assertIn("Line 3", err)
+        self.assertIn("\\! runs a system command", err)
+        self.assertNotIn("seeding", out)
+        self.assertEqual(self.notes(1), ["welcome to instance 1"])
+        write(sql, "INSERT INTO notes (text) VALUES ('a \\! b: in a string');\n")
+        code, out, err = self.itm("seed", "demo@11", str(sql))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.notes(1), ["welcome to instance 1", "a \\! b: in a string"])
 
     def test_seed_fails_with_the_script(self):
         self.worktree(11)

@@ -21,7 +21,9 @@ To use it with issue-to-merge, copy this folder into a repo of your own,
 declare it in `catalog/instances.tsv` of your work folder:
 
 ```
-instances-demo	dev.py	DEMO_URL
+instances-demo	dev.py	DEMO_URL	other
 ```
+
+(`other`: its `--seed` hands the file to sqlite, not to psql.)
 
 and run `itm instance instances-demo@<issue>` in each worktree.

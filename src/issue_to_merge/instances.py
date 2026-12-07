@@ -7,7 +7,10 @@ The contract (docs/instances.md):
 
   catalog/instances.tsv declares the repo: three columns separated by TAB,
   repo, script (a path inside the repo) and the variable of the URL of its
-  app ("-" if it has none). A repo that is not there has no instances.
+  app ("-" if it has none), and an optional fourth, the seed input: "psql"
+  (--seed hands the file to psql, and itm seed checks it first) or "other"
+  (the script reads it some other way and checks it itself). Without it,
+  itm seed refuses. A repo that is not there has no instances.
 
   <script> --instance N --prepare   create, migrate and seed instance N
   <script> --instance N --env       print KEY=value lines for instance N
@@ -52,6 +55,9 @@ from .repos import REPO_NAME_RE, WORKTREE_NAME_RE, worktree_dir
 DECLARATIONS = "catalog/instances.tsv"
 MAXIMUM = 9
 RESERVED, PREPARED = "reserved", "prepared"
+# The values of the fourth column: what --seed does with the file.
+SEED_PSQL, SEED_OTHER = "psql", "other"
+SEED_INPUTS = (SEED_PSQL, SEED_OTHER)
 # The lock kind held on a copy (<repo>@<n>) while its instance is prepared or
 # removed: the cleanup does not remove a worktree that holds it.
 PREPARING_LOCK = "instance-prepare"
@@ -86,8 +92,10 @@ def number(text):
 # --- the declaration --------------------------------------------------------
 
 class Declaration:
-    def __init__(self, repo, script, url_variable):
+    def __init__(self, repo, script, url_variable, seed_input=None):
         self.repo, self.script, self.url_variable = repo, script, url_variable
+        # SEED_PSQL, SEED_OTHER or None (not declared: itm seed refuses).
+        self.seed_input = seed_input
 
 
 def _valid_script(script):
@@ -99,9 +107,10 @@ def _valid_script(script):
 
 def load(root):
     """{repo: Declaration} from catalog/instances.tsv. Without the file, none.
-    Fails closed (ItmError): a row without its three columns, a repo that is
-    not a name, a script that is not a relative path inside the repo, a URL
-    variable that is not a name, or a repeated repo."""
+    Fails closed (ItmError): a row without its three columns (or with more
+    than four), a repo that is not a name, a script that is not a relative
+    path inside the repo, a URL variable that is not a name, a seed input
+    that is not psql or other, or a repeated repo."""
     path = Path(root) / DECLARATIONS
     if not path.exists():
         return {}
@@ -116,19 +125,22 @@ def load(root):
             continue
         cols = [c.strip() for c in line.split("\t")]
         where = "%s:%d" % (DECLARATIONS, line_number)
-        if len(cols) != 3 or not all(cols):
+        if len(cols) not in (3, 4) or not all(cols):
             raise ItmError("%s: three columns separated by TAB are required: repo, script and URL variable "
-                           "(- if none)" % where)
-        repo, script, url_variable = cols
+                           "(- if none), and an optional fourth, the seed input (psql or other)" % where)
+        repo, script, url_variable = cols[:3]
+        seed_input = cols[3] if len(cols) == 4 else None
         if not REPO_NAME_RE.match(repo) or repo in (".", ".."):
             raise ItmError("%s: %r is not a repo name" % (where, repo))
         if not _valid_script(script):
             raise ItmError("%s: %r is not a relative path inside the repo (forward slashes, no ..)" % (where, script))
         if url_variable != "-" and not url_variable.isidentifier():
             raise ItmError("%s: %r is not a variable name (- if there is none)" % (where, url_variable))
+        if seed_input is not None and seed_input not in SEED_INPUTS:
+            raise ItmError("%s: the seed input is psql or other, not %r" % (where, seed_input))
         if repo in table:
             raise ItmError("%s: %r is already declared above" % (where, repo))
-        table[repo] = Declaration(repo, script, None if url_variable == "-" else url_variable)
+        table[repo] = Declaration(repo, script, None if url_variable == "-" else url_variable, seed_input)
     return table
 
 
