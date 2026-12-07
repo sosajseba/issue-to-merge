@@ -61,7 +61,8 @@ agente y toda persona, cada vez.
 - **Un autopiloto.** `itm autopilot` toma los issues que aprobás y corre una
   sesión de un agente por issue, hasta un pull request en verde o hasta el
   merge, detrás de los mismos controles, con pausa y corte y los lanzadores y
-  programadores de los tres sistemas. Ver
+  programadores de los tres sistemas. Sus commits y pull requests llevan el
+  trailer `Autopilot-Session: <repo>@<n>`, así los distinguís de los tuyos. Ver
   [docs/autopilot.es.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.es.md).
 
 Anda con cualquier agente que lea `AGENTS.md`: Claude Code, Codex, Cursor,

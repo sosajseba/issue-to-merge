@@ -24,6 +24,11 @@ content (what goes into the commit, not what is on disk) and it stops with
 the list of the ones that are not formatted: the CI of a Go repo refuses
 them and it costs another commit and another round. Without gofmt on the
 PATH it warns and goes on: it is not a security control.
+
+In an autopilot session (ITM_AUTOPILOT_SESSION), the message also gets the
+trailer Autopilot-Session: <repo>@<n> (git commit --trailer), without
+changing the identity: it tells a commit of those sessions apart from one of
+a session a person directed. Outside them, the message stays as it came.
 """
 import shutil
 import subprocess
@@ -72,9 +77,11 @@ def execute(args):
     info("Changes to commit in %s:" % name)
     git.passthrough(["-C", repo, "diff", "--cached", "--stat"])
     info("")
+    mark = session.trailer()
+    extra = ["--trailer", mark] if mark else []
     if args.file:
-        return git.passthrough(["-C", repo, "commit", "-F", str(Path(args.file).resolve())])
-    return git.passthrough(["-C", repo, "commit"] + [a for m in args.messages for a in ("-m", m)])
+        return git.passthrough(["-C", repo, "commit", "-F", str(Path(args.file).resolve())] + extra)
+    return git.passthrough(["-C", repo, "commit"] + [a for m in args.messages for a in ("-m", m)] + extra)
 
 
 def go_files(repo):
