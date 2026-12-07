@@ -16,6 +16,16 @@ The folder gets:
   .gitignore               keeps repos/, .itm/ (personal settings) and journal/
                            (its own private repository: itm journal) out
   .itm/rules/              the base rules and their flows (not versioned)
+  .claude/agents/          for Claude Code (the agent of ITM_AGENT): two helper
+  .claude/skills/          agents, output-reader and reviewer, and two skills,
+                           request and development
+
+The helper agents read and report, with read-only tools; the skills point to
+the flows in .itm/rules/. ITM_AGENT=none installs neither, and an agent
+without support for them is reported. A helper file you edited is kept; one
+that still is what itm wrote is updated to the installed version
+(.itm/agent-files.json keeps the fingerprints; on a copy without it, such as
+another machine, every helper file that exists is kept).
 
 It never overwrites your files: a file that already exists is kept as it is,
 so running it again only adds what is missing. If a path exists with the wrong
@@ -28,7 +38,7 @@ Your rules go in AGENTS.md, which points to them; do not edit the copy.
 """
 import os
 
-from .. import __version__
+from .. import __version__, config, helpers
 from ..base import ItmError
 
 MARKER = "itm.env"
@@ -39,6 +49,10 @@ _ITM_ENV = """\
 # not versioned).
 #
 # This file also marks the folder as an issue-to-merge work folder.
+#
+# The coding agent of this folder, for its helper agents and skills (itm init
+# installs them): claude (the default) or none.
+# ITM_AGENT=claude
 """
 
 _AGENTS_MD = """\
@@ -165,11 +179,17 @@ def _check(root):
             targets.append(RULES_TARGET + "/" + "/".join(parts[:depth]))
         targets.append(RULES_TARGET + "/" + rel)
     targets.append(RULES_TARGET + "/VERSION")
+    kinds = {rel: rel.endswith(".md") or rel.endswith("/VERSION") for rel in targets}
+    # The helper agents and skills are written in place too: the same check.
+    for rel, is_file in helpers.targets(_config(root)):
+        if rel not in kinds:
+            targets.append(rel)
+            kinds[rel] = is_file
     for rel in targets:
         path = os.path.join(root, *rel.split("/"))
         if not os.path.lexists(path):
             continue
-        is_file = rel.endswith(".md") or rel.endswith("/VERSION")
+        is_file = kinds[rel]
         if os.path.islink(path):
             problems.append("%s is a symbolic link" % rel)
         elif is_file and not os.path.isfile(path):
@@ -201,6 +221,7 @@ def execute(args):
         created.append(rel)
 
     _write_rules(root)
+    _, installed, reason = helpers.install(root, _config(root))
 
     if already:
         print("Work folder already initialized: %s" % root)
@@ -211,11 +232,25 @@ def execute(args):
     for rel in kept:
         print("  kept     %s" % rel)
     print("  rules    %s/ (issue-to-merge %s)" % (RULES_TARGET, __version__))
+    if reason:
+        print("  helpers  %s" % reason)
+    for rel, what in installed:
+        print("  helper   %s (%s)" % (rel, what))
     if "AGENTS.md" in kept and not _mentions(os.path.join(root, "AGENTS.md"), RULES_REF):
         print("Warning: AGENTS.md does not point to the base rules: add a line with %s" % RULES_REF)
     if not already:
         print("\nNext: write your local rules in AGENTS.md and open the folder with your agent.")
     return 0
+
+
+def _config(root):
+    """The configuration, if the folder has one yet (before the first run it
+    does not: the defaults apply)."""
+    if not os.path.isdir(root):
+        return None
+    # A configuration that cannot be read stops the init: the default agent
+    # would go against what the person set.
+    return config.load(root)
 
 
 def _write_rules(root):

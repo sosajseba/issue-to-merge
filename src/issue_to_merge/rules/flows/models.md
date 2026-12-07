@@ -124,6 +124,13 @@ They read and search; they do not edit or run commands. What they need from a
 command (a diff, a log, a file from another branch) is left in a file by
 whoever calls them.
 
+`itm init` installs two of them for the agent of the work folder (for Claude
+Code, in `.claude/agents/`): `output-reader` and `reviewer`, with read-only
+tools, and two skills that point to these flows, `request` and
+`development`. A file you edit is yours: `itm init` keeps it. With an agent
+that has no support for helper agents (`itm doctor` says so), the main
+session does that reading itself, with the same rules.
+
 - **Goes to a reader:** reading a lot to get a little, what can be read in
   parallel, and a second look.
 - **Stays in the main session:** editing, deciding, everything that publishes
