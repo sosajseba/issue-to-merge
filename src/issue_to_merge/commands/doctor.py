@@ -397,9 +397,8 @@ def execute(args):
         report.section_end()
 
     report.section("Locks (.itm/locks/)")
-    for lock, text in locks.stale(root):
-        report.flag("%s: %s, and that process no longer exists. If no other run is going on, delete it."
-                    % (lock.name, text))
+    for lock, text in locks.taken(root):
+        report.note("%s: held now (%s)" % (lock.name, text))
     report.section_end()
 
     report.section("Journal")
