@@ -39,7 +39,9 @@ agente y toda persona, cada vez.
   tuyo, cuyo head es el commit que pusheaste, con todas las corridas del CI en
   verde y la rama al día. Los cambios a `.github/`, permisos, secretos o
   infraestructura los mergea una persona, igual que las rutas que reserves por
-  repo en `catalog/reserved.tsv`.
+  repo en `catalog/reserved.tsv`. Un repo que figura en `catalog/mutations.tsv`
+  pide además una corrida de `itm mutate`, con todas las mutaciones en rojo,
+  sobre el head.
 - **Custodia de credenciales.** El token de GitHub vive en el almacén del
   sistema operativo (Administrador de credenciales de Windows, el Llavero de
   macOS, `systemd-creds` en Linux) y se lee dentro del proceso de la herramienta. Ningún comando lo
@@ -102,6 +104,13 @@ operan tus repos. Tiene tus reglas locales (`AGENTS.md`), el catálogo de tus
 repos, lo que sabés de ellos y un registro de pedidos; los repos se clonan
 adentro, en `repos/`. Las herramientas y las reglas base vienen del paquete;
 la carpeta de trabajo es tuya y queda privada.
+
+El registro es un repositorio git propio (`itm journal init`), con un remoto
+privado si querés una copia fuera de la máquina (`itm journal remote --create
+<nombre>`, que audita su historia antes del primer push). Cada sesión commitea
+solo sus entradas con `itm journal commit`, que las sube en el acto y espera a
+otra sesión que esté commiteando: varios agentes escriben el registro a la vez
+sin pisarse.
 
 Las reglas base son lo que sigue tu agente: cómo se trata un pedido (entender,
 clasificar, registrar, ejecutar, cerrar), las ramas, qué necesita tu

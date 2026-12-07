@@ -13,7 +13,8 @@ The folder gets:
   journal/analyses/        long analyses
   journal/improvements/    proposed changes to the rules and the tools
   repos/                   your repos, cloned on demand (not versioned)
-  .gitignore               keeps repos/ and .itm/ (personal settings) out
+  .gitignore               keeps repos/, .itm/ (personal settings) and journal/
+                           (its own private repository: itm journal) out
   .itm/rules/              the base rules and their flows (not versioned)
 
 It never overwrites your files: a file that already exists is kept as it is,
@@ -90,6 +91,8 @@ _GITIGNORE = """\
 repos/
 # Personal settings (identity, account): never versioned.
 .itm/
+# The journal is its own private repository (itm journal init).
+journal/
 """
 
 # (relative path, content) for files, (relative path, None) for folders. The

@@ -12,7 +12,8 @@ from unittest import mock
 
 from issue_to_merge.base import ItmError
 from issue_to_merge.commands import merge
-from issue_to_merge.commands.merge import load_reserved, path_pattern, pr_filters, reserved_paths
+from issue_to_merge.commands import mutate
+from issue_to_merge.commands.merge import load_mutations, load_reserved, path_pattern, pr_filters, reserved_paths
 
 from .fakegithub import BASE, HEAD, MAIN_SHA, ME, OWNER, REPO, GitHubCase
 from .gitfixtures import needs_git
@@ -42,6 +43,51 @@ class PathsTest(unittest.TestCase):
     def test_the_previous_path_of_a_rename_counts(self):
         found = reserved_paths([{"filename": "notes/readme.txt", "previous_filename": ".github/CODEOWNERS"}])
         self.assertEqual([p for p, _ in found], [".github/CODEOWNERS"])
+
+
+class MutationsCatalogTest(unittest.TestCase):
+    """catalog/mutations.tsv: the repos whose pull requests need mutations."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="itm-mutations-"))
+        self.addCleanup(shutil.rmtree, str(self.tmp), ignore_errors=True)
+
+    def catalog(self, *lines):
+        write(self.tmp / "catalog" / "mutations.tsv", "".join(line + "\n" for line in lines))
+
+    def test_without_the_file_nothing_is_required(self):
+        self.assertIsNone(load_mutations(self.tmp, ["demo"]))
+
+    def test_the_repo_by_any_of_its_names_and_only_it(self):
+        self.catalog("# repo\treason", "", "Demo\tthe tests must bite")
+        self.assertEqual(load_mutations(self.tmp, ["other", None, "demo"]), "the tests must bite")
+        self.assertIsNone(load_mutations(self.tmp, ["other"]))
+
+    def test_a_malformed_row_of_the_repo_fails(self):
+        for row in ("demo", "demo\t", "demo\treason\textra"):
+            self.catalog("other\tfine", row)
+            with self.assertRaisesRegex(ItmError, "catalog/mutations.tsv:2: two columns", msg=repr(row)):
+                load_mutations(self.tmp, ["demo"])
+            self.assertEqual(load_mutations(self.tmp, ["other"]), "fine", repr(row))
+
+    def test_a_row_whose_repo_cannot_be_told_fails_for_every_repo(self):
+        for row in ("octo-org/demo\treason", "demo.git\treason", "..\treason", "\treason"):
+            self.catalog(row)
+            with self.assertRaisesRegex(ItmError, "catalog/mutations.tsv:1", msg=repr(row)):
+                load_mutations(self.tmp, ["other"])
+
+    def test_a_file_that_cannot_be_read(self):
+        (self.tmp / "catalog" / "mutations.tsv").mkdir(parents=True)
+        with self.assertRaisesRegex(ItmError, "cannot be read"):
+            load_mutations(self.tmp, ["demo"])
+
+    def test_a_catalog_folder_that_is_a_file(self):
+        write(self.tmp / "catalog", "not a folder")
+        with self.assertRaisesRegex(ItmError, "cannot be read"):
+            load_mutations(self.tmp, ["demo"])
+
+    def test_the_key_is_the_one_itm_mutate_records(self):
+        self.assertEqual(merge.MUTATED_KEY, mutate.CONFIG_KEY)
 
 
 class ReservedCatalogTest(unittest.TestCase):
@@ -305,6 +351,49 @@ class MergeTest(MergeCase):
         self.reserve("demo\tsrc/app.py")
         self.refused("catalog/reserved.tsv:1: three columns")
 
+    def require_mutations(self, *lines):
+        write(self.tmp / "work" / "catalog" / "mutations.tsv", "".join(line + "\n" for line in lines))
+
+    def test_without_the_declaration_mutations_are_not_asked(self):
+        self.merge_options = {"mutated": None}
+        self.merge()
+        self.assertFalse(any("mutations" in line for line in self.lines), self.lines)
+
+    def test_mutations_recorded_on_the_head(self):
+        self.require_mutations("%s\tthe tests must bite" % REPO)
+        self.merge_options = {"mutated": HEAD}
+        self.assertTrue(self.merge()["merged"])
+        self.assertTrue(any(line.startswith("  [OK] mutations:") and HEAD[:12] in line for line in self.lines),
+                        self.lines)
+
+    def test_a_dry_run_shows_the_mutations_check(self):
+        self.require_mutations("%s\tthe tests must bite" % REPO)
+        self.merge_options = {"mutated": HEAD}
+        self.assertIsNone(self.merge(dry_run=True))
+        self.assertTrue(any(line.startswith("  [OK] mutations:") for line in self.lines), self.lines)
+        self.merge_options = {"mutated": None}
+        self.lines.clear()
+        with self.assertRaisesRegex(ItmError, "Not merged"):
+            self.merge(dry_run=True)
+        self.assertTrue(any(line.startswith("  [NO] the repo requires mutations") for line in self.lines), self.lines)
+
+    def test_no_mutations_recorded(self):
+        self.require_mutations("%s\tthe tests must bite" % REPO)
+        self.merge_options = {"mutated": None, "copy": "repos/.wt/demo-5"}
+        self.refused("requires mutations in catalog/mutations.tsv (the tests must bite) and no run is recorded "
+                     "on this branch %s: with everything committed on the head, run itm mutate <spec.json> "
+                     "--repo repos/.wt/demo-5" % HEAD[:12])
+
+    def test_mutations_recorded_on_another_commit(self):
+        self.require_mutations("%s\tthe tests must bite" % REPO)
+        self.merge_options = {"mutated": MAIN_SHA}
+        self.refused("the last run recorded is on %s, not on the head" % MAIN_SHA[:12])
+
+    def test_a_malformed_mutations_row(self):
+        self.require_mutations("%s" % REPO)
+        self.merge_options = {"mutated": HEAD}
+        self.refused("catalog/mutations.tsv:1: two columns")
+
     def test_a_red_run(self):
         self.runs[0]["conclusion"] = "failure"
         self.refused("ended in failure")
@@ -423,6 +512,11 @@ class DocumentationTest(MergeCase):
         self.pr["changed_files"] = 3
         self.refused("test runs on this pull request and did not run")
 
+    def test_documentation_needs_no_mutations(self):
+        write(self.tmp / "work" / "catalog" / "mutations.tsv", "%s\tthe tests must bite\n" % REPO)
+        self.merge()
+        self.assertTrue(any(line.startswith("  [--] the repo requires mutations") for line in self.lines), self.lines)
+
     def test_what_did_run_still_has_to_be_green(self):
         self.runs = [{"id": 9, "workflow_id": 7, "name": "spell", "event": "pull_request", "status": "completed",
                       "conclusion": "failure"}]
@@ -469,6 +563,19 @@ class MergeCommandTest(MergeCase):
         self.assertEqual(code, 1)
         self.assertIn("a path reserved in catalog/reserved.tsv (the app): src/app.py", out)
         self.assertEqual(self.gh_server.sent("PUT"), [])
+
+    def test_the_catalog_requires_the_mutations_itm_mutate_recorded(self):
+        self.record(HEAD)
+        write(self.root / "catalog" / "mutations.tsv", "%s\tthe tests must bite\n" % REPO)
+        code, out, _ = self.itm("merge", REPO, "5", "--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("no run is recorded on this branch", out)
+        self.assertIn("--repo %s" % os.path.join("repos", REPO), out)
+        subprocess.run(["git", "-C", str(self.clone), "config", "branch.fix/5-thing.itmmutated", HEAD], check=True)
+        code, out, err = self.itm("merge", REPO, "5")
+        self.assertEqual(code, 0, err)
+        self.assertIn("[OK] mutations:", out)
+        self.assertEqual(len(self.gh_server.sent("PUT")), 1)
 
     def test_a_clone_in_a_folder_with_another_name_and_its_worktree(self):
         folder = self.root / "repos" / "my-folder"

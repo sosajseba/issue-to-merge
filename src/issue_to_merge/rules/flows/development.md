@@ -60,7 +60,10 @@ itm branch <repo> --branch feature/<slug> --task "<what is done>"
   Say that it passed with the summary in view, not without looking.
 - To prove that a test catches what it is meant to catch, `itm mutate`: it
   changes an exact text, runs the test and restores the file. A mutation that
-  survives is covered with a test on the same branch.
+  survives is covered with a test on the same branch. In a repo of
+  `catalog/mutations.tsv`, `itm merge` asks for a run with every mutation red
+  on the head: run it with everything committed (a run with uncommitted
+  changes is not recorded), and again after any new commit.
 - What you start in order to verify (a local environment, a test server) is
   stopped at the end, without asking.
 - Review the diff: `git -C repos/<repo> diff --stat`. If the line count does
@@ -111,7 +114,7 @@ Stop and ask the person, instead of going on, if:
   more pull requests);
 - the dry run, a hook or a control refused something, or there is a conflict
   with the default branch;
-- something is not verified: a red test;
+- something is not verified: a red test, or the mutations the repo asks for;
 - the pull request touches permissions, secrets, `.github/workflows/`, the
   infrastructure or a path reserved in `catalog/reserved.tsv`.
 
@@ -161,7 +164,8 @@ request only if the person asks.
   go-ahead to the plan covers it. `itm merge <repo> <n>` does the controls,
   failing closed (see its `--help`): own pull request, head pushed by this
   session, the whole CI green, the branch up to date with the default branch
-  (if not, `itm sync-main`, push and wait for the CI again), no conflicts.
+  (if not, `itm sync-main`, push and wait for the CI again), no conflicts,
+  and in a repo of `catalog/mutations.tsv` the mutations on the head.
 - If a control does not pass, it is not forced: fix the cause (a red CI, a
   branch behind) or tell the person. Never a merge through `itm api`.
 - Pull requests that touch `.github/`, infrastructure, permissions, secrets or

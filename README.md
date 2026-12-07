@@ -39,7 +39,8 @@ time.
   whose head is the commit you pushed, with every CI run green and the branch
   up to date. Changes to `.github/`, permissions, secrets or infrastructure are
   merged by a person, and so are the paths you reserve per repo in
-  `catalog/reserved.tsv`.
+  `catalog/reserved.tsv`. A repo listed in `catalog/mutations.tsv` also needs
+  an `itm mutate` run, every mutation red, on the head.
 - **Credential custody.** The GitHub token lives in the operating system
   store (Windows Credential Manager, the macOS Keychain, `systemd-creds` on
   Linux) and is read
@@ -103,6 +104,13 @@ operate your repos. It holds your local rules (`AGENTS.md`), the catalog of
 your repos, what you know about them and a journal of requests; the repos are
 cloned inside it, in `repos/`. The tools and the base rules come from the
 package; the work folder is yours and stays private.
+
+The journal is its own git repository (`itm journal init`), with a private
+remote if you want a copy off the machine (`itm journal remote --create
+<name>`, which audits its history before the first push). Each session commits
+only its own entries with `itm journal commit`, which pushes them at once and
+waits for another session that is committing: several agents write the
+journal at the same time without stepping on each other.
 
 The base rules are what your agent follows: how a request is handled
 (understand, classify, record, execute, close), the branches, what needs your

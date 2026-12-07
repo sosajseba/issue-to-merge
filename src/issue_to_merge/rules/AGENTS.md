@@ -23,8 +23,9 @@ and it stops to ask about anything outside that.
 | `.itm/rules/` | This copy of the base rules and their [flows](flows/request.md) |
 | `catalog/repos.tsv` | The repos of the work folder: name, group, description |
 | `catalog/reserved.tsv` | Optional: paths of a repo whose pull requests the person merges: repo, path pattern, reason |
+| `catalog/mutations.tsv` | Optional: repos whose pull requests need an `itm mutate` run, every mutation red, on the head before `itm merge`: repo, reason |
 | `knowledge/` | Verified facts: the domain, the repos, the traps of the environment |
-| `journal/` | The person's journal: requests, analyses and proposed improvements |
+| `journal/` | The person's journal: requests, analyses and proposed improvements. Its own private git repository (`itm journal`), never versioned with the work folder |
 | `repos/` | The repos, each one an independent clone. Never versioned here |
 
 The flows, in `flows/` next to this file: [request](flows/request.md),
@@ -55,6 +56,7 @@ the same confirmations.
 | `itm push` | Push the work branch and, with `--pr`, open the pull request; `--dry-run` runs every check without publishing | available |
 | `itm sync-main` | Bring the current default branch into the work branch | available |
 | `itm update-repos` | Safe fast-forward of the clones and cleanup of merged branches | available |
+| `itm journal` | Commit the journal path by path and push it to its private remote at once, with a lock for parallel sessions; `push --list` shows what is pending; `init` and `remote` set it up | available |
 | `itm audit` | Search a whole repo, and its history, for credentials, local paths and copied agent configuration | available |
 | `itm ci` | The CI of a pull request: runs, failed steps, `--log`, `--rerun`, `--wait`, `--wait-merge` | available |
 | `itm merge` | Merge an own pull request, only if every control passes; in an autopilot session, only when its repo is in mode merge | available |
@@ -112,7 +114,7 @@ Everything goes through [the request flow](flows/request.md):
    and ask. Say the model level and the effort that go with it
    ([models](flows/models.md)).
 3. **Record** it in `journal/requests/YYYY-MM-DD-<slug>.md` if it is not
-   trivial.
+   trivial, and commit that file with `itm journal commit`.
 4. **Execute** the steps of the type. Repos are found with `itm catalog`; if a
    clone is missing, confirm with the person and use `itm clone`.
 5. **Close:** what was applied, what was only proposed, what is missing. And
@@ -163,7 +165,8 @@ read: what cannot be read or asked stays as pending.
 - **the merge of the own pull request with `itm merge`**, once the CI
   finished green. The command checks, failing closed, that the pull request is
   yours, that its head is the one you pushed, that the whole CI is green and
-  that the branch is up to date with the default branch; if one check fails,
+  that the branch is up to date with the default branch, and, in a repo of
+  `catalog/mutations.tsv`, the mutations on the head; if one check fails,
   it does not merge and says which. Pull requests that touch `.github/`,
   infrastructure, permissions, secrets or a path reserved in
   `catalog/reserved.tsv` are merged by the person: `itm merge` refuses them.
@@ -194,7 +197,10 @@ left goes.
   is hard to undo.
 
 **What needs nothing:** the cleanup of branches that are already merged, which
-is automatic ([branches](flows/branches.md)).
+is automatic ([branches](flows/branches.md)), and `itm journal commit` of the
+journal files of your own request, which pushes them to the journal's private
+remote. Creating that remote (`itm journal remote --create`) is creating a
+repo: it goes with confirmation.
 
 Neither the go-ahead nor a confirmation is reused for another operation,
 another plan or a content different from the one that was shown.

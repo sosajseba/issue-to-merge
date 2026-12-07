@@ -11,6 +11,8 @@ in use:
           other's data. It goes by the repo (or by its instance,
           <repo>@instance<N>: testenv.py), not by the worktree.
   wholesuite while a whole suite listed in catalog/serial-suites.tsv runs.
+  journal while a commit or a push of the journal runs (journal.py): a
+          second one waits for it.
   instance while a reservation of an instance of the local environment of a
           repo is chosen and written (instances.py).
 
@@ -55,6 +57,7 @@ DESCRIPTIONS = {
     "instance-prepare": "the instance of %s is being prepared or removed",
     "wholesuite": "a whole suite of %s that runs one at a time is running",
     "environment": "itm verify is using the local environment of %s",
+    "journal": "a commit or push of the %s is running",
 }
 NAME_RE = re.compile(r"^[A-Za-z0-9_.@-]+$")
 KIND_RE = re.compile(r"^[a-z][a-z-]*$")

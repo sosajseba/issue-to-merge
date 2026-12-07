@@ -25,6 +25,7 @@ COMMANDS = {
     "push": ("push", "push the work branch and open the pull request; --dry-run checks without publishing"),
     "sync-main": ("sync_main", "bring the current default branch into the work branch"),
     "update-repos": ("update_repos", "safe fast-forward of the clones and cleanup of merged branches"),
+    "journal": ("journal", "commit and push the journal to a private remote, with a lock for parallel sessions"),
     "audit": ("audit", "search a whole repo, and its history, for credentials, leaks and agent configuration"),
     "ci": ("ci", "the CI of a pull request or a commit: runs, failed steps, log; rerun, wait for it or for the merge"),
     "merge": ("merge", "merge an own pull request, only if every control passes"),
