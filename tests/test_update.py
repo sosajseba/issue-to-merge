@@ -13,7 +13,7 @@ from unittest import mock
 from issue_to_merge import cli
 from issue_to_merge.commands import update
 
-from .gitfixtures import GitCase, needs_git
+from .gitfixtures import GitCase, _remove_readonly, needs_git
 from .helpers import write
 
 
@@ -128,7 +128,7 @@ class FastForwardTest(UpdateCase):
         self.assertIn("remote asked now", out)
 
     def test_never_prints_the_remote(self):
-        shutil.rmtree(str(self.work_remote))
+        shutil.rmtree(str(self.work_remote), onerror=_remove_readonly)
         out = self.assertFails(self.itm("update"), "the remote could not be asked")
         self.assertNotIn(str(self.work_remote), out)
         self.assertNotIn(self.work_remote.as_posix(), out)
@@ -221,7 +221,7 @@ class LeftAsItIsTest(UpdateCase):
 
     def test_without_network_it_goes_on_with_what_is_local(self):
         self.make_journal()
-        shutil.rmtree(str(self.work_remote))
+        shutil.rmtree(str(self.work_remote), onerror=_remove_readonly)
         out = self.assertFails(self.itm("update"), "the remote could not be asked")
         self.assertIn("journal: main up to date", out)
 
@@ -289,7 +289,7 @@ class ScopeTest(UpdateCase):
         self.assertEqual(self.tip(repo, "origin/main"), before)
 
     def test_a_work_folder_that_is_not_a_repository_is_skipped(self):
-        shutil.rmtree(str(self.root / ".git"))
+        shutil.rmtree(str(self.root / ".git"), onerror=_remove_readonly)
         out = self.assertOk(self.itm("update"))
         self.assertIn("work folder: not a git repository", out)
 
