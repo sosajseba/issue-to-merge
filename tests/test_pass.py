@@ -699,6 +699,14 @@ class TaskInSessionTest(PassCase):
             code, out, err = self.itm("autopilot", "task", "7")
         self.assertEqual(code, 1)
 
+    def test_the_task_of_a_revert_asks_for_the_retro(self):
+        self.fake.pull(20, labels=["revert"])
+        self.fake.labeled(20, "revert", APPROVER)
+        code, out, err = self.itm("autopilot", "task", "20")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Revert the merged pull request #20", out)
+        self.assertIn("`## Retro`", out)
+
 
 class MergeModeTest(PassCase):
     def test_merge_refuses_in_a_session_of_a_repo_in_mode_pr(self):

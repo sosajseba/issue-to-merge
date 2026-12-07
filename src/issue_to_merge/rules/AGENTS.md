@@ -325,8 +325,12 @@ request, for example), these rules win, and you tell the person.
 What blocks a request, what the person corrects and what had to be discovered
 becomes a proposed change ([improvements](flows/improvements.md)):
 
-- four signals: a block, a correction by the person, knowledge that was not
-  written down, and manual work that a tool would do better;
+- five signals: a block, a correction by the person, knowledge that was not
+  written down, manual work that a tool would do better, and a defect that
+  escaped to a merge (a reverted pull request, a bug that came from a merged
+  one): the session that fixes it records the origin pull request, why the
+  tests, the mutations and the verification did not stop it, and the control
+  that would have;
 - each one is recorded in `journal/improvements/YYYY-MM-DD-<slug>.md`, with
   the evidence and the concrete change;
 - a block that stops the request is proposed at once; the rest when the

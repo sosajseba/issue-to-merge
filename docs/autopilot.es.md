@@ -86,7 +86,9 @@ hasta que estén hechos, y a una sesión que ya corre sobre la misma `## Zone`
 (rutas entre comillas invertidas). Las dos fallan cerradas: un número que no
 puede resolver, o una sección con texto y sin ningún `#N`, deja el issue
 esperando, con el motivo. `revert` en un pull request mergeado, puesta por un
-aprobador, lanza una sesión que lo revierte.
+aprobador, lanza una sesión que lo revierte; su pull request lleva una sección
+`## Retro`: por qué pasó el cambio revertido y el control que lo hubiera
+frenado.
 
 `itm issue`, en un repo del autopiloto, frena un issue que tomaría y no tiene
 `## Acceptance criteria` con al menos un renglón (o lleva `manual`), y desde
