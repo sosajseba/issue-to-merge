@@ -29,8 +29,8 @@ covers, so the lock goes on a byte far after that text.
 
 A second taker is refused at once or, with `wait` seconds, waits up to that
 limit, looking every WAIT_STEP seconds and saying once who holds it. Before
-refusing, it looks again for PROBE seconds: held() takes the lock for an
-instant to see whether it is free.
+refusing, it looks again for PROBE seconds, and so does held() before saying
+it is held: held() takes the lock for an instant to see whether it is free.
 """
 import argparse
 import contextlib
@@ -116,6 +116,17 @@ def _untake(fd):
         fcntl.flock(fd, fcntl.LOCK_UN)
 
 
+def _probe(fd):
+    """_try, looking again for PROBE seconds before saying it is held: another
+    held() may be holding it for an instant to see whether it is free."""
+    limit = time.monotonic() + PROBE
+    while not _try(fd):
+        if time.monotonic() >= limit:
+            return False
+        time.sleep(PROBE_STEP)
+    return True
+
+
 def _write(fd, text):
     data = text.encode("utf-8")[:TEXT_SIZE]
     os.lseek(fd, 0, os.SEEK_SET)
@@ -137,7 +148,7 @@ def _held_file(lock):
     except OSError as error:
         return "unreadable: %s" % type(error).__name__
     try:
-        if _try(fd):
+        if _probe(fd):
             _untake(fd)
             return None
         return _text(fd) or "no data"
@@ -176,13 +187,8 @@ def _acquire(fd, root, name, kind, what, reason, wait, where):
     limit = time.monotonic() + wait
     told = False
     while True:
-        probe = time.monotonic() + PROBE
-        while True:
-            if _try(fd):
-                return
-            if time.monotonic() >= probe:
-                break
-            time.sleep(PROBE_STEP)
+        if _probe(fd):
+            return
         if not wait:
             raise ItmError(message(root, name, what, kind, reason, where))
         left = limit - time.monotonic()
@@ -212,7 +218,10 @@ def take(root, name, kind="mutate", what=None, reason=None, wait=0, where=None):
         except OSError as error:
             raise ItmError("The lock %s could not be taken: %s." % (lock, error.strerror or error))
         try:
-            _write(fd, "process %d, since %s" % (os.getpid(), time.strftime("%Y-%m-%d %H:%M:%S")))
+            try:
+                _write(fd, "process %d, since %s" % (os.getpid(), time.strftime("%Y-%m-%d %H:%M:%S")))
+            except OSError as error:
+                raise ItmError("The lock %s could not be written: %s." % (lock, error.strerror or error))
             yield
         finally:
             try:

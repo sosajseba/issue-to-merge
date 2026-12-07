@@ -136,6 +136,29 @@ class LocksTest(unittest.TestCase):
                 pass
         self.assertEqual(len(answers), 2)
 
+    def test_held_looks_again_before_saying_it_is_held(self):
+        # Another held() may be holding it for an instant right then.
+        real = locks._try
+        answers = []
+
+        def busy_once(fd):
+            answers.append(len(answers))
+            return False if len(answers) == 1 else real(fd)
+
+        locks.folder(self.root).mkdir(parents=True)
+        locks.path(self.root, "demo", "mutate").write_text("", encoding="utf-8")
+        with mock.patch.object(locks, "_try", busy_once):
+            self.assertIsNone(locks.held(self.root, "demo", "mutate"))
+        self.assertEqual(len(answers), 2)
+
+    def test_a_lock_that_cannot_be_written_is_released_and_said(self):
+        with mock.patch.object(locks, "_write", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(ItmError) as caught:
+                with locks.take(self.root, "demo", "mutate"):
+                    self.fail("the block does not run")
+        self.assertIn("could not be written: No space left on device", str(caught.exception))
+        self.assertIsNone(locks.held(self.root, "demo", "mutate"))
+
     def test_a_lock_that_cannot_be_opened_counts_as_held_and_is_not_waited_for(self):
         lock = locks.path(self.root, "demo", "mutate")
         lock.mkdir(parents=True)  # a folder where the lock file goes
