@@ -24,11 +24,12 @@ together) exits with 2, like argparse's: it is not mistaken for a red CI (1).
   --lines      how many lines of the log, at most, per job (default 40).
 
   --rerun      of each pull_request run of the head of an open pull request
-               that ended in failure or timed_out, runs again only its failed
-               jobs (rerun-failed-jobs), once: a run already on its second
-               attempt is not rerun. It does not touch the ones that passed,
-               the cancelled ones or the ones still running, it cancels
-               nothing and starts no new workflow.
+               that ended in failure, timed_out or cancelled, runs again only
+               its failed or cancelled jobs (rerun-failed-jobs), once: a run
+               already on its second attempt is not rerun. A run cancelled by
+               a newer push is not of this head, so it is not touched. It
+               does not touch the ones that passed or the ones still running,
+               it cancels nothing and starts no new workflow.
 
   --wait       waits for every run of the head of the pull request to finish
                (the last attempt of each workflow) and then shows the CI as
@@ -99,7 +100,7 @@ from ..published import FULL_SHA_RE, NUMBER_RE, SHA_RE, repo_name
 
 LINES = 40
 FAILED = ("failure", "timed_out", "cancelled", "startup_failure", "action_required")
-RERUNNABLE = ("failure", "timed_out")
+RERUNNABLE = ("failure", "timed_out", "cancelled")
 GREEN = ("success", "neutral", "skipped")
 MAX_WAIT = 30
 MAX_WAIT_MERGE = 480
@@ -128,7 +129,7 @@ def configure(parser):
     parser.add_argument("--log", action="store_true", help="of each failed job, the lines that lead to its error")
     parser.add_argument("--lines", type=int, default=LINES,
                         help="how many lines of the log, at most, per job (default %d)" % LINES)
-    parser.add_argument("--rerun", action="store_true", help="run again the failed jobs of the head's runs")
+    parser.add_argument("--rerun", action="store_true", help="run again the failed or cancelled jobs of the head's runs")
     parser.add_argument("--wait", action="store_true",
                         help="wait for the head's runs to finish and exit with their result")
     parser.add_argument("--head", metavar="SHA",
@@ -494,8 +495,8 @@ def wait_merge(gh, owner, repo, num, limit=MAX_WAIT_MERGE * 60, interval=MERGE_I
 
 
 def rerun(gh, owner, repo, num, out=print):
-    """Run again the failed jobs of each run of the head that ended in a
-    failure, on its last attempt. Returns how many it reran."""
+    """Run again the failed or cancelled jobs of each run of the head that
+    ended in a failure or a cancellation, on its last attempt. Returns how many it reran."""
     base = "repos/%s/%s" % (owner, repo)
     try:
         pr = gh.get("%s/pulls/%s" % (base, num))
@@ -520,10 +521,10 @@ def rerun(gh, owner, repo, num, out=print):
             out("%s (run %s) could not be rerun: %s" % (run.get("name"), run.get("run_number"), error))
             continue
         count += 1
-        out("the failed jobs of %s (run %s, it was %s) were rerun" % (
+        out("the failed or cancelled jobs of %s (run %s, it was %s) were rerun" % (
             run.get("name"), run.get("run_number"), run.get("conclusion")))
     if not count:
-        out("there are no failed runs to rerun on the head %s" % sha[:12])
+        out("there are no failed or cancelled runs to rerun on the head %s" % sha[:12])
     return count
 
 
