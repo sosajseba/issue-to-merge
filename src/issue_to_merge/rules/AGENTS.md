@@ -52,7 +52,7 @@ the same confirmations.
 | `itm init` | Create the work folder, or complete it and refresh `.itm/rules/` | available |
 | `itm show-config` | Read a configuration file with an allow-list mask | available |
 | `itm hooks` | Install the git hooks in a repo, or in all of them, and show their state | available |
-| `itm catalog` | Find repos in `catalog/repos.tsv` | available |
+| `itm catalog` | Find repos in `catalog/repos.tsv` and, after `itm catalog refresh`, in the cache of the account's repos | available |
 | `itm clone` | Clone a repo into `repos/` with identity and hooks | available |
 | `itm branch` | Work branch from the up-to-date default branch; `--worktree` for its own worktree | available |
 | `itm commit` | Commit with a diffstat first | available |
