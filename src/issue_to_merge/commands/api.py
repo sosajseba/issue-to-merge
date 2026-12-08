@@ -3,6 +3,7 @@ the GitHub CLI. The answer is printed as JSON.
 
   itm api <path> [-f field=value ...] [--paginate]
   itm api <path> -X POST|PATCH|PUT|DELETE [-f field=value ...] [-F field=value ...]
+  itm api <path> -X POST|PATCH|PUT|DELETE --input <file.json>
 
 Examples:
   itm api user
@@ -14,6 +15,15 @@ body (-f is always text; -F reads true, false, null and integers). A list goes
 as field[]=value, once per element, as in gh api: -f labels[]=bug
 -f labels[]=docs sends {"labels": ["bug", "docs"]}, and field[] alone, the
 empty list.
+
+--input, only in a write and without -f or -F, takes the whole body from a
+JSON file ("-" reads it from the standard input, in UTF-8): it is for what
+carries nested objects, such as a ruleset (conditions, rules with
+parameters) or a branch protection. It has to be a JSON object or list, and
+every key and string in it goes through the content policy (credentials,
+local paths, leak phrases) before anything is sent: with a finding nothing
+goes out, and the refusal names the field, not its value. The other controls
+of a write are the same.
 
 --paginate joins the pages of a listing. When GitHub wraps the listing in an
 object (Actions runs, check runs, a search), the only list of the object is
@@ -45,9 +55,11 @@ request: only a person does, on GitHub.
 """
 import json
 import re
+import sys
 
 from .. import config, github, session
-from ..base import ItmError
+from ..base import ItmError, read_text
+from ..policy import Checks, Policy, Sample
 from . import issue
 from .issue import MANUAL, REVERT
 
@@ -75,6 +87,8 @@ def configure(parser):
     parser.add_argument("-f", "--field", action="append", default=[], help="field=value (text)")
     parser.add_argument("-F", "--typed-field", action="append", default=[],
                         help="field=value, with true, false, null and integers read as such")
+    parser.add_argument("--input", dest="input_file", metavar="FILE",
+                        help="with a write, the whole JSON body from a file (- for the standard input)")
     parser.add_argument("--paginate", action="store_true", help="with GET, join every page of a listing")
 
 
@@ -114,6 +128,55 @@ def fields(pairs):
     return values
 
 
+def _kinds(policy, text, label):
+    """What the content policy finds in one text: its kinds, sorted."""
+    sample = Sample()
+    sample.add_text(text, label)
+    return sorted({line.split(" | ", 1)[0].strip() for line in policy.scan(sample, Checks()) if " | " in line})
+
+
+def _flagged(policy, value, where):
+    """The fields of a JSON value with a finding of the policy: [(field,
+    kinds)]. A field reads like rules[0].parameters.name, the root is (body);
+    a key with a finding is named by its position (key #2), never by itself."""
+    found = []
+    if isinstance(value, dict):
+        for position, (key, item) in enumerate(value.items(), 1):
+            kinds = _kinds(policy, key, "key")
+            name = "(key #%d)" % position if kinds else key
+            field = "%s.%s" % (where, name) if where else name
+            if kinds:
+                found.append(("key " + field, kinds))
+            found.extend(_flagged(policy, item, field))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            found.extend(_flagged(policy, item, "%s[%d]" % (where, index)))
+    elif isinstance(value, str):
+        kinds = _kinds(policy, value, "value")
+        if kinds:
+            found.append((where or "(body)", kinds))
+    return found
+
+
+def json_body(text, root):
+    """The body of --input: the JSON of the text, if it is an object or a list
+    and every key and string passes the content policy. Fails closed. The
+    refusal names each field with a finding and what was found, never the
+    value."""
+    try:
+        data = json.loads(text)
+    except ValueError as error:
+        raise ItmError("The body of --input is not valid JSON: %s." % error)
+    if not isinstance(data, (dict, list)):
+        raise ItmError("The body of --input has to be a JSON object or list.")
+    flagged = _flagged(Policy(root), data, "")
+    if flagged:
+        for field, kinds in flagged:
+            print("  %s: %s" % (field, ", ".join(kinds)), file=sys.stderr)
+        raise ItmError("The body of --input does not pass the policy: nothing was sent.")
+    return data
+
+
 def _clean(path):
     """The path without query, fragment, scheme and host, and without repeated
     or edge slashes, for comparing."""
@@ -148,6 +211,8 @@ def session_refusal(method, path, data):
     if not WRITE_PATH.match(path.strip("/")):
         return "from a session, a write goes with a plain path under repos/<account>/<repo>/, without ? or #"
     clean = _clean(path)
+    if not isinstance(data, dict):
+        data = {}
     if method == "POST" and NEW_ISSUE.match(clean):
         return "a new issue is created with itm issue, which adds %s" % MANUAL
     if LABELS.match(clean) or (ONE_ISSUE.match(clean) and "labels" in data):
@@ -165,17 +230,31 @@ def adds_revert(method, path, data, names=(REVERT,)):
         return False
     clean = _clean(path)
     values = []
-    if LABELLED.match(clean):
+    if isinstance(data, list):
+        # A whole body that is a list (--input): the labels of an issue, as
+        # POST or PUT issues/<n>/labels takes them.
+        values = data if LABELLED.match(clean) else []
+    elif LABELLED.match(clean):
         labels = data.get("labels")
         values = labels if isinstance(labels, list) else [labels]
     elif ONE_LABEL.match(clean):
         values = [data.get("new_name"), data.get("name")]
+    # A label can also go as an object with its name ({"name": "revert"}).
+    values = [v.get("name") if isinstance(v, dict) else v for v in values]
     return any(isinstance(v, str) and v.strip().lower() in names for v in values)
 
 
 def execute(args):
-    data = fields([(p, False) for p in args.field] + [(p, True) for p in args.typed_field])
-    if args.method == "GET" and any(isinstance(v, list) for v in data.values()):
+    input_file = getattr(args, "input_file", None)
+    if input_file is not None:
+        if args.method == "GET":
+            raise ItmError("--input goes only in a write (-X POST, PATCH, PUT or DELETE), not in a GET.")
+        if args.field or args.typed_field:
+            raise ItmError("--input carries the whole body: it does not go with -f or -F.")
+        data = None
+    else:
+        data = fields([(p, False) for p in args.field] + [(p, True) for p in args.typed_field])
+    if data is not None and args.method == "GET" and any(isinstance(v, list) for v in data.values()):
         raise ItmError("A list (field[]=value) goes only in the body of a write, not in a GET.")
     path = args.path.lstrip("/")
     why = refusal(args.method, path)
@@ -183,10 +262,12 @@ def execute(args):
         raise ItmError("itm api does not make that request: %s." % why)
     if args.paginate and args.method != "GET":
         raise ItmError("--paginate goes only with GET.")
+    root = config.require_root()
+    if data is None:
+        data = json_body(read_text(input_file, "the body of --input"), root)
     why = session_refusal(args.method, path, data)
     if why:
         raise ItmError("An autopilot session (%s) does not make that write: %s." % (session.current(), why))
-    root = config.require_root()
     cfg = config.load(root)
     names = [REVERT]
     found = re.match(r"^repos/([^/]+)/([^/]+)/", _clean(path))

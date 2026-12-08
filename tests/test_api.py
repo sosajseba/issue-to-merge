@@ -4,9 +4,9 @@ import json
 import unittest
 
 from issue_to_merge.base import ItmError
-from issue_to_merge.commands.api import fields, refusal
+from issue_to_merge.commands.api import adds_revert, fields, refusal
 
-from .fakegithub import BASE, GitHubCase
+from .fakegithub import BASE, FAKE_SECRET, GitHubCase
 
 
 class FieldsTest(unittest.TestCase):
@@ -60,7 +60,81 @@ class RefusalTest(unittest.TestCase):
             self.assertIsNone(refusal("GET", path), path)
 
 
+class AddsRevertTest(unittest.TestCase):
+    def test_a_whole_list_body_and_label_objects_are_checked(self):
+        self.assertTrue(adds_revert("POST", "repos/o/r/issues/3/labels", ["docs", "Revert"]))
+        self.assertTrue(adds_revert("PUT", "repos/o/r/issues/3/labels", {"labels": [{"name": "revert"}]}))
+        self.assertTrue(adds_revert("PATCH", "repos/o/r/issues/3", {"labels": [{"name": "revert"}]}))
+        self.assertFalse(adds_revert("POST", "repos/o/r/issues/3/labels", ["docs"]))
+        self.assertFalse(adds_revert("PUT", "repos/o/r/rulesets/1", ["revert"]))
+
+
+RULESET = {"name": "main", "target": "branch", "enforcement": "active",
+           "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+           "rules": [{"type": "pull_request", "parameters": {"required_approving_review_count": 1}}]}
+
+
 class ApiCommandTest(GitHubCase):
+    def test_input_sends_the_nested_body(self):
+        self.routes[("POST", BASE + "/rulesets")] = (201, {"id": 7})
+        code, out, err = self.itm("api", "repos/octo-org/demo/rulesets", "-X", "POST",
+                                  "--input", self.body_file(json.dumps(RULESET), "ruleset.json"))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.gh_server.sent("POST")[0].json(), RULESET)
+        self.assertEqual(json.loads(out), {"id": 7})
+
+    def test_input_reads_the_standard_input(self):
+        self.routes[("PUT", BASE + "/issues/3/labels")] = (200, [])
+        code, _, err = self.itm("api", "repos/octo-org/demo/issues/3/labels", "-X", "PUT", "--input", "-",
+                                stdin=json.dumps(["bug", "docs"]).encode("utf-8"))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.gh_server.sent("PUT")[0].json(), ["bug", "docs"])
+
+    def test_input_with_fields_or_with_get_is_refused_before_the_network(self):
+        body = self.body_file(json.dumps(RULESET), "ruleset.json")
+        for args, expected in ((("-X", "POST", "-f", "name=x"), "-f or -F"), (("-X", "POST", "-F", "n=1"), "-f or -F"),
+                               ((), "not in a GET"), (("-X", "GET",), "not in a GET")):
+            code, _, err = self.itm("api", "repos/octo-org/demo/rulesets", "--input", body, *args)
+            self.assertEqual(code, 1, args)
+            self.assertIn(expected, err, args)
+        self.assertEqual(self.gh_server.requests, [])
+
+    def test_input_that_is_not_a_json_object_or_list_is_refused(self):
+        for text in ("{not json", '"text"', "3"):
+            code, _, err = self.itm("api", "repos/octo-org/demo/rulesets", "-X", "POST",
+                                    "--input", self.body_file(text, "bad.json"))
+            self.assertEqual(code, 1, text)
+            self.assertIn("--input", err, text)
+        self.assertEqual(self.gh_server.requests, [])
+
+    def test_input_with_a_flagged_string_is_refused_naming_the_field_not_the_value(self):
+        body = json.loads(json.dumps(RULESET))
+        body["rules"][0]["parameters"]["note"] = "token " + FAKE_SECRET
+        code, out, err = self.itm("api", "repos/octo-org/demo/rulesets", "-X", "POST",
+                                  "--input", self.body_file(json.dumps(body), "ruleset.json"))
+        self.assertEqual(code, 1)
+        self.assertIn("rules[0].parameters.note", err)
+        self.assertIn("credential", err)
+        self.assertIn("does not pass the policy", err)
+        self.assertNotIn(FAKE_SECRET, out + err)
+        self.assertEqual(self.gh_server.requests, [])
+
+    def test_input_with_a_local_path_in_a_key_is_refused_without_showing_it(self):
+        local = str(self.root / "notes.txt")
+        code, out, err = self.itm("api", "repos/octo-org/demo/rulesets", "-X", "POST",
+                                  "--input", self.body_file(json.dumps({"rules": [{local: 1}]}), "ruleset.json"))
+        self.assertEqual(code, 1)
+        self.assertIn("key rules[0].(key #1)", err)
+        self.assertNotIn(local, out + err)
+        self.assertEqual(self.gh_server.requests, [])
+
+    def test_input_cannot_add_the_revert_label(self):
+        code, _, err = self.itm("api", "repos/octo-org/demo/issues/3/labels", "-X", "POST", "--input", "-",
+                                stdin=b'["revert"]')
+        self.assertEqual(code, 1)
+        self.assertIn("revert", err)
+        self.assertEqual(self.gh_server.requests, [])
+
     def test_get_prints_json_and_sends_fields_as_parameters(self):
         self.routes[("GET", BASE + "/pulls")] = (200, [{"number": 1, "title": "ñandú"}])
         code, out, err = self.itm("api", "repos/octo-org/demo/pulls", "-f", "state=open")
