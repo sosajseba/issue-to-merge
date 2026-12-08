@@ -29,6 +29,35 @@ class InitTest(unittest.TestCase):
                 with open(self.path(rel), encoding="utf-8", newline="") as handle:
                     self.assertEqual(handle.read(), content, rel)
 
+    def test_writes_the_issue_template_and_keeps_an_edited_one(self):
+        run_itm("init", self.folder)
+        template = self.read("knowledge/issue-template.md")
+        for heading in ("## What happens today", "## What should happen", "## Acceptance criteria",
+                        "## Out of scope", "## Depends on", "## Zone"):
+            self.assertIn(heading, template)
+        with open(self.path("knowledge/issue-template.md"), "w", encoding="utf-8", newline="") as handle:
+            handle.write("my template\n")
+        code, out, err = run_itm("init", self.folder)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.read("knowledge/issue-template.md"), "my template\n")
+        self.assertIn("kept     knowledge/issue-template.md", out)
+
+    def test_issue_template_headings_are_the_ones_the_autopilot_reads(self):
+        from issue_to_merge.autopilot import settings as autopilot_settings
+        from issue_to_merge.commands.issue import CRITERIA, has_criteria
+        template = dict(LAYOUT)["knowledge/issue-template.md"]
+        block = template.split("```markdown\n")[1].split("```")[0]
+        self.assertTrue(has_criteria(block))
+        self.assertIn("## " + CRITERIA[0], block)
+        self.assertIn("## " + autopilot_settings.DEPENDS_HEADING, block)
+        self.assertIn("## " + autopilot_settings.ZONE_HEADING, block)
+
+    def test_flow_points_to_the_issue_template(self):
+        with open(os.path.join(RULES_SOURCE, "flows", "improvements.md"), encoding="utf-8") as handle:
+            flow = handle.read()
+        self.assertIn("knowledge/issue-template.md", flow)
+        self.assertIn("`manual` and why", flow)
+
     def test_defaults_to_the_current_folder(self):
         os.mkdir(self.folder)
         code, _, err = run_itm("init", cwd=self.folder)

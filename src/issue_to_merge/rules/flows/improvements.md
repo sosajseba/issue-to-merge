@@ -17,15 +17,16 @@ an issue in that repo, to be prioritized and solved in another session.
    credentials: it goes to a repo. Write acceptance criteria that can be
    checked one by one, small enough for one pull request and with no open
    decisions; a criterion that needs the person's decision is settled with
-   them before creating it.
+   them before creating it. Use the template in `knowledge/issue-template.md`
+   (`itm init` writes it; the person may have adapted it).
 2. **Classify it** with the repo's labels: its type (`bug`, `enhancement`,
    `documentation`) and, if the repo has them, priority and blocking labels. A
    label the repo does not have is created separately, with confirmation.
 3. **Show the batch** to the person: each issue with its title, labels and
-   priority. One OK covers the whole batch; if they remove or change one, what
-   is left goes. With the OK, each one with `itm issue`. It stops if the text
-   does not pass the policy, a label is missing or an open issue already has
-   the same title.
+   priority, and say which ones carry `manual` and why. One OK covers the
+   whole batch; if they remove or change one, what is left goes. With the OK,
+   each one with `itm issue`. It stops if the text does not pass the policy, a
+   label is missing or an open issue already has the same title.
 4. **Note** the number in the request's journal entry.
 
 The improvements of the work folder itself follow the cycle below.
