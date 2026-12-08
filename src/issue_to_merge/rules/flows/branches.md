@@ -43,8 +43,18 @@ stepping on each other, the branch of an issue can go to its own worktree:
 
 How several sessions share a repo: one session per issue, each in its own
 worktree, touching only its own. What is numbered collides even when the
-issues differ (migrations, generated files): the second one to merge brings
-the default branch with `itm sync-main` and renumbers or regenerates.
+issues differ: the second one to merge brings the default branch with
+`itm sync-main` and fixes what collided.
+
+- **Migrations with the same number:** git shows no conflict, because the
+  files have different names. `itm sync-main` warns when a new file of the
+  branch and a new one of the default branch carry the same number in the same
+  folder: renumber the branch's one and, if the repo has instances, prepare
+  the instance again.
+- **Generated files:** regenerated with the repo's generator, never resolved by
+  hand.
+- **Infrastructure changes:** never in parallel. One at a time, even if the
+  issues are different.
 
 If the repo has instances of its local environment (declared in
 `catalog/instances.tsv`), each worktree that runs tests against a database
@@ -74,7 +84,9 @@ package's `docs/instances.md`.
 | Merge the own pull request with a green CI | `itm merge <repo> <n>` |
 | After a merge: default branch up to date and the branch deleted | `itm update-repos` |
 
-`itm sync-main` needs a clean tree. If it brings conflicts, it lists them: they
+`itm sync-main` needs a clean tree. With work not committed yet that is not
+ready to commit, `itm sync-main <repo> --with-changes` keeps it aside and
+applies it again after the merge. If it brings conflicts, it lists them: they
 are resolved with the person, then `git add` and `git commit --no-edit`.
 
 ## Controls
