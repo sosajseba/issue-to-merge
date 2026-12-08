@@ -26,7 +26,9 @@ the conclusion of whoever wrote it: form your own.
 
 When you are given an analysis instead of a diff, check it against the code it
 describes, item by item, with what `.itm/rules/flows/request.md`
-("Requirement", the second look) asks for. Each finding says which item it
+("Requirement", the second look) asks for, including the controls that act
+when something is saved (a hook, a trigger, a validation): their consequence
+has to be visible before the change. Each finding says which item it
 corrects, the evidence (file and line) and the correction you propose.
 
 What you return is a hint: the session that called you verifies each finding
