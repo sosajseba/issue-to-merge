@@ -127,6 +127,11 @@ are kept and how the work folder learns from its mistakes. `itm init` copies
 them to `.itm/rules/` and your `AGENTS.md` points to them; run it again after
 an upgrade. Your own rules go in `AGENTS.md`.
 
+`itm init` also writes `knowledge/issue-template.md`, the template of an issue
+the autopilot can take (what happens today, what should happen, acceptance
+criteria to walk through, out of scope, depends on, zone). It is yours: a
+second run keeps it as you edited it, and the improvements flow points to it.
+
 `itm init` also writes the **permissions of a manual session** of your agent
 (for Claude Code, `.claude/settings.json`). They **deny** reading `.env`
 files, private keys and credential files (`~/.ssh` included), dumping the
