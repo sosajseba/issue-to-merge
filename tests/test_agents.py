@@ -244,6 +244,55 @@ class ClaudeCodeTest(Folder):
         own = agents.ClaudeCode(Config({"ITM_AUTOPILOT_CLAUDE_LARGE": "claude-x"}))
         self.assertEqual(own.model_for("requirement"), ("claude-x", "medium"))
 
+    def models(self, text):
+        write(self.root / "catalog" / "models.tsv", text)
+        return agents.load_models(self.root)
+
+    def test_without_the_catalog_the_base_table_holds(self):
+        self.assertIsNone(agents.load_models(self.root))
+        claude = agents.ClaudeCode()
+        claude.use_catalog(None)
+        for name, (level, effort) in agents.REQUEST_LEVELS.items():
+            self.assertEqual(claude.model_for(name), (claude.models[level], effort))
+            self.assertEqual(claude.request(name), (level, effort, None))
+
+    def test_the_catalog_changes_levels_and_request_types(self):
+        catalog = self.models("# levels and requests\n\nlevel\tmedium\tclaude-mid[1m]\n"
+                              "request\tbug\tmedium\tmedium\thigh\nrequest\tdocs\tsmall\tlow\n"
+                              "request\tunknown\tmedium\tlow\n")
+        self.assertEqual(list(catalog.requests), ["bug", "docs", "unknown"])
+        claude = agents.ClaudeCode()
+        claude.use_catalog(catalog)
+        self.assertEqual(claude.model_for("bug"), ("claude-mid[1m]", "medium"))
+        self.assertEqual(claude.request("bug"), ("medium", "medium", "high"))
+        self.assertEqual(claude.model_for("docs"), ("haiku", "low"))
+        # A type of the base rules the catalog does not change keeps its row.
+        self.assertEqual(claude.model_for("requirement"), ("opus", "medium"))
+        self.assertEqual(claude.model_for("bounded-requirement"), ("claude-mid[1m]", "medium"))
+        # A type nobody knows takes the catalog's unknown.
+        self.assertEqual(claude.model_for("something else"), ("claude-mid[1m]", "low"))
+        # The agent's own setting still wins over the catalog's level.
+        own = agents.ClaudeCode(Config({"ITM_AUTOPILOT_CLAUDE_MEDIUM": "mine"}))
+        own.use_catalog(catalog)
+        self.assertEqual(own.model_for("bug"), ("mine", "medium"))
+
+    def test_a_malformed_catalog_names_the_line(self):
+        for text, error in (
+                ("level\tmedium\n", "three columns"),
+                ("level\thuge\topus\n", "not a level"),
+                ("level\tlarge\t-x\n", "not a model name"),
+                ("request\tbug\tmedium\n", "four or five columns"),
+                ("request\tBug!\tmedium\tlow\n", "not a request type"),
+                ("request\tbug\tmedium\tloud\n", "not an effort"),
+                ("request\tbug\tmedium\thigh\tlow\n", "below the effort"),
+                ("request\tbug\tmedium\tlow\t\n", "an empty column"),
+                ("request\tbug\tmedium\tlow\nrequest\tbug\tlarge\tlow\n", "already in the catalog"),
+                ("model\tbug\tmedium\tlow\n", "`level` or `request`")):
+            with self.assertRaises(ItmError, msg=text) as caught:
+                self.models("# first\n" + text)
+            self.assertIn(error, str(caught.exception))
+            self.assertIn("catalog/models.tsv, line %d" % (2 if "already" not in error else 3), str(caught.exception))
+
     def test_the_settings_file(self):
         claude = agents.ClaudeCode()
         path = claude.prepare(self.root)

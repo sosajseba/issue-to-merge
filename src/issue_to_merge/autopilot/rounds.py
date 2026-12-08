@@ -268,10 +268,17 @@ def resume_prompt(repo, number):
             "still there). Your last step is still `itm autopilot finish`." % (repo.full_name, number))
 
 
-def request_type(kind, item):
+def request_type(kind, item, catalog=None):
+    """The type of request of a session: revert; else the first type of
+    catalog/models.tsv, in the order of the file, that is a label of the
+    issue; else bug with the label bug, and requirement without it."""
     if kind == "revert":
         return "revert"
-    return "bug" if "bug" in candidates.labels_of(item or {}) else "requirement"
+    labels = candidates.labels_of(item or {})
+    for name in (catalog.requests if catalog is not None else ()):
+        if name in labels:
+            return name
+    return "bug" if "bug" in labels else "requirement"
 
 
 def time_to_merge(gh, repo, number, pr, kind):
@@ -577,7 +584,9 @@ class Pass:
     def launch(self, repo, candidate):
         number, name = candidate.number, "%s@%d" % (repo.repo, candidate.number)
         item = self.gh.get("%s/issues/%d" % (repo.base, number)) or {}
-        model, effort = self.adapter.model_for(request_type(candidate.kind, item))
+        kind = request_type(candidate.kind, item, self.adapter.catalog)
+        model, effort = self.adapter.model_for(kind)
+        raise_to = self.adapter.request(kind)[2]
         if self.dry_run:
             info("would launch %s#%d (%s, %s, %s): %s" % (repo.repo, number, candidate.kind, model, effort,
                                                           candidate.title))
@@ -587,7 +596,8 @@ class Pass:
         stamp = int(now())
         record = {"repo": repo.full_name, "name": name, "number": number, "kind": candidate.kind,
                   "title": candidate.title, "agent": self.adapter.name, "session_id": str(uuid.uuid4()),
-                  "model": model, "effort": effort, "started": stamp,
+                  "request_type": kind, "model": model, "effort": effort, "raise_to": raise_to,
+                  "started": stamp,
                   "launched_at": datetime.datetime.fromtimestamp(stamp, datetime.timezone.utc).strftime(
                       "%Y-%m-%dT%H:%M:%SZ"),
                   "resumed": None, "zone": list(candidate.zone), "launcher": self.launcher,
@@ -629,6 +639,9 @@ class Pass:
         problem = agents.check_extra_denials(self.root)
         if problem:
             raise ItmError(problem)
+        # A malformed catalog/models.tsv stops here, naming its line: nothing
+        # is launched with a level or an effort nobody chose.
+        self.adapter.use_catalog(agents.load_models(self.root))
         reason = self.brake()
         if reason:
             info("nothing is launched: %s" % reason)

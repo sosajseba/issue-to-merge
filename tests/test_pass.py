@@ -242,6 +242,33 @@ class LaunchTest(PassCase):
         self.assertIn("mode merge", prompt)
         self.assertNotIn("Issue 7", prompt, "the title, written by someone else, is not in the prompt")
 
+    def test_the_models_catalog_picks_the_level_and_the_effort(self):
+        write(self.root / "catalog" / "models.tsv",
+              "request\tbug\tmedium\tmedium\thigh\nrequest\tdocs\tsmall\tlow\n")
+        self.issue(7, labels=("bug",))
+        self.issue(8, labels=("docs",))
+        self.issue(9)
+        for number in (7, 8, 9):
+            self.agent_does(number, "work")
+        self.run_pass()
+        # The record is written before the session opens: nothing to wait for.
+        record = self.record(7)
+        self.assertEqual((record["request_type"], record["model"], record["effort"], record["raise_to"]),
+                         ("bug", "fake-medium", "medium", "high"))
+        record = self.record(8)
+        self.assertEqual((record["request_type"], record["model"], record["effort"]), ("docs", "fake-small", "low"))
+
+    def test_a_malformed_models_catalog_launches_nothing(self):
+        write(self.root / "catalog" / "models.tsv", "request\tbug\tmedium\n")
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.assertEqual(self.run_pass(), 1)
+        self.assertFalse(rounds.record_file(self.root, "demo@7").exists())
+        self.assertEqual(self.writes(), [])
+        text, attention = rounds.doctor_line(self.root)
+        self.assertTrue(attention)
+        self.assertIn("catalog/models.tsv, line 1", text)
+
     def test_a_label_github_does_not_take_is_tried_again(self):
         self.issue(7)
         self.agent_does(7, "work")
