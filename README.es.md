@@ -120,6 +120,19 @@ solo sus entradas con `itm journal commit`, que las sube en el acto y espera a
 otra sesión que esté commiteando: varios agentes escriben el registro a la vez
 sin pisarse.
 
+La carpeta de trabajo también puede ser un repositorio git tuyo, y sus cambios
+(reglas locales, conocimiento, catálogo) siguen el mismo circuito que un repo
+con el nombre reservado `work-folder`: `itm branch work-folder --branch
+feature/<slug> --task "..." --worktree` pone la rama en `.itm/wt/<slug>`, así
+la carpeta no cambia de rama mientras otras sesiones leen sus reglas, e `itm
+commit`, `push`, `ci` y `merge` la reciben como `work-folder@<slug>`. `itm
+merge` te deja a vos lo que decide los controles: los permisos de los agentes
+(`.claude/`), `.itm/`, `itm.env`, los catálogos que aflojan los controles o el
+autopiloto (`profiles.tsv`, `reserved.tsv`, `mutations.tsv`, `autopilot.tsv`,
+`autopilot-deny.tsv`) y lo que `catalog/reserved.tsv` lista para
+`work-folder`. Su CI lo agregás vos: sin uno, `itm merge` solo mergea un cambio
+de documentación. `itm update` quita el worktree cuando su rama se mergea.
+
 Las reglas base son lo que sigue tu agente: cómo se trata un pedido (entender,
 clasificar, registrar, ejecutar, cerrar), las ramas, qué necesita tu
 confirmación antes de actuar hacia afuera, qué controlan los hooks, cómo se

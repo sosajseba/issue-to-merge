@@ -11,6 +11,12 @@ A work branch per issue can live in its own worktree, repos/.wt/<repo>-<n>: it
 shares the configuration of the clone (identity, hooks, SSH) and the commands
 name it <repo>@<n>. The profile of the repo is looked up by the repo; locks go
 by the worktree.
+
+The work folder is a git repository too, and its changes follow the same
+circuit under a reserved name: work-folder for the folder itself, and
+work-folder@<slug> for a branch in its own worktree, .itm/wt/<slug>, so that
+the folder never switches branch while other sessions read its rules. No repo
+of repos/ can take that name.
 """
 import os
 import re
@@ -38,6 +44,12 @@ REPO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 # A work branch whose slug starts with an issue number: fix/12-short-name.
 ISSUE_BRANCH_RE = re.compile(r"^(feature|fix|hotfix)/(?P<n>[0-9]+)-\S+$")
 
+# The work folder's own repo, by its reserved name, and its worktrees in
+# .itm/wt/<slug>, named work-folder@<slug>.
+WORK_FOLDER = "work-folder"
+WORK_FOLDER_WT_NAME_RE = re.compile(r"^work-folder@(?P<slug>[A-Za-z0-9][A-Za-z0-9._-]*)$")
+WORK_FOLDER_WT_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
 
 def repos_dir(root):
     return Path(root) / REPOS
@@ -49,6 +61,26 @@ def worktrees_dir(root):
 
 def hooks_dir(root):
     return Path(root) / STATE_DIR / "hooks"
+
+
+def work_folder_worktrees_dir(root):
+    return Path(root) / STATE_DIR / "wt"
+
+
+def is_work_folder_name(name):
+    """True if `name` names the work folder or a worktree of it."""
+    return name == WORK_FOLDER or bool(WORK_FOLDER_WT_NAME_RE.match(name or ""))
+
+
+def work_folder_worktree_of(root, top):
+    """The slug if `top` is a worktree of the work folder in .itm/wt/<slug>,
+    recognized on disk as git builds it (is_work_folder); None otherwise."""
+    if not top or same_path(top, root):
+        return None
+    top = Path(top)
+    if not same_path(top.parent, work_folder_worktrees_dir(root)) or not WORK_FOLDER_WT_SLUG_RE.match(top.name):
+        return None
+    return top.name if is_work_folder(root, top) else None
 
 
 def norm(path):
@@ -130,7 +162,14 @@ def checks_for_child(root, top):
 
 
 def display_name(root, repo_dir):
-    """<repo>@<n> for a worktree per issue, or the name of the repo."""
+    """work-folder or work-folder@<slug> for the work folder and its
+    worktrees, <repo>@<n> for a worktree per issue, or the name of the
+    repo."""
+    if same_path(repo_dir, root):
+        return WORK_FOLDER
+    slug = work_folder_worktree_of(root, repo_dir)
+    if slug:
+        return "%s@%s" % (WORK_FOLDER, slug)
     found = worktree_of(root, repo_dir)
     if found:
         return "%s@%s" % found
@@ -176,10 +215,31 @@ def list_repos(root):
     return sorted(d for d in folder.iterdir() if d.is_dir() and not d.is_symlink() and (d / ".git").exists())
 
 
+def resolve_work_folder(root, name):
+    """The top level of the work folder (work-folder) or of its worktree
+    work-folder@<slug> (.itm/wt/<slug>). Fails if it is not a git repository,
+    or the worktree does not exist or is not one of the work folder."""
+    m = WORK_FOLDER_WT_NAME_RE.match(name or "")
+    if not m:
+        top = git.out(["-C", root, "rev-parse", "--show-toplevel"])
+        if not top or not same_path(top, root):
+            raise ItmError("The work folder %s is not the top of a git repository: it has no branches to work on."
+                           % root)
+        return Path(top).resolve()
+    folder = work_folder_worktrees_dir(root) / m.group("slug")
+    if not folder.is_dir() or not work_folder_worktree_of(root, folder):
+        raise ItmError("There is no worktree %s of the work folder (%s). It is created with itm branch %s --branch "
+                       "feature/%s --task ... --worktree." % (name, folder, WORK_FOLDER, m.group("slug")))
+    return folder.resolve()
+
+
 def resolve_repo(root, name):
     """The top level of the repo `name` (repos/<name>) or of the worktree
-    <repo>@<n> (repos/.wt/<repo>-<n>). Fails if it does not exist or is not a
-    repo of the work folder."""
+    <repo>@<n> (repos/.wt/<repo>-<n>); for the reserved names work-folder and
+    work-folder@<slug>, the work folder or its worktree. Fails if it does not
+    exist or is not a repo of the work folder."""
+    if is_work_folder_name(name):
+        return resolve_work_folder(root, name)
     m = WORKTREE_NAME_RE.match(name or "")
     if m:
         folder = worktrees_dir(root) / ("%s-%s" % (m.group("repo"), m.group("n")))

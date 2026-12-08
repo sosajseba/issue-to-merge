@@ -72,6 +72,20 @@ before taking them as evidence. A pull request closed without a merge:
 `itm instance <repo>@<n> --remove`. The contract a repo meets is in the
 package's `docs/instances.md`.
 
+## The work folder's own repo
+
+The work folder, versioned in a git repository, changes through the same
+circuit under the reserved name `work-folder`:
+
+- `itm branch work-folder --branch feature/<slug> --task "..." --worktree`
+  creates `.itm/wt/<slug>`: the folder does not switch branch while other
+  sessions read its rules. The other commands take it as `work-folder@<slug>`.
+- `itm merge` refuses what the person merges there: the agent permissions,
+  `.itm/`, `itm.env`, the catalogs that relax the controls or the autopilot
+  and what `catalog/reserved.tsv` lists for `work-folder`.
+- `itm update` removes the worktree, clean, once its branch is merged.
+- An autopilot session never touches it.
+
 ## Tools
 
 | Step | Command |

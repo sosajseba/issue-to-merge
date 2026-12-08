@@ -26,8 +26,8 @@ from .. import gitutil as git
 from ..base import ItmError, info, warn
 from ..config import OWNER_RE
 from ..hooks import write_hooks
-from ..repos import (REPO_NAME_RE, WORKTREES, apply_identity, apply_ssh, flow_summary, install_hooks, repos_dir,
-                     resolve_repo, ssh_command)
+from ..repos import (REPO_NAME_RE, REPOS, WORK_FOLDER, WORKTREES, apply_identity, apply_ssh, flow_summary,
+                     install_hooks, repos_dir, resolve_repo, ssh_command)
 
 
 def configure(parser):
@@ -61,6 +61,9 @@ def split_request(text, own):
     owner = owner or own
     if not REPO_NAME_RE.match(name) or name in (".", "..") or name.lower() == WORKTREES:
         raise ItmError("%r is not a repo name." % text)
+    if name == WORK_FOLDER:
+        raise ItmError("%s is the reserved name of the work folder's own repo: no repo of %s can take it."
+                       % (name, REPOS))
     if owner and not OWNER_RE.match(owner):
         raise ItmError("%r is not a GitHub account name." % owner)
     return owner, name

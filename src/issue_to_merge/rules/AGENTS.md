@@ -54,7 +54,7 @@ the same confirmations.
 | `itm hooks` | Install the git hooks in a repo, or in all of them, and show their state | available |
 | `itm catalog` | Find repos in `catalog/repos.tsv` and, after `itm catalog refresh`, in the cache of the account's repos | available |
 | `itm clone` | Clone a repo into `repos/` with identity and hooks | available |
-| `itm branch` | Work branch from the up-to-date default branch; `--worktree` for its own worktree | available |
+| `itm branch` | Work branch from the up-to-date default branch; `--worktree` for its own worktree; `work-folder` is the work folder's own repo | available |
 | `itm commit` | Commit with a diffstat first | available |
 | `itm push` | Push the work branch and, with `--pr`, open the pull request; `--dry-run` runs every check without publishing | available |
 | `itm sync-main` | Bring the current default branch into the work branch | available |
@@ -63,7 +63,7 @@ the same confirmations.
 | `itm journal` | Commit the journal path by path and push it to its private remote at once, with a lock for parallel sessions; `push --list` shows what is pending; `init` and `remote` set it up | available |
 | `itm audit` | Search a whole repo, and its history, for credentials, local paths and copied agent configuration | available |
 | `itm ci` | The CI of a pull request: runs, failed steps, `--log`, `--rerun`, `--wait`, `--wait-merge` | available |
-| `itm merge` | Merge an own pull request, only if every control passes; in an autopilot session, only when its repo is in mode merge | available |
+| `itm merge` | Merge an own pull request, only if every control passes; in an autopilot session, only when its repo is in mode merge; in the work folder, never what decides the controls | available |
 | `itm review` | Publish a review, anchored to the reviewed commit | available |
 | `itm issue` | Create an issue, with the policy applied to its text; in a repo with the autopilot on, one it would take needs `## Acceptance criteria` (or `manual`); from an autopilot session it always carries `manual` | available |
 | `itm comment` | Comment on an issue or a pull request | available |
@@ -148,7 +148,7 @@ Everything goes through [the request flow](flows/request.md):
 | Bug | "there is a bug here", "this fails" | Diagnoses without touching the repo and confirms it with the person; only then, branch and fix |
 | Requirement | a new feature or change | Analyzes and proposes the plan; with the go-ahead, develops on a branch and goes to the merge without asking again |
 | Operation | publishing a release, creating a repo, changing a repo's settings on GitHub | With confirmation for each operation |
-| Work folder | the local rules, knowledge or catalog | Changes the work folder; a change to the base rules or the tools is proposed upstream |
+| Work folder | the local rules, knowledge or catalog | Changes the work folder on a work branch in its own worktree (`itm branch work-folder ... --worktree`) and goes to the merge like a repo; a change to the base rules or the tools is proposed upstream |
 
 A request can change type: a question that finds a bug becomes a bug and
 follows its steps from the diagnosis, without fixing it on the way.

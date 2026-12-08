@@ -20,7 +20,9 @@ Then it cleans up the merged work branches of the work folder, locally and on
 GitHub (cleanup.py): if the branch in use is one of them and has no changes,
 it goes back to the default branch and deletes it. A branch that was never
 pushed, one with commits that are not on the default branch, and the branch
-in use with uncommitted changes are never touched.
+in use with uncommitted changes are never touched. A merged branch that lives
+in a worktree of the work folder (.itm/wt/<slug>, created by itm branch
+work-folder --worktree) goes with its worktree, if the worktree is clean.
 
 It does not touch the repos in repos/: that is what itm branch (at the start
 of each task) and itm update-repos do. A work folder or a journal that is not
