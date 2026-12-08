@@ -49,6 +49,9 @@ itm branch <repo> --branch feature/<slug> --task "<what is done>"
   configuration folders), and no local paths of the machine.
 - Configuration with secrets: read it with `itm show-config`, and never add a
   real secret.
+- A test that needs something shaped like a token never writes it as a
+  literal: it builds it by concatenation (`"ghp_" + "a" * 36`), or the hooks
+  stop the commit.
 
 ## 4. Verify
 
@@ -81,6 +84,8 @@ itm commit <repo> --stage-all -m "feat: <what changes>"
 - Conventional commits (`feat:`, `fix:`, `chore:`, `docs:`, `refactor:`,
   `test:`), in the language of the repo's history.
 - Commits go out with the person's identity.
+- `itm commit` and `itm push` go in separate calls. Chained with `&&`, the ask
+  rule for pushes stops the whole line, the commit included.
 - If a hook refuses the commit, **fix the cause**. Never `--no-verify`. The
   hook's message says whether it was a control of issue-to-merge or the repo's
   own hook (husky, a linter).
@@ -95,7 +100,9 @@ itm sync-main <repo>
 ```
 
 It is a `git pull origin main`, as a merge. If there are conflicts, the tool
-lists them: they are resolved with the person.
+lists them: they are resolved with the person. With work not committed yet,
+`itm sync-main <repo> --with-changes` keeps it aside and applies it again
+after the merge ([branches](branches.md)).
 
 ## 7. Push and pull request (with the go-ahead to the plan)
 
@@ -165,7 +172,11 @@ request only if the person asks.
   failing closed (see its `--help`): own pull request, head pushed by this
   session, the whole CI green, the branch up to date with the default branch
   (if not, `itm sync-main`, push and wait for the CI again), no conflicts,
-  and in a repo of `catalog/mutations.tsv` the mutations on the head.
+  and in a repo of `catalog/mutations.tsv` the mutations on the head. A pull
+  request that only changes documentation (`.md` or `docs/`) that no pull
+  request workflow reads needs neither mutations nor a CI run: `itm merge`
+  already skips them. The paths filter of the workflows is the list of what
+  the tests read; when in doubt, it asks for everything.
 - If a control does not pass, it is not forced: fix the cause (a red CI, a
   branch behind) or tell the person. Never a merge through `itm api`.
 - Pull requests that touch `.github/`, infrastructure, permissions, secrets or

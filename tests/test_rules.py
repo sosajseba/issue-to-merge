@@ -108,6 +108,31 @@ class RulesTest(unittest.TestCase):
         self.assertIn("`## Retro`", revert)
         self.assertIn("five signals", read("AGENTS.md"))
 
+    def test_gaps_found_porting_the_flows_are_covered(self):
+        development = read("flows/development.md")
+        branches = read("flows/branches.md")
+        request = read("flows/request.md")
+        # Documentation-only pull requests skip mutations and CI.
+        self.assertIn("only changes documentation (`.md` or `docs/`)", development)
+        # A test never writes a token-shaped literal; commit and push go apart.
+        self.assertIn("builds it by concatenation", development)
+        self.assertIn("`itm commit` and `itm push` go in separate calls", development)
+        self.assertIn("`itm sync-main <repo> --with-changes`", development)
+        self.assertIn("`itm sync-main <repo> --with-changes`", branches)
+        # What collides although the issues differ.
+        for part in ("Migrations with the same number", "Generated files",
+                     "Infrastructure changes"):
+            self.assertIn("**%s:**" % part, branches)
+        # Review of a large pull request, and the second round.
+        self.assertIn("worktree add --detach", request)
+        self.assertIn("itm read <repo> --pr <n> --since <sha>", request)
+        # Controls that act on save: in the flow and in the reviewer agent.
+        self.assertIn("controls that act when something is saved", request)
+        reviewer = os.path.join(ROOT, "src", "issue_to_merge", "agent_files", "claude",
+                                "agents", "reviewer.md")
+        with open(reviewer, encoding="utf-8") as handle:
+            self.assertIn("controls that act\nwhen something is saved", handle.read())
+
     def test_package_data_covers_every_rule(self):
         with open(os.path.join(ROOT, "pyproject.toml"), encoding="utf-8") as handle:
             text = handle.read()
