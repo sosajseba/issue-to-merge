@@ -48,6 +48,66 @@ ODD = ["plain", 'with "double" quotes', "with 'single' quotes", "with  spaces", 
        "", "back\\slash\\", 'ends with \\"', "tab\there", "ñandü"]
 
 
+# The fake terminal application of the command launcher: `open <state>
+# <title> <folder> <argv...>` starts the command apart and answers JSON with
+# the handle of its window (a file in <state>); `alive`, `close` and `read`
+# take the handle. Every call is written down as it arrived. A file
+# fail-<action> in <state> makes that action exit with 3.
+FAKE_TERMINAL = r"""
+import json, os, subprocess, sys
+action, state = sys.argv[1], sys.argv[2]
+rest = sys.argv[3:]
+with open(os.path.join(state, "calls.jsonl"), "a", encoding="utf-8") as handle:
+    handle.write(json.dumps([action] + rest) + "\n")
+if os.path.exists(os.path.join(state, "fail-" + action)):
+    sys.stderr.write("the fake terminal refuses to %s\n" % action)
+    sys.exit(3)
+if action == "open":
+    title, folder, argv = rest[0], rest[1], rest[2:]
+    options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" \
+        else {"start_new_session": True}
+    with open(os.path.join(state, "output-" + title.replace("@", "-")), "wb") as output:
+        process = subprocess.Popen(argv, cwd=folder, stdin=subprocess.DEVNULL, stdout=output,
+                                   stderr=subprocess.STDOUT, **options)
+    handle = "w%d" % process.pid
+    open(os.path.join(state, handle), "w").close()
+    print(json.dumps({"ok": True, "result": {"terminal": {"handle": handle, "title": title}}}))
+elif action == "alive":
+    sys.exit(0 if os.path.exists(os.path.join(state, rest[0])) else 1)
+elif action == "close":
+    os.remove(os.path.join(state, rest[0]))
+elif action == "read":
+    with open(os.path.join(state, "screen"), encoding="utf-8") as handle:
+        sys.stdout.write(handle.read())
+"""
+
+
+def command_launcher(folder, extra=None):
+    """The fake terminal in `folder` and the lines of itm.env that make it the
+    launcher: (the lines, its state folder)."""
+    folder = Path(folder)
+    terminal, state = folder / "terminal.py", folder / "terminal-state"
+    state.mkdir(parents=True, exist_ok=True)
+    write(terminal, FAKE_TERMINAL)
+    base = [sys.executable, str(terminal)]
+    templates = {"OPEN": base + ["open", str(state), "{title}", "{folder}", "{argv}"],
+                 "ALIVE": base + ["alive", str(state), "{handle}"],
+                 "CLOSE": base + ["close", str(state), "{handle}"],
+                 "READ": base + ["read", str(state), "{handle}"]}
+    templates.update(extra or {})
+    lines = ["ITM_AUTOPILOT_LAUNCHER=command", "ITM_AUTOPILOT_COMMAND_HANDLE=result.terminal.handle"]
+    lines += ["ITM_AUTOPILOT_COMMAND_%s=%s" % (key, json.dumps(value)) for key, value in templates.items()
+              if value is not None]
+    return "\n".join(lines) + "\n", state
+
+
+def calls(state):
+    path = Path(state) / "calls.jsonl"
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
 def wait_for(check, seconds=30):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -203,6 +263,171 @@ class TmuxTest(Folder):
         self.assertEqual(code, 1)
         self.assertIn("tmux attach -t itm-autopilot", err)
         launchers.close(session, grace=20)
+
+
+class CommandLauncherTest(Folder):
+    def setUp(self):
+        super().setUp()
+        text, self.state = command_launcher(self.tmp)
+        write(self.root / "itm.env", text)
+
+    def test_launched_found_and_cut(self):
+        self.launched_found_and_cut("command")
+        opened = [c for c in calls(self.state) if c[0] == "open"]
+        self.assertEqual(len(opened), 1, "a session that runs is not opened twice")
+        self.assertEqual(opened[0][1:3], ["demo@7", str(self.root)])
+        self.assertEqual(opened[0][3:], launchers._run_argv("demo@7"), "{argv} goes as separate arguments")
+        handle = launchers.load(self.root, "demo@7")["target"]
+        self.assertIn(["close", handle], calls(self.state), "its window is closed")
+        self.assertFalse((self.state / handle).exists())
+
+    def test_a_stubborn_agent_is_cut_with_its_tree(self):
+        self.stubborn_is_cut("command")
+
+    def test_a_window_gone_before_the_end_is_not_closed_again(self):
+        session = self.launch("demo@9", [], "command")
+        self.seen()
+        (self.state / session["target"]).unlink()
+        self.assertIs(launchers.close(launchers.load(self.root, "demo@9"), grace=20), True)
+        self.assertNotIn("close", [c[0] for c in calls(self.state)])
+
+    def test_an_open_that_fails_leaves_it_not_launched_with_the_reason(self):
+        (self.state / "fail-open").touch()
+        with self.assertRaises(ItmError) as caught:
+            self.launch("demo@7", [], "command")
+        self.assertIn("ITM_AUTOPILOT_COMMAND_OPEN exited with 3", str(caught.exception))
+        self.assertIn("the fake terminal refuses to open", str(caught.exception))
+        self.assertIsNone(launchers.load(self.root, "demo@7"))
+        self.assertFalse((self.out / "args.json").exists())
+
+    def test_a_launch_that_fails_after_opening_never_starts_the_agent(self):
+        text, _ = command_launcher(self.tmp)
+        write(self.root / "itm.env", text.replace("result.terminal.handle", "result.terminal.missing"))
+        with self.assertRaises(ItmError) as caught:
+            self.launch("demo@7", [], "command")
+        self.assertIn("result.terminal.missing", str(caught.exception))
+        self.assertIsNone(launchers.load(self.root, "demo@7"))
+        run = launchers.session_dir(self.root, "demo@7") / "run.json"
+        self.assertTrue(wait_for(run.is_file), "the wrapper did not start")
+        data = json.loads(run.read_text(encoding="utf-8"))
+        self.assertTrue(wait_for(lambda: not processes.alive(data["pid"], data["fingerprint"])),
+                        "the wrapper of a failed launch did not end")
+        self.assertFalse((self.out / "args.json").exists(), "the agent of a failed launch was started")
+
+    def test_an_empty_handle_leaves_it_not_launched(self):
+        text, _ = command_launcher(self.tmp, {"OPEN": [sys.executable, "-c", "print('  ')"]})
+        write(self.root / "itm.env", text.replace("ITM_AUTOPILOT_COMMAND_HANDLE=result.terminal.handle\n", ""))
+        with self.assertRaises(ItmError) as caught:
+            self.launch("demo@7", [], "command")
+        self.assertIn("did not answer a handle", str(caught.exception))
+        self.assertEqual(calls(self.state), [], "no template runs with an empty handle")
+        for bad in ("", "a\nb", "--all"):
+            with self.assertRaises(ItmError):
+                launchers._checked_handle(bad)
+
+    def test_a_late_wrapper_of_an_earlier_launch_does_not_start_its_agent(self):
+        session = self.launch("demo@7", [], "command")
+        self.seen()
+        launchers.close(launchers.load(self.root, "demo@7"), grace=20)
+        (self.out / "args.json").unlink()
+        # A session.json of another launch: the wrapper of this command.json
+        # waits for its own token and never starts the agent.
+        launchers._write_json(launchers.session_dir(self.root, "demo@7") / "session.json",
+                              dict(session, launch="0" * 32))
+        with mock.patch.object(launchers, "START_LIMIT", 2), self.assertRaises(ItmError) as caught:
+            launchers.run_session(self.root, "demo@7")
+        self.assertIn("did not finish", str(caught.exception))
+        time.sleep(1)
+        self.assertFalse((self.out / "args.json").exists(), "a late wrapper started the agent")
+
+    def test_no_template_runs_through_a_shell(self):
+        odd = ["$(echo pwned)", "; echo pwned", "a | b", "`echo pwned`", "%PATH%", "with space"]
+        text, _ = command_launcher(self.tmp, {"ALIVE": [sys.executable, str(self.tmp / "terminal.py"), "alive",
+                                                        str(self.state), "{handle}"] + odd})
+        write(self.root / "itm.env", text)
+        session = self.launch("demo@7", [], "command")
+        self.seen()
+        launchers.close(launchers.load(self.root, "demo@7"), grace=20)
+        alive_calls = [c for c in calls(self.state) if c[0] == "alive"]
+        self.assertTrue(alive_calls)
+        self.assertEqual(alive_calls[0], ["alive", session["target"]] + odd)
+
+    def test_the_screen_is_read_through_its_template(self):
+        session = self.launch("demo@7", [], "command")
+        write(self.state / "screen", "Do you want to proceed?\n")
+        self.assertEqual(launchers.read_screen(session), "Do you want to proceed?\n")
+        (self.state / "fail-read").touch()
+        with self.assertRaises(ItmError) as caught:
+            launchers.read_screen(session)
+        self.assertIn("ITM_AUTOPILOT_COMMAND_READ exited with 3", str(caught.exception))
+
+    def test_without_a_read_template_there_is_no_screen(self):
+        text, _ = command_launcher(self.tmp, {"READ": None})
+        write(self.root / "itm.env", text)
+        self.assertIsNone(launchers.read_screen(self.launch("demo@7", [], "command")))
+
+    def test_logs_point_to_the_window(self):
+        self.launch("demo@7", [], "command")
+        code, out, err = run_itm("autopilot", "logs", "demo@7", cwd=str(self.root))
+        self.assertEqual(code, 1)
+        self.assertIn("its window of the terminal", err)
+
+
+class CommandKillTest(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "process groups are of Linux and macOS")
+    def test_a_wrapper_that_does_not_lead_its_group_is_cut_alone(self):
+        # Started in the group of this test, as a terminal could start the
+        # wrapper in a group of its own: only it is cut, not the group.
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.addCleanup(process.kill)
+        mark = processes.fingerprint(process.pid)
+        self.assertTrue(wait_for(lambda: processes.fingerprint(process.pid) is not None))
+        launchers._kill({"pid": process.pid, "fingerprint": processes.fingerprint(process.pid)})
+        self.assertIsNotNone(process.wait(timeout=30))
+        self.assertIsNotNone(mark)
+
+
+class CommandTemplatesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="itm-launch-"))
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+        self.text, _ = command_launcher(self.tmp)
+
+    def refused(self, text, *expected):
+        write(self.tmp / "itm.env", text)
+        with self.assertRaises(ItmError) as caught:
+            launchers.choose(self.tmp)
+        for piece in expected:
+            self.assertIn(piece, str(caught.exception))
+
+    def test_chosen_with_its_templates(self):
+        write(self.tmp / "itm.env", self.text)
+        self.assertEqual(launchers.choose(self.tmp), "command")
+        self.assertEqual(sorted(launchers.templates(self.tmp)), ["alive", "close", "open", "read"])
+
+    def test_a_missing_template_is_refused(self):
+        for which in ("OPEN", "ALIVE", "CLOSE"):
+            lines = [line for line in self.text.splitlines() if not line.startswith("ITM_AUTOPILOT_COMMAND_%s=" % which)]
+            self.refused("\n".join(lines) + "\n", "ITM_AUTOPILOT_COMMAND_%s is missing" % which)
+
+    def test_templates_not_understood_are_refused(self):
+        for value, expected in (('not json', "not a JSON list"), ('"python"', "not a JSON list"), ("[]", "not a JSON list"),
+                                ('["x", 1]', "not a JSON list"), ('["{title}"]', "the program"),
+                                ('["x", "{handle}"]', "uses {handle}"), ('["x", "{nope}"]', "uses {nope}"),
+                                ('["x", "--args={argv}"]', "{argv} is a whole argument")):
+            self.refused(self.text + "ITM_AUTOPILOT_COMMAND_OPEN=%s\n" % value, "ITM_AUTOPILOT_COMMAND_OPEN", expected)
+
+    def test_the_command_placeholder_is_one_line_for_a_shell(self):
+        argv = ["/usr/bin/python3", "with space", "it's", "$(x)"]
+        line = launchers._command_line(argv)
+        if os.name == "nt":
+            self.assertEqual(line, subprocess.list2cmdline(argv))
+        else:
+            import shlex
+            self.assertEqual(shlex.split(line), argv)
+        filled = launchers._fill(["term", "--title", "itm {title}", "--run", "{command}", "{argv}"],
+                                 {"title": "demo@7", "command": line, "argv": argv})
+        self.assertEqual(filled, ["term", "--title", "itm demo@7", "--run", line] + argv)
 
 
 class FingerprintTest(unittest.TestCase):

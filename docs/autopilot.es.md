@@ -48,7 +48,7 @@ repo que no pusiste en `catalog/autopilot.tsv`.
    | `ITM_AUTOPILOT_HOURS` | 2 | Horas que puede correr una sesión antes de cortarla |
    | `ITM_AUTOPILOT_QUIET` | 20 | Minutos que puede quedar quieta una sesión cuyo turno terminó sin `finish` |
    | `ITM_AUTOPILOT_DAILY` | 10 | Issues lanzados por día, como mucho |
-   | `ITM_AUTOPILOT_LAUNCHER` | `tmux` si está instalado | `tmux` o `headless` ([lanzadores](#lanzadores)) |
+   | `ITM_AUTOPILOT_LAUNCHER` | `tmux` si está instalado | `tmux`, `headless` o `command` ([lanzadores](#lanzadores)) |
    | `ITM_AUTOPILOT_AGENT` | `claude` | El agente ([adaptadores](#adaptadores)) |
 
 3. `itm autopilot setup <repo>` muestra las etiquetas que le faltan al repo y,
@@ -109,8 +109,8 @@ si el pull request está mergeado y el issue cerrado.
 
 ## Lanzadores
 
-Un lanzador abre una sesión, dice si está viva y la cierra; nunca lee la
-pantalla. Los dos arrancan `itm autopilot _run <repo>@<n>` (un envoltorio
+Un lanzador abre una sesión, dice si está viva y la cierra; solo el lanzador
+por comandos puede además leer su pantalla. Todos arrancan `itm autopilot _run <repo>@<n>` (un envoltorio
 interno, que no se corre a mano) que pone la marca de sesión
 `ITM_AUTOPILOT_SESSION=<repo>@<n>` y arranca el agente con una lista de
 argumentos, sin shell.
@@ -126,10 +126,80 @@ una sesión, no se agrega nada.
 | --- | --- | --- |
 | `tmux` (el de siempre donde está instalado) | Linux, macOS | `tmux attach -t itm-autopilot`, una ventana por sesión |
 | `headless` | Linux, macOS, Windows | `itm autopilot logs <repo>@<n> [--follow]`; no se le puede escribir |
+| `command` | Linux, macOS, Windows | La aplicación de terminal en la que trabajás (un IDE con pestañas de terminal, otro multiplexor), por su línea de comandos |
 
 Una sesión que nadie ve es una decisión de la persona: `headless` se usa solo
 con `ITM_AUTOPILOT_LAUNCHER=headless`. Sin tmux y sin esa variable no se lanza
 nada.
+
+### El lanzador por comandos
+
+`ITM_AUTOPILOT_LAUNCHER=command` maneja cualquier aplicación de terminal que
+tenga línea de comandos. Lo definís en `itm.env` (o `.itm/config.env`) con
+plantillas: cada una es una lista JSON de argumentos, que corre como lista,
+nunca por un shell, desde la carpeta de trabajo, con hasta 60 segundos para
+contestar.
+
+| Variable | Obligatoria | Qué hace | Su código de salida |
+| --- | --- | --- | --- |
+| `ITM_AUTOPILOT_COMMAND_OPEN` | sí | Abre una ventana que corre la sesión | 0: abrió; otro: el lanzamiento falla |
+| `ITM_AUTOPILOT_COMMAND_ALIVE` | sí | Dice si la ventana sigue ahí | 0: sigue; otro: no |
+| `ITM_AUTOPILOT_COMMAND_CLOSE` | sí | Cierra la ventana | 0: cerró; otro: un aviso |
+| `ITM_AUTOPILOT_COMMAND_READ` | no | Escribe en su salida el texto de la pantalla de la ventana | 0: la leyó; otro: no |
+| `ITM_AUTOPILOT_COMMAND_HANDLE` | no | Dónde está el handle en el JSON que contesta la plantilla de abrir: claves separadas por puntos (`result.terminal.handle`) | |
+
+Los marcadores, dentro de cualquier argumento:
+
+| Marcador | En | Qué pasa a ser |
+| --- | --- | --- |
+| `{title}` | todas | La sesión, `<repo>@<n>` |
+| `{folder}` | todas | La carpeta de trabajo |
+| `{command}` | abrir | El envoltorio en una línea: con las comillas del shell POSIX, o en Windows con las de los argumentos de un programa (`subprocess.list2cmdline`), que no protegen `& \| ^ %` de `cmd.exe`: ahí, mejor `{argv}` |
+| `{argv}` | abrir | El envoltorio en argumentos separados; tiene que ser un argumento entero |
+| `{handle}` | mirar, cerrar, leer | Lo que contestó la plantilla de abrir (sin espacios a los lados: una línea, no vacía, que no empieza con `-`), o el valor en `ITM_AUTOPILOT_COMMAND_HANDLE` |
+
+El programa (el primer argumento) es un nombre o una ruta, sin marcadores. Un
+marcador que la plantilla no toma, una plantilla que no es una lista de
+textos o una obligatoria que falta frenan el lanzamiento con el motivo: no se
+lanza nada a ojo.
+
+Cómo va una sesión:
+
+1. La plantilla de abrir abre la ventana con `{command}` (o `{argv}`), y su
+   respuesta da el handle.
+2. El envoltorio escribe su propio pid en la carpeta de la sesión y espera;
+   el lanzamiento escribe la sesión y el envoltorio arranca el agente. Un
+   envoltorio que no arranca en 2 minutos, una plantilla de abrir que sale con
+   error o una respuesta sin el handle dejan la sesión sin lanzar, con el
+   motivo (el issue queda `needs-person`), y el envoltorio nunca arranca el
+   agente. Cada lanzamiento tiene su ficha: un envoltorio de un lanzamiento
+   anterior que una terminal lenta arranca tarde nunca arranca su agente.
+3. La sesión está viva mientras lo esté el proceso del envoltorio (su pid y su
+   hora de arranque, como en los otros lanzadores). Se corta igual: primero
+   Ctrl+C, después el árbol de procesos. Si la terminal no arranca el
+   envoltorio al frente de su propio grupo de procesos, el Ctrl+C pasa a ser
+   un SIGTERM al agente, y el corte alcanza solo al envoltorio y al agente. En
+   Windows el Ctrl+C (CTRL_BREAK) solo llega a una sesión de la consola de
+   quien la corta: una sesión en otra terminal se corta con su árbol de una.
+4. Cuando termina, la plantilla de cerrar cierra su ventana, si la de mirar
+   dice que sigue ahí.
+
+Con la plantilla de leer, `itm autopilot status` muestra las sesiones que
+corren y lo que dice su pantalla: `waits for a permission` (espera un
+permiso), `working` (trabajando) o `its turn ended: it waits for the person`
+(terminó su turno: espera a la persona).
+
+Un ejemplo para una aplicación cuya línea de comandos abre una pestaña con un
+comando (los nombres son ilustrativos; usá los de la tuya):
+
+```sh
+ITM_AUTOPILOT_LAUNCHER=command
+ITM_AUTOPILOT_COMMAND_OPEN=["term-cli", "tab", "create", "--title", "itm {title}", "--cwd", "{folder}", "--command", "{command}", "--json"]
+ITM_AUTOPILOT_COMMAND_HANDLE=result.tab.id
+ITM_AUTOPILOT_COMMAND_ALIVE=["term-cli", "tab", "show", "--tab", "{handle}"]
+ITM_AUTOPILOT_COMMAND_CLOSE=["term-cli", "tab", "close", "--tab", "{handle}"]
+ITM_AUTOPILOT_COMMAND_READ=["term-cli", "tab", "read", "--tab", "{handle}", "--screen"]
+```
 
 ## Programadores
 

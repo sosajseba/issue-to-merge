@@ -127,6 +127,11 @@ class Adapter:
         """Variables the session needs besides the marker (never a credential)."""
         return {}
 
+    def screen(self, text):
+        """What the screen of a running session says it waits for: one of
+        SCREEN_STATES, or None if the agent cannot tell from its screen."""
+        return None
+
     # The permission settings of a manual session: the agent's own settings
     # file in the work folder, written by `itm init` and checked by
     # `itm doctor`. An agent without them returns None from
@@ -417,6 +422,24 @@ def _read_settings(path):
     return settings
 
 
+# What a screen can say (Adapter.screen).
+SCREEN_PERMISSION = "waits for a permission"
+SCREEN_WORKING = "working"
+SCREEN_PERSON = "its turn ended: it waits for the person"
+SCREEN_STATES = (SCREEN_PERMISSION, SCREEN_WORKING, SCREEN_PERSON)
+# Claude Code's permission dialog: the question alone on its line, or the
+# footer "Esc to cancel" at the start of its own, with the border of the box
+# if it has one. Anywhere else (a diff, a file, a command's output) it is
+# text, not a permission.
+CLAUDE_PERMISSION = re.compile("^[ \\t\u2502]*(?:Do you want to proceed\\?[ \\t\u2502]*$|Esc to cancel\\b)",
+                               re.MULTILINE)
+# A step running: its counter, the hint to interrupt it, or the spinner line
+# (a spinner character, the verb ending in an ellipsis and the counter).
+CLAUDE_WORKING = re.compile("\\(\\d+[ms][^)]*tokens|esc to interrupt|ctrl\\+b to run in background"
+                            "|^[ \\t]*[\u00b7\u2722*\u2736\u273b\u273d\u2733][ \\t]+\\S[^\\n]*?\u2026[ \\t]+\\(",
+                            re.IGNORECASE | re.MULTILINE)
+
+
 class ClaudeCode(Adapter):
     name = "claude"
     helpers = ("claude", ".claude")
@@ -598,6 +621,15 @@ class ClaudeCode(Adapter):
             message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
             return entry["type"] == "assistant" and message.get("stop_reason") == "end_turn", last
         return False, last
+
+    def screen(self, text):
+        if not isinstance(text, str) or not text.strip():
+            return None
+        if CLAUDE_PERMISSION.search(text):
+            return SCREEN_PERMISSION
+        if CLAUDE_WORKING.search(text):
+            return SCREEN_WORKING
+        return SCREEN_PERSON
 
     def weekly_cap(self):
         """ITM_AUTOPILOT_WEEKLY_CAP as a fraction (80 -> 0.8), or None when it

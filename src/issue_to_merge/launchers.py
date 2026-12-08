@@ -1,7 +1,7 @@
 """The launchers of the autopilot: how a session is started, found and cut.
 
-A launcher does four things and nothing else: open a session, say whether it
-is alive, and close it. It never reads the screen. There are two:
+A launcher opens a session, says whether it is alive and closes it; only
+the command launcher can also read its screen. There are three:
 
   tmux      Linux and macOS, the default where tmux is installed. One window
             per session in the tmux session `itm-autopilot`: the person
@@ -11,15 +11,24 @@ is alive, and close it. It never reads the screen. There are two:
             with ITM_AUTOPILOT_LAUNCHER=headless in itm.env or
             .itm/config.env: a session nobody can see is a decision of the
             person.
+  command   Any terminal application with a command line (an IDE with
+            terminal tabs, another multiplexer), defined in the configuration
+            by templates: ITM_AUTOPILOT_COMMAND_OPEN, _ALIVE, _CLOSE and,
+            optionally, _READ (the screen). Each one is a JSON list of
+            arguments, run without a shell; a template that is missing or
+            fails makes the launch fail closed.
 
-Both start the same thing, `itm autopilot _run <repo>@<n>`, which reads the
+All three start the same thing, `itm autopilot _run <repo>@<n>`, which reads the
 agent's command (an argument list, its environment and its folder) from
 .itm/autopilot/sessions/<repo>-<n>/command.json and starts it without a
 shell. What the agent needs from the environment goes in that command: a
 window of tmux starts with the environment of the tmux server, not with the
 one of whoever launches it. The launcher keeps the pid of `_run` and its fingerprint
 (processes.fingerprint) in session.json: a pid that was given to another
-process is not the session.
+process is not the session. The command launcher does not know that pid:
+the wrapper writes its own (run.json), and it starts the agent only after the
+launch wrote session.json, so a launch that failed midway never leaves an
+agent running.
 
 Cutting a session is Ctrl+C first (through tmux, SIGINT to the group, or
 CTRL_BREAK on Windows), so whatever runs inside can finish (`itm mutate`
@@ -29,6 +38,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -38,10 +48,20 @@ from pathlib import Path
 from . import config, locks, processes
 from .base import ItmError
 
-LAUNCHERS = ("tmux", "headless")
+LAUNCHERS = ("tmux", "headless", "command")
 TMUX_SESSION = "itm-autopilot"
 NAME_RE = re.compile(r"^([A-Za-z0-9._-]+)@([0-9]+)$")
 GRACE = 30
+# The command launcher: its templates, the placeholders each one takes, how
+# long a template may run and how long the wrapper has to start.
+TEMPLATES = ("open", "alive", "close", "read")
+REQUIRED_TEMPLATES = ("open", "alive", "close")
+PLACEHOLDERS = {"open": ("title", "folder", "command", "argv"), "alive": ("title", "folder", "handle"),
+                "close": ("title", "folder", "handle"), "read": ("title", "folder", "handle")}
+PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
+TEMPLATE_TIMEOUT = 60
+READ_TIMEOUT = 15
+START_LIMIT = 120
 # Names of variables that are not written to command.json: a credential is
 # never written to a file. The agent finds its own.
 SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE", re.I)
@@ -88,8 +108,9 @@ def _read_json(path, what):
     return data
 
 
-def write_command(root, name, argv, env=None, cwd=None):
-    """Leave the agent's command where `_run` reads it."""
+def write_command(root, name, argv, env=None, cwd=None, wait=False):
+    """Leave the agent's command where `_run` reads it. `wait`: the token of
+    a launch the wrapper waits for (the command launcher), or False."""
     if not argv or not all(isinstance(a, str) for a in argv):
         raise ItmError("The agent's command is a non-empty list of texts.")
     env = dict(env or {})
@@ -100,7 +121,7 @@ def write_command(root, name, argv, env=None, cwd=None):
             raise ItmError("%s looks like a credential: it is not written to a file. The agent reads its own "
                            "from the store." % key)
     _write_json(session_dir(root, name) / "command.json",
-                {"argv": list(argv), "env": env, "cwd": str(cwd) if cwd is not None else None})
+                {"argv": list(argv), "env": env, "cwd": str(cwd) if cwd is not None else None, "wait": wait or False})
 
 
 def read_command(root, name):
@@ -108,21 +129,35 @@ def read_command(root, name):
     if data is None:
         raise ItmError("%s has no command (%s): the session is started by the autopilot, not by hand."
                        % (name, session_dir(root, name) / "command.json"))
-    argv, env, cwd = data.get("argv"), data.get("env") or {}, data.get("cwd")
+    argv, env, cwd, wait = data.get("argv"), data.get("env") or {}, data.get("cwd"), data.get("wait", False)
     if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv) \
             or not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()) \
-            or not (cwd is None or isinstance(cwd, str)):
+            or not (cwd is None or isinstance(cwd, str)) or not (wait is False or (isinstance(wait, str) and wait)):
         raise ItmError("The command of %s is not understood." % name)
-    return argv, env, cwd
+    return argv, env, cwd, wait
 
 
 def load(root, name):
-    """The session.json of `name`, or None."""
-    return _read_json(session_dir(root, name) / "session.json", "The session %s" % name)
+    """The session.json of `name`, or None. A session of the command launcher
+    takes its pid from run.json, which the wrapper writes when it starts."""
+    session = _read_json(session_dir(root, name) / "session.json", "The session %s" % name)
+    if session and session.get("launcher") == "command" and not session.get("pid"):
+        run = _read_json(session_dir(root, name) / "run.json", "The start of %s" % name) or {}
+        if isinstance(run.get("pid"), int) and run.get("fingerprint") and run.get("launch") == session.get("launch"):
+            session["pid"], session["fingerprint"] = run["pid"], run["fingerprint"]
+    return session
 
 
 def log_path(root, name):
     return session_dir(root, name) / "output.log"
+
+
+TEMPLATE_VARIABLES = {"open": "ITM_AUTOPILOT_COMMAND_OPEN", "alive": "ITM_AUTOPILOT_COMMAND_ALIVE",
+                      "close": "ITM_AUTOPILOT_COMMAND_CLOSE", "read": "ITM_AUTOPILOT_COMMAND_READ"}
+
+
+def template_variable(which):
+    return TEMPLATE_VARIABLES[which]
 
 
 # --- which launcher
@@ -137,12 +172,124 @@ def choose(root):
             raise ItmError("ITM_AUTOPILOT_LAUNCHER is %r: it can be %s." % (chosen, " or ".join(LAUNCHERS)))
         if chosen == "tmux" and (os.name == "nt" or not shutil.which("tmux")):
             raise ItmError("ITM_AUTOPILOT_LAUNCHER is tmux, and tmux is not installed here.")
+        if chosen == "command":
+            templates(root)
         return chosen
     if os.name != "nt" and shutil.which("tmux"):
         return "tmux"
     raise ItmError("There is no launcher: tmux is not installed%s. Install tmux, or choose sessions without a "
                    "screen with ITM_AUTOPILOT_LAUNCHER=headless in itm.env (their output goes to "
                    "`itm autopilot logs`)." % (" (and does not run on Windows)" if os.name == "nt" else ""))
+
+
+def templates(root):
+    """The templates of the command launcher, {which: [arguments]}, checked:
+    each one a JSON list of texts, its program a plain text, and only the
+    placeholders it takes. A required one missing, or any that is not
+    understood, is an error: nothing is launched on a guess."""
+    cfg = config.load(root)
+    found = {}
+    for which in TEMPLATES:
+        variable = template_variable(which)
+        text = cfg.get(variable).strip()
+        if not text:
+            if which in REQUIRED_TEMPLATES:
+                raise ItmError("ITM_AUTOPILOT_LAUNCHER is command and %s is missing: the launcher needs %s "
+                               "(docs/autopilot.md, launchers)." % (variable, ", ".join(
+                                   template_variable(w) for w in REQUIRED_TEMPLATES)))
+            continue
+        try:
+            words = json.loads(text)
+        except ValueError:
+            words = None
+        if not isinstance(words, list) or not words or not all(isinstance(w, str) for w in words):
+            raise ItmError("%s is not a JSON list of texts: %s" % (variable, text))
+        if not words[0] or PLACEHOLDER.search(words[0]):
+            raise ItmError("%s: the program (the first argument) is a plain name or path, without "
+                           "placeholders." % variable)
+        for word in words:
+            for placeholder in PLACEHOLDER.findall(word):
+                if placeholder not in PLACEHOLDERS[which]:
+                    raise ItmError("%s uses {%s}: it takes %s." % (variable, placeholder, ", ".join(
+                        "{%s}" % p for p in PLACEHOLDERS[which])))
+            if "{argv}" in word and word != "{argv}":
+                raise ItmError("%s: {argv} is a whole argument (it becomes several), not part of %r."
+                               % (variable, word))
+        found[which] = words
+    return found
+
+
+def _fill(words, values):
+    """The arguments of a template with its placeholders filled."""
+    filled = []
+    for word in words:
+        if word == "{argv}":
+            filled.extend(values["argv"])
+            continue
+        filled.append(PLACEHOLDER.sub(lambda match: values[match.group(1)], word))
+    return filled
+
+
+def _command_line(argv):
+    """The wrapper as one line, for a terminal that runs it through its shell."""
+    if os.name == "nt":
+        return subprocess.list2cmdline(argv)
+    import shlex
+    return " ".join(shlex.quote(a) for a in argv)
+
+
+def _run_template(session, which, timeout=TEMPLATE_TIMEOUT):
+    """Run a template of the session, without a shell: the CompletedProcess,
+    or ItmError if it could not run."""
+    from .commands.test import CMD_METACHARACTERS, find_program
+    values = {"title": session["title"], "folder": session["folder"], "handle": session.get("target") or "",
+              "argv": session.get("argv") or [], "command": _command_line(session.get("argv") or [])}
+    argv = _fill(session["templates"][which], values)
+    program = find_program(argv[0], session["folder"])
+    if os.path.splitext(program)[1].lower() in (".cmd", ".bat"):
+        bad = [a for a in argv[1:] if (CMD_METACHARACTERS | {"\n", "\r"}) & set(a)]
+        if bad:
+            raise ItmError("%s runs through cmd.exe, which would change %r: it is not run. Use the program it "
+                           "calls directly." % (os.path.basename(program), bad[0]))
+    try:
+        return subprocess.run([program] + argv[1:], cwd=session["folder"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ItmError("%s did not answer in %d s." % (template_variable(which), timeout))
+    except OSError as error:
+        raise ItmError("%s could not run %s: %s." % (template_variable(which), argv[0], error.strerror or error))
+
+
+def _said(completed):
+    text = (completed.stderr or completed.stdout or b"").decode("utf-8", "replace").strip()
+    return text[-300:] or "nothing"
+
+
+def _handle(root, output):
+    """The handle the open template gave: its output, trimmed, or the value
+    at ITM_AUTOPILOT_COMMAND_HANDLE (keys separated by dots) of its JSON."""
+    text = output.decode("utf-8", "replace").strip()
+    path = config.load(root).get("ITM_AUTOPILOT_COMMAND_HANDLE").strip()
+    if not path:
+        return _checked_handle(text)
+    try:
+        value = json.loads(text)
+    except ValueError:
+        raise ItmError("ITM_AUTOPILOT_COMMAND_HANDLE is %s and the open template did not answer JSON." % path)
+    for key in path.split("."):
+        value = value.get(key) if isinstance(value, dict) else None
+    if not isinstance(value, (str, int)) or isinstance(value, bool) or str(value) == "":
+        raise ItmError("The answer of the open template has no %s." % path)
+    return _checked_handle(str(value))
+
+
+def _checked_handle(text):
+    """A handle is one line, not empty, and not an option: an empty one could
+    mean the person's own window to the terminal."""
+    if not text or "\n" in text or "\r" in text or text.startswith("-"):
+        raise ItmError("The open template did not answer a handle (one line, not empty, not starting with "
+                       "'-'): %r. Set ITM_AUTOPILOT_COMMAND_HANDLE if it answers JSON." % text[:200])
+    return text
 
 
 def itm_argv(*arguments):
@@ -181,11 +328,18 @@ def _launch(root, name, argv, env, cwd, launcher):
         raise ItmError("%s is already running (pid %s): it is not started twice." % (name, previous.get("pid")))
     folder = session_dir(root, name)
     folder.mkdir(parents=True, exist_ok=True)
-    for stale in ("session.json", "exit.json"):
+    for stale in ("session.json", "exit.json", "run.json", "aborted"):
         try:
             (folder / stale).unlink()
         except FileNotFoundError:
             pass
+    if launcher == "command":
+        # The token of this launch: a wrapper of an earlier one, started late
+        # by a slow terminal, never starts its agent on this session.
+        import uuid
+        token = uuid.uuid4().hex
+        write_command(root, name, argv, env, cwd, wait=token)
+        return _command_open(root, name, token)
     write_command(root, name, argv, env, cwd)
     if launcher == "tmux":
         pid, target = _tmux_open(root, name)
@@ -198,6 +352,98 @@ def _launch(root, name, argv, env, cwd, launcher):
     # never alive: what it said is in exit.json or the log.
     _write_json(folder / "session.json", session)
     return session
+
+
+def _command_open(root, name, token, start_limit=None):
+    """Open the session with the open template and wait for the wrapper to
+    write its pid. A failure after it opened leaves `aborted` (the wrapper
+    then ends without starting the agent) and closes what it opened if it
+    can."""
+    folder = session_dir(root, name)
+    session = {"name": name, "launcher": "command", "pid": None, "fingerprint": None, "target": None,
+               "title": name, "folder": str(root), "argv": _run_argv(name), "templates": templates(root),
+               "launch": token, "started": int(time.time())}
+    try:
+        opened = _run_template(session, "open")
+        if opened.returncode != 0:
+            raise ItmError("%s exited with %d: %s" % (template_variable("open"), opened.returncode, _said(opened)))
+        session["target"] = _handle(root, opened.stdout)
+        # The wrapper starts the agent once it sees session.json.
+        _write_json(folder / "session.json", session)
+        deadline = time.monotonic() + (START_LIMIT if start_limit is None else start_limit)
+        while True:
+            run = _read_json(folder / "run.json", "The start of %s" % name) or {}
+            if isinstance(run.get("pid"), int) and run.get("fingerprint") and run.get("launch") == token:
+                break
+            if time.monotonic() > deadline:
+                raise ItmError("%s opened its window, and `itm autopilot _run` did not start in it in %d s: the "
+                               "open template must run {command} or {argv}." % (name, START_LIMIT))
+            time.sleep(0.1)
+    except ItmError:
+        (folder / "aborted").write_text("aborted\n", encoding="utf-8")
+        try:
+            (folder / "session.json").unlink()
+        except FileNotFoundError:
+            pass
+        # A wrapper that started just now is cut: it may have seen
+        # session.json before `aborted` was written.
+        _kill(_read_json(folder / "run.json", "The start of %s" % name) or {})
+        if session["target"] is not None:
+            try:
+                closed = _run_template(session, "close")
+                left = None if closed.returncode == 0 else "exited with %d: %s" % (closed.returncode, _said(closed))
+            except ItmError as error:
+                left = str(error)
+            if left:
+                sys.stderr.write("warning: the window of %s may be left open (%s %s)\n"
+                                 % (name, template_variable("close"), left))
+        raise
+    session["pid"], session["fingerprint"] = run["pid"], run["fingerprint"]
+    _write_json(folder / "session.json", session)
+    return session
+
+
+def _kill(run):
+    """Cut the wrapper of run.json and its agent. If the wrapper leads its
+    own group, the group; if not (the terminal started it in a group of its
+    own), only the wrapper and the agent: the rest of that group is not
+    theirs."""
+    pid = run.get("pid")
+    if not isinstance(pid, int) or not processes.alive(pid, run.get("fingerprint")):
+        return
+    leader = True
+    if os.name != "nt":
+        try:
+            leader = os.getpgid(pid) == pid
+        except OSError:
+            return
+    if leader:
+        processes.kill_tree(pid)
+        return
+    agent = run.get("agent")
+    for target, mark in ((agent, run.get("agent_fingerprint")), (pid, run.get("fingerprint"))):
+        if isinstance(target, int) and processes.alive(target, mark):
+            try:
+                os.kill(target, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def _run_record(session):
+    """The run.json of a session of the command launcher."""
+    folder = session_dir(Path(session["folder"]), session["name"])
+    run = _read_json(folder / "run.json", "The start of %s" % session["name"]) or {}
+    return run if run.get("pid") == session.get("pid") else {"pid": session.get("pid"),
+                                                             "fingerprint": session.get("fingerprint")}
+
+
+def _command_window(session):
+    """True if the window of the session is still there (the alive template
+    exits with 0), False if not, None if the template could not run."""
+    try:
+        return _run_template(session, "alive").returncode == 0
+    except ItmError:
+        return None
 
 
 def alive(session):
@@ -217,6 +463,14 @@ def close(session, grace=GRACE):
             _tmux(["send-keys", "-t", session["target"], "C-c"]).returncode == 0
     else:
         sent = processes.interrupt(pid)
+        if not sent and session.get("launcher") == "command" and os.name != "nt":
+            # The terminal may not start it leading its own group: the
+            # wrapper passes a SIGTERM on to the agent.
+            try:
+                os.kill(pid, signal.SIGTERM)
+                sent = True
+            except OSError:
+                sent = False
     deadline = time.monotonic() + (grace if sent else 0)
     while time.monotonic() < deadline:
         if not alive(session):
@@ -226,7 +480,10 @@ def close(session, grace=GRACE):
     # Checked again just before: the pid could have been given to another
     # process in the meantime.
     if alive(session):
-        processes.kill_tree(pid)
+        if session.get("launcher") == "command":
+            _kill(_run_record(session))
+        else:
+            processes.kill_tree(pid)
         deadline = time.monotonic() + 10
         while alive(session) and time.monotonic() < deadline:
             time.sleep(0.1)
@@ -302,9 +559,36 @@ def _tmux_is_session(session):
 
 def _tmux_forget(session):
     """Close the window of a session that ended (with remain-on-exit, it would
-    stay), only if it is still its window."""
+    stay), only if it is still its window. With the command launcher, the
+    close template, if the alive template says the window is there."""
+    if session and session.get("launcher") == "command":
+        there = _command_window(session)
+        if there is None:
+            sys.stderr.write("warning: %s could not say whether the window of %s is still there: it is not "
+                             "closed\n" % (template_variable("alive"), session.get("name")))
+        if there:
+            try:
+                closed = _run_template(session, "close")
+                failure = None if closed.returncode == 0 else "exited with %d: %s" % (closed.returncode,
+                                                                                    _said(closed))
+            except ItmError as error:
+                failure = str(error)
+            if failure:
+                sys.stderr.write("warning: the window of %s was not closed: %s\n" % (session.get("name"), failure))
+        return
     if session and session.get("launcher") == "tmux" and session.get("target") and _tmux_is_session(session):
         _tmux(["kill-window", "-t", session["target"]])
+
+
+def read_screen(session):
+    """The text on the screen of a session of the command launcher, or None
+    if it has no read template. ItmError if the template fails."""
+    if not session or session.get("launcher") != "command" or "read" not in (session.get("templates") or {}):
+        return None
+    completed = _run_template(session, "read", timeout=READ_TIMEOUT)
+    if completed.returncode != 0:
+        raise ItmError("%s exited with %d: %s" % (template_variable("read"), completed.returncode, _said(completed)))
+    return completed.stdout.decode("utf-8", "replace")
 
 
 # --- `itm autopilot _run`
@@ -314,7 +598,21 @@ def run_session(root, name):
     starts. The Ctrl+C reaches the agent (same group, same terminal); the
     wrapper does not end before it, so the launcher's pid stays the session
     until the agent ends. Returns the agent's exit code."""
-    argv, env, cwd = read_command(root, name)
+    argv, env, cwd, wait = read_command(root, name)
+    folder = session_dir(root, name)
+    if wait:
+        # Started by a terminal: its pid goes where the launcher finds it,
+        # and the agent starts only once the launch is written.
+        run = {"pid": os.getpid(), "fingerprint": processes.fingerprint(os.getpid()), "launch": wait}
+        _write_json(folder / "run.json", run)
+        deadline = time.monotonic() + START_LIMIT
+        while True:
+            if (folder / "aborted").exists() or time.monotonic() > deadline:
+                raise ItmError("The launch of %s did not finish: the agent is not started." % name)
+            session = _read_json(folder / "session.json", "The session %s" % name)
+            if session and session.get("launch") == wait:
+                break
+            time.sleep(0.1)
     from .commands.test import CMD_METACHARACTERS, find_program
     os.environ.update(env)
     os.environ["ITM_AUTOPILOT_SESSION"] = name
@@ -325,7 +623,6 @@ def run_session(root, name):
         if bad:
             raise ItmError("%s runs through cmd.exe, which would change %r: it is not run. Use the program it "
                            "calls (node, python...) directly." % (os.path.basename(program), bad[0]))
-    import signal
     started = []
     # The Ctrl+C reaches the agent by itself (same group, same terminal): a
     # handler that does nothing, not SIG_IGN, which the agent would inherit
@@ -340,6 +637,9 @@ def run_session(root, name):
     except OSError as error:
         raise ItmError("%s could not start %s: %s." % (name, argv[0], error.strerror or error))
     started.append(process)
+    if wait:
+        run.update(agent=process.pid, agent_fingerprint=processes.fingerprint(process.pid))
+        _write_json(folder / "run.json", run)
     while True:
         try:
             code = process.wait()
@@ -357,6 +657,9 @@ def follow(root, name, write, follow=False, poll=0.5):
     session = load(root, name)
     if session and session.get("launcher") == "tmux":
         raise ItmError("%s runs in tmux, where its output is: tmux attach -t %s" % (name, TMUX_SESSION))
+    if session and session.get("launcher") == "command":
+        raise ItmError("%s runs in its window of the terminal (%s), where its output is." % (
+            name, session.get("target") or session.get("title")))
     path = log_path(root, name)
     if not path.is_file():
         raise ItmError("%s has no output (%s)." % (name, path))

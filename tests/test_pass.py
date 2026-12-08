@@ -14,13 +14,15 @@ import unittest
 from unittest import mock
 
 from issue_to_merge import agents, finish, launchers, processes
-from issue_to_merge.autopilot import rounds, settings as autopilot_settings, summary as autopilot_summary
+from issue_to_merge.autopilot import rounds, settings as autopilot_settings, status as autopilot_status
+from issue_to_merge.autopilot import summary as autopilot_summary
 from issue_to_merge.base import ItmError
 from issue_to_merge.commands import merge as merge_command
 
 from .fakegithub import BASE, FAKE_SECRET, OWNER, REPO
 from .helpers import SRC, write
 from .test_autopilot import APPROVER, AutopilotCase
+from .test_launchers import calls, command_launcher
 
 # The fake agent. What it does on each start is in plan.json, by issue:
 # {"7": ["merged:12", "die"]} merges on the first start and dies on the
@@ -184,11 +186,13 @@ class PassCase(AutopilotCase):
         self.plan[str(number)] = list(steps)
         write(self.out / "plan.json", json.dumps(self.plan))
 
+    launcher = "headless"
+
     def run_pass(self, dry_run=False):
         current = autopilot_settings.load(self.root)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return rounds.Pass(self.root, self.gh_server.client(), current, self.adapter, dry_run=dry_run,
-                               launcher="headless").run()
+                               launcher=self.launcher).run()
 
     def started(self, number, start=0):
         path = self.out / ("%d.started-%d" % (number, start))
@@ -449,6 +453,74 @@ class EndTest(PassCase):
         self.started(7)
         self.run_pass()
         self.assertEqual(self.labels(7), ["in-progress"])
+
+
+class CommandLauncherPassTest(PassCase):
+    """The same pass through the command launcher: the fake terminal of
+    test_launchers opens, checks and closes the sessions."""
+    launcher = "command"
+
+    def setUp(self):
+        super().setUp()
+        text, self.state = command_launcher(self.tmp)
+        with open(str(self.root / "itm.env"), "a", encoding="utf-8") as handle:
+            handle.write("\n" + text)
+
+    def test_opened_checked_and_closed_through_the_templates(self):
+        self.issue(7, labels=())
+        self.agent_does(7, "merged:12")
+        self.run_pass()
+        self.finished(7)
+        session = self.session(7)
+        self.assertEqual((session["launcher"], self.record(7)["launcher"]), ("command", "command"))
+        self.assertEqual([c[0] for c in calls(self.state)], ["open"])
+        self.pull(12)
+        self.fake.items[7]["state"], self.fake.items[7]["state_reason"] = "closed", "completed"
+        self.run_pass()
+        self.assertTrue((self.out / "7.interrupted").exists(), "the session that finished is cut")
+        self.assertIn(["close", session["target"]], calls(self.state))
+        self.assertIn(["alive", session["target"]], calls(self.state))
+        self.assertEqual(self.history()[-1]["end"], "merged")
+
+    def test_a_template_that_fails_leaves_it_not_launched_with_the_reason(self):
+        self.issue(7)
+        self.agent_does(7, "work")
+        (self.state / "fail-open").touch()
+        self.run_pass()
+        self.assertEqual(self.labels(7), ["needs-person"])
+        self.assertIn("the fake terminal refuses to open", self.comments[-1][1])
+        self.assertFalse((self.out / "7.count").exists(), "nothing was started")
+
+    def test_a_missing_template_launches_nothing(self):
+        text = (self.root / "itm.env").read_text(encoding="utf-8")
+        write(self.root / "itm.env", "\n".join(line for line in text.splitlines()
+                                               if not line.startswith("ITM_AUTOPILOT_COMMAND_CLOSE=")) + "\n")
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.launcher = None
+        self.run_pass()
+        self.assertEqual(calls(self.state), [])
+        self.assertNotIn(("POST", "%s/issues/7/labels" % BASE), self.writes())
+
+    def test_status_says_what_the_screen_waits_for(self):
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.started(7)
+        self.adapter.screen = agents.ClaudeCode().screen
+        for screen, expected in ((" Do you want to proceed?\n \u276f 1. Yes\n", "demo@7: waits for a permission"),
+                                 ("\u273b Thinking\u2026 (12s \u00b7 \u2193 3.1k tokens)\n", "demo@7: working"),
+                                 ("\u25cf Done.\n\n> \n", "demo@7: its turn ended: it waits for the person")):
+            write(self.state / "screen", screen)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                autopilot_status.show_sessions(self.root, None)
+            self.assertIn("Running:\n  %s\n" % expected, out.getvalue())
+        (self.state / "fail-read").touch()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            autopilot_status.show_sessions(self.root, None)
+        self.assertIn("demo@7: its screen could not be read", out.getvalue())
 
 
 class ResumeTest(PassCase):
