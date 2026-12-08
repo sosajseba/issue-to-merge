@@ -27,9 +27,10 @@ or with a mutate lock held stays.
 """
 from .. import config
 from .. import gitutil as git
-from ..base import info
+from ..base import ItmError, info
 from ..cleanup import clean_merged, clean_merged_remote, current_is_merged
-from ..repos import default_branch, list_repos, resolve_repo, tracked_changes, worktree_of, worktrees
+from ..repos import (default_branch, is_work_folder_name, list_repos, resolve_repo, tracked_changes, worktree_of,
+                     worktrees)
 
 
 def configure(parser):
@@ -122,6 +123,9 @@ def execute(args):
     if args.repos:
         dirs = []
         for name in args.repos:
+            if is_work_folder_name(name):
+                raise ItmError("%s is the work folder: it is brought up to date, and its merged branches and "
+                               "worktrees cleaned up, by itm update." % name)
             repo = resolve_repo(root, name)
             if worktree_of(root, repo):
                 info("%s is a worktree: its clone is updated instead (itm update-repos %s)." % (name, name.split("@")[0]))

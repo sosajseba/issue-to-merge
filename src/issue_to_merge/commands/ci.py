@@ -12,6 +12,8 @@ a push to the default branch.
 
 <repo> is the name of the repo in the account of ITM_GITHUB_OWNER: it does not
 need to be cloned. <repo>@<n>, a worktree per issue, names the same repo.
+work-folder (or work-folder@<slug>, one of its worktrees) is the work folder's
+own repo: its account and name come from its origin remote.
 
 An error in the arguments (an invalid name or number, options that do not go
 together) exits with 2, like argparse's: it is not mistaken for a red CI (1).
@@ -97,6 +99,7 @@ from ..base import ItmError
 from ..github import GitHubError
 from ..policy import SECRET_PATTERNS
 from ..published import FULL_SHA_RE, NUMBER_RE, SHA_RE, repo_name
+from ..repos import WORK_FOLDER, is_work_folder_name, resolve_work_folder
 
 LINES = 40
 FAILED = ("failure", "timed_out", "cancelled", "startup_failure", "action_required")
@@ -540,7 +543,8 @@ def validate(args):
     network. Returns True if the runs of a commit are looked at (--commit or
     --main)."""
     try:
-        repo_name(args.repo, worktree=True)
+        if not is_work_folder_name(args.repo):
+            repo_name(args.repo, worktree=True)
     except ItmError as error:
         raise ArgumentError(str(error))
     if args.lines < 1:
@@ -590,6 +594,15 @@ def _show_at_the_end(show, *args, out=print, **kwargs):
         out("(the detail of the CI could not be read: %s; the result of the wait still counts)" % error)
 
 
+def target(root, cfg, name):
+    """(account, repo) on GitHub: for the work folder (work-folder, or one of
+    its worktrees), the one of its origin remote; for any other name, the
+    repo of that name in the account of ITM_GITHUB_OWNER."""
+    if is_work_folder_name(name):
+        return github.repo_slug(resolve_work_folder(root, WORK_FOLDER))
+    return config.require_github_owner(cfg), repo_name(name, worktree=True)
+
+
 def execute(args):
     try:
         return _execute(args)
@@ -602,7 +615,7 @@ def _execute(args):
     by_commit = validate(args)
     root = config.require_root()
     cfg = config.load(root)
-    owner, repo = config.require_github_owner(cfg), repo_name(args.repo, worktree=True)
+    owner, repo = target(root, cfg, args.repo)
     gh = github.client(cfg)
     if by_commit:
         sha, branch = commit_to_look_at(gh, owner, repo, args.commit.lower() if args.commit else None)

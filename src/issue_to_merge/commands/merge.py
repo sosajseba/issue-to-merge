@@ -3,8 +3,10 @@ passes.
 
   itm merge <repo> <n> [--dry-run]
 
-<repo> is the clone in repos/ (or <repo>@<n> for a worktree per issue): that
-is where itm push recorded which commit this session pushed. The controls,
+<repo> is the clone in repos/ (or <repo>@<n> for a worktree per issue), or
+work-folder (work-folder@<slug> for one of its worktrees) for the work
+folder's own repo: that is where itm push recorded which commit this session
+pushed. The controls,
 all of them against GitHub at that moment, and closed (when in doubt, it does
 not merge):
 
@@ -31,6 +33,13 @@ not merge):
     and wait for the CI again: two pull requests green apart can break the
     default branch together) and GitHub gives it as mergeable, without
     conflicts.
+
+In the work folder's own repo, the person also merges what decides the
+controls: the agent permissions (.claude/) and its shared settings (itm.env,
+an environment file), above, its local state (.itm/) and the catalogs that relax the controls or the autopilot
+(catalog/profiles.tsv, reserved.tsv, mutations.tsv, autopilot.tsv and
+autopilot-deny.tsv). catalog/reserved.tsv reserves more paths of it under the
+name work-folder.
 
 catalog/reserved.tsv of the work folder adds paths of a repo that the person
 merges too (the code of its own controls, for instance): three columns
@@ -99,7 +108,7 @@ from .. import gitutil as git
 from ..base import ItmError, info, warn
 from ..github import GitHubError
 from ..published import number
-from ..repos import REPO_NAME_RE, WORKTREE_NAME_RE, display_name, resolve_repo
+from ..repos import REPO_NAME_RE, WORK_FOLDER, WORKTREE_NAME_RE, display_name, is_work_folder_name, resolve_repo
 
 # What itm push records on the branch: the commit it pushed.
 PUSHED_KEY = "itmpushed"
@@ -138,6 +147,14 @@ RESERVED = [
      "secrets or credentials"),
 ]
 
+# What the person merges in the work folder's own repo, on top of RESERVED:
+# what decides the controls.
+WORK_FOLDER_RESERVED = [
+    (re.compile(r"^\.itm(/|$)", _I), "the local state of the work folder (.itm/)"),
+    (re.compile(r"^catalog/(profiles|reserved|mutations|autopilot|autopilot-deny)\.tsv$", _I),
+     "a catalog that relaxes the controls or the autopilot"),
+]
+
 # The paths each work folder reserves on top of those, per repo.
 RESERVED_CATALOG = "catalog/reserved.tsv"
 # The repos whose pull requests need a complete itm mutate run on the head.
@@ -156,7 +173,7 @@ MENTIONS_PR = re.compile(r"pull_request")
 
 
 def configure(parser):
-    parser.add_argument("repo", help="a repo of repos/, or <repo>@<n>")
+    parser.add_argument("repo", help="a repo of repos/, <repo>@<n>, work-folder or work-folder@<slug>")
     parser.add_argument("pr", help="the number of the pull request")
     parser.add_argument("--dry-run", action="store_true", help="run the controls without merging")
 
@@ -493,7 +510,8 @@ def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sl
     """(pr, problems, notes). Empty problems: it can be merged. notes:
     [(mark, text)], what passed (OK) or was not required (--), and why. root:
     the work folder, whose catalog reserves paths and requires mutations;
-    clone: the name of the repo's folder in repos/; mutated: the commit itm
+    clone: the name of the repo's folder in repos/, or work-folder for the
+    work folder's own repo (it reserves more paths); mutated: the commit itm
     mutate recorded on the branch; copy: the folder of that copy, for the
     command to run."""
     base = "repos/%s/%s" % (owner, repo)
@@ -534,6 +552,8 @@ def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sl
     except ItmError as error:
         extra = []
         problems.append(str(error))
+    if clone == WORK_FOLDER:
+        extra = WORK_FOLDER_RESERVED + extra
     for path, reason in reserved_paths(files, extra):
         problems.append("it touches %s: %s. The person merges that pull request" % (reason, path))
     notes = []
@@ -665,9 +685,16 @@ def execute(args):
     mutated = git.out(["-C", repo_dir, "config", "--local", "--get", "branch.%s.%s" % (branch, MUTATED_KEY)])
     name = display_name(root, repo_dir)
     worktree = WORKTREE_NAME_RE.match(name)
-    merge(gh, owner, repo, num, pushed, root, clone=worktree.group("repo") if worktree else name,
+    if is_work_folder_name(name):
+        clone = WORK_FOLDER
+    else:
+        clone = worktree.group("repo") if worktree else name
+    merge(gh, owner, repo, num, pushed, root, clone=clone,
           dry_run=args.dry_run, mutated=mutated, copy=os.path.relpath(str(repo_dir), str(root)))
     if not args.dry_run:
-        info("If the repo deploys on every merge to its default branch, the deploy already started. The branch "
-             "cleanup is done by itm update-repos (in %s)." % name)
+        if clone == WORK_FOLDER:
+            info("The branch cleanup, and that of its worktree, is done by itm update.")
+        else:
+            info("If the repo deploys on every merge to its default branch, the deploy already started. The branch "
+                 "cleanup is done by itm update-repos (in %s)." % name)
     return 0

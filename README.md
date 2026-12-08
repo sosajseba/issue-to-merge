@@ -121,6 +121,19 @@ only its own entries with `itm journal commit`, which pushes them at once and
 waits for another session that is committing: several agents write the
 journal at the same time without stepping on each other.
 
+The work folder can be a git repository of yours too, and its changes (local
+rules, knowledge, catalog) follow the same circuit as a repo under the
+reserved name `work-folder`: `itm branch work-folder --branch feature/<slug>
+--task "..." --worktree` puts the branch in `.itm/wt/<slug>`, so the folder
+does not switch branch while other sessions read its rules, and `itm commit`,
+`push`, `ci` and `merge` take it as `work-folder@<slug>`. `itm merge` leaves to
+you what decides the controls: the agent permissions (`.claude/`), `.itm/`,
+`itm.env`, the catalogs that relax the controls or the autopilot
+(`profiles.tsv`, `reserved.tsv`, `mutations.tsv`, `autopilot.tsv`,
+`autopilot-deny.tsv`) and what `catalog/reserved.tsv` lists for `work-folder`.
+Its CI is yours to add: without one, `itm merge` only merges a change of
+documentation. `itm update` removes the worktree once its branch is merged.
+
 The base rules are what your agent follows: how a request is handled
 (understand, classify, record, execute, close), the branches, what needs your
 confirmation before acting outside, what the hooks control, how credentials

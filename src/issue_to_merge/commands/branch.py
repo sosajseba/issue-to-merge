@@ -35,6 +35,16 @@ dev.env, *.local) are copied without being shown. What is installed
 (node_modules) is not copied. The other commands take it as <repo>@<n>: itm
 commit demo@12, itm push demo@12 --pr ... When its branch is merged, the
 cleanup removes the worktree if it is clean.
+
+The work folder's own repo goes by the reserved name work-folder:
+
+  itm branch work-folder --branch feature/<slug> --task "<what is done>" --worktree
+
+With --worktree its branch goes to .itm/wt/<slug> (<slug> is what follows
+feature/, fix/ or hotfix/), so the work folder does not switch branch while
+other sessions read its rules, and the other commands take it as
+work-folder@<slug>. Nothing is copied into it. itm update removes it, clean,
+once its branch is merged.
 """
 import re
 import shutil
@@ -44,9 +54,10 @@ from .. import config, session
 from .. import gitutil as git
 from ..base import ItmError, info
 from ..cleanup import clean_merged, clean_merged_remote
-from ..repos import (branch_is_allowed_work, branch_is_protected, ensure_repo_config, issue_number,
-                     require_clean, require_default_branch, resolve_repo, same_path, untracked_files, worktree_dir,
-                     worktree_of, worktrees)
+from ..repos import (WORK_FOLDER, WORK_FOLDER_WT_NAME_RE, WORK_FOLDER_WT_SLUG_RE, branch_is_allowed_work,
+                     branch_is_protected, ensure_repo_config, issue_number, require_clean, require_default_branch,
+                     resolve_repo, same_path, untracked_files, work_folder_worktrees_dir, worktree_dir, worktree_of,
+                     worktrees)
 
 # The local files a worktree needs from the clone: the ones git ignores that
 # set up the environment (dev.env, .env, .env.local, config.local).
@@ -63,7 +74,8 @@ def configure(parser):
     parser.add_argument("--ref", action="append", default=[], help="a reference file (can be repeated)")
     parser.add_argument("--offline", action="store_true", help="without fetch: the base may be old")
     parser.add_argument("--worktree", action="store_true",
-                        help="the branch in its own worktree, repos/.wt/<repo>-<n>, without touching the clone")
+                        help="the branch in its own worktree, repos/.wt/<repo>-<n> (.itm/wt/<slug> for the work "
+                             "folder), without touching the clone")
 
 
 def _references(root, refs):
@@ -91,9 +103,10 @@ def execute(args):
     refs = _references(root, args.ref)
 
     repo = resolve_repo(root, args.repo)
-    if worktree_of(root, repo):
+    if worktree_of(root, repo) or WORK_FOLDER_WT_NAME_RE.match(args.repo):
         raise ItmError("%s is a worktree: a branch is created from its repo (itm branch %s ...)."
                        % (args.repo, args.repo.split("@")[0]))
+    label = WORK_FOLDER if args.repo == WORK_FOLDER else repo.name
     if branch_is_protected(branch):
         raise ItmError("%s is not valid as a work branch." % branch)
     if not branch_is_allowed_work(branch):
@@ -101,12 +114,17 @@ def execute(args):
     if not git.ok(["-C", repo, "check-ref-format", "--branch", branch]):
         raise ItmError("%s is not a valid branch name for git." % branch)
     if git.ok(["-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/" + branch]):
-        raise ItmError("The branch %s already exists in %s." % (branch, repo.name))
-    number = _check_worktree(root, repo, branch) if args.worktree else None
+        raise ItmError("The branch %s already exists in %s." % (branch, label))
+    if not args.worktree:
+        target = None
+    elif label == WORK_FOLDER:
+        target = _check_work_folder_worktree(root, repo, branch)
+    else:
+        target = _check_worktree(root, repo, branch)
     ensure_repo_config(root, repo, cfg)
     if not args.worktree:
         require_clean(repo, allow_untracked=True)
-        _clone_is_free(repo)
+        _clone_is_free(repo, label)
 
     if not args.offline:
         if git.passthrough(git.net_args(cfg) + ["-C", repo, "fetch", "--prune", "--quiet", "origin"],
@@ -121,8 +139,8 @@ def execute(args):
 
     base = require_default_branch(repo)
     if args.worktree:
-        return _create_worktree(root, cfg, repo, number, branch, base, task, refs, args.offline)
-    _branch_in_use_is_free(repo, base)
+        return _create_worktree(root, cfg, repo, target, branch, base, task, refs, args.offline)
+    _branch_in_use_is_free(repo, base, label)
 
     # Move the local base forward to origin (fast-forward only).
     has_remote = git.ok(["-C", repo, "show-ref", "--verify", "--quiet", "refs/remotes/origin/" + base])
@@ -138,12 +156,12 @@ def execute(args):
 
     start = base if has_local else "origin/" + base
     if not has_local and not has_remote:
-        raise ItmError("The base branch %s was not found in %s." % (base, repo.name))
+        raise ItmError("The base branch %s was not found in %s." % (base, label))
     git.must(["-C", repo, "switch", "--quiet", "--no-track", "--create", branch, start])
 
     save_plan(repo, branch, base, task, refs)
     short = git.out(["-C", repo, "rev-parse", "--short", "HEAD"])
-    info("Branch %s created in %s from %s (%s)." % (branch, repo.name, start, short))
+    info("Branch %s created in %s from %s (%s)." % (branch, label, start, short))
     _show_plan(base, task, refs)
     if not args.offline:
         removed = clean_merged(root, repo, cfg, base)
@@ -152,17 +170,17 @@ def execute(args):
     return 0
 
 
-def _clone_is_free(repo):
+def _clone_is_free(repo, label):
     """Without --worktree: refuse if the clone has untracked files, which git
     would carry to the new branch."""
     loose = untracked_files(repo)
     if loose:
         raise ItmError("The clone %s has %d untracked file(s) (%s%s): %s." % (
-            repo.name, len(loose), ", ".join(loose[:3]), ", ..." if len(loose) > 3 else "",
-            ANOTHER_SESSION % repo.name))
+            label, len(loose), ", ".join(loose[:3]), ", ..." if len(loose) > 3 else "",
+            _another_session(label)))
 
 
-def _branch_in_use_is_free(repo, base):
+def _branch_in_use_is_free(repo, base, label):
     """Without --worktree: refuse if the branch in use has commits that are
     not in origin/<base> (work that was not merged). A merged one, or the
     default branch, does not."""
@@ -175,7 +193,13 @@ def _branch_in_use_is_free(repo, base):
     # A detached HEAD too: switching would leave its commits only in the reflog.
     if not git.ok(["-C", repo, "merge-base", "--is-ancestor", "HEAD", remote]):
         raise ItmError("The clone %s is on %s, with commits that are not in origin/%s: %s." % (
-            repo.name, current or "a detached HEAD", base, ANOTHER_SESSION % repo.name))
+            label, current or "a detached HEAD", base, _another_session(label)))
+
+
+def _another_session(label):
+    if label == WORK_FOLDER:
+        return ANOTHER_SESSION.replace("fix/<n>-<slug>", "feature/<slug>") % label
+    return ANOTHER_SESSION % label
 
 
 def save_plan(repo, branch, base, task, refs):
@@ -196,20 +220,38 @@ def _show_plan(target, task, refs):
         info("Reference : %s" % ref)
 
 
+def _check_free(repo, target, name):
+    """Refuse if the folder of the worktree exists or git still has it."""
+    if target.exists() or target.is_symlink():
+        raise ItmError("The worktree %s already exists (%s)." % (name, target))
+    for w in worktrees(repo):
+        if same_path(w["path"], target):
+            raise ItmError("git still has the worktree %s registered, although its folder is gone. If nothing is "
+                           "left there: git -C %s worktree prune." % (target, repo))
+
+
+def _check_work_folder_worktree(root, repo, branch):
+    """(target, name) of the worktree of a branch of the work folder,
+    .itm/wt/<slug>, if it can be created; otherwise ItmError."""
+    slug = branch.split("/", 1)[1]
+    if not WORK_FOLDER_WT_SLUG_RE.match(slug):
+        raise ItmError("With --worktree the branch of the work folder is feature/<slug>, fix/<slug> or hotfix/<slug>, "
+                       "with a slug of letters, digits, ., _ and - and no other /: not %s." % branch)
+    target = work_folder_worktrees_dir(root) / slug
+    name = "%s@%s" % (WORK_FOLDER, slug)
+    _check_free(repo, target, name)
+    return target, name
+
+
 def _check_worktree(root, repo, branch):
-    """The issue number of the branch, if its worktree can be created;
-    otherwise ItmError."""
+    """(target, name) of the worktree of the issue of the branch, if it can be
+    created; otherwise ItmError."""
     number = issue_number(branch)
     if not number:
         raise ItmError("With --worktree the branch starts with the issue number: fix/<n>-<slug> or "
                        "feature/<n>-<slug> (not %s)." % branch)
     target = worktree_dir(root, repo.name, number)
-    if target.exists() or target.is_symlink():
-        raise ItmError("The worktree %s@%s already exists (%s)." % (repo.name, number, target))
-    for w in worktrees(repo):
-        if same_path(w["path"], target):
-            raise ItmError("git still has the worktree %s registered, although its folder is gone. If nothing is "
-                           "left there: git -C %s worktree prune." % (target, repo))
+    _check_free(repo, target, "%s@%s" % (repo.name, number))
     branches = git.out(["-C", repo, "for-each-ref", "--format=%(refname:short)", "refs/heads"])
     if branches is None:
         raise ItmError("The branches of %s could not be listed." % repo.name)
@@ -217,18 +259,18 @@ def _check_worktree(root, repo, branch):
         if issue_number(other) == number:
             raise ItmError("There is already a branch for issue %s in %s: %s. One issue, one branch."
                            % (number, repo.name, other))
-    return number
+    return target, "%s@%s" % (repo.name, number)
 
 
-def _create_worktree(root, cfg, repo, number, branch, base, task, refs, offline):
-    """The branch in repos/.wt/<repo>-<n>, from origin/<base>, without
-    touching the clone."""
+def _create_worktree(root, cfg, repo, place, branch, base, task, refs, offline):
+    """The branch in its worktree (`place`: target and name), from
+    origin/<base>, without touching the clone."""
+    target, name = place
+    work_folder = name.startswith(WORK_FOLDER + "@")
     start = "origin/" + base
     if not git.ok(["-C", repo, "show-ref", "--verify", "--quiet", "refs/remotes/" + start]):
         raise ItmError("There is no %s in %s: the worktree comes from the default branch of the remote."
-                       % (start, repo.name))
-    target = worktree_dir(root, repo.name, number)
-    name = "%s@%s" % (repo.name, number)
+                       % (start, WORK_FOLDER if work_folder else repo.name))
     target.parent.mkdir(parents=True, exist_ok=True)
     git.must(["-C", repo, "worktree", "add", "--quiet", "--no-track", "-b", branch, str(target), start],
              message="The worktree %s could not be created." % target)
@@ -238,7 +280,8 @@ def _create_worktree(root, cfg, repo, number, branch, base, task, refs, offline)
     info("Branch %s created in the worktree %s from %s (%s)." % (branch, name, start, short))
     info("Folder    : %s" % target)
     _show_plan(base, task, refs)
-    copied = copy_local_files(repo, target)
+    # The work folder's ignored files are its personal state (.itm/), never copied.
+    copied = [] if work_folder else copy_local_files(repo, target)
     if copied:
         info("Local files copied from the clone (not shown): %s" % ", ".join(copied))
     info("The other commands take it as %s (itm commit %s ...). What is installed, such as node_modules, is not "
