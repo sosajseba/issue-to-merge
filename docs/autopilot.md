@@ -161,8 +161,9 @@ Two passes never overlap: a pass takes the lock of the autopilot or ends.
   leaves the cut ones as `needs-person`.
 - It pauses by itself when two sessions in a row die in under two minutes
   (something is broken: the agent, its login), and it does not launch with the
-  daily cap reached, with the work folder not clean or with the budget of the
-  agent reached. A session that passes `ITM_AUTOPILOT_HOURS` is cut and its
+  daily cap reached, with the work folder off its default branch, not clean
+  or with commits that are not pushed, or with the budget of the agent
+  reached. A session that passes `ITM_AUTOPILOT_HOURS` is cut and its
   issue becomes `needs-person`.
 - `itm autopilot status` (what would be taken), `itm autopilot summary
   [--days N] [--quality]` (what it did, what stopped it, the cost, and
@@ -209,7 +210,11 @@ approves what a manual session would ask you, and denies `gh`, `curl` and
 work folder outside `repos/`. The controls come from the installed package, not
 from the clone the session edits; the rules the session reads are the copy in
 `.itm/rules/` of the work folder (`itm init` refreshes it after an upgrade);
-and the autopilot does not launch from a work folder with uncommitted changes.
+and the autopilot neither launches nor resumes a session while the work
+folder (when it is a git repository) is off its default branch, has
+uncommitted changes or has commits that are not on origin: a change that was
+not reviewed and merged does not judge the sessions. The reason shows in the
+pass and in `itm autopilot status`.
 
 The work folder can add its own denials in `catalog/autopilot-deny.tsv`: a
 command its sessions never run, such as a cloud command that runs a script on a

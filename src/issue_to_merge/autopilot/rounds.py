@@ -33,9 +33,10 @@ A pass, in order, holding the lock of the autopilot (two passes never overlap):
 2. An in-progress label without a session recorded becomes needs-person
    (an issue already closed only loses the label): nobody would release it.
 3. It does not launch when paused, with ITM_AUTOPILOT_SESSIONS running, with
-   ITM_AUTOPILOT_DAILY issues launched today, with the work folder not clean
-   (when it is a git repository: the sessions read the rules and controls
-   from there), without a launcher, or with the usage budget of the agent
+   ITM_AUTOPILOT_DAILY issues launched today, with the work folder off its
+   default branch, not clean or with commits that are not on origin (when
+   it is a git repository: the sessions read the rules and controls from
+   there; nor does it resume a session then), without a launcher, or with the usage budget of the agent
    reached (ITM_AUTOPILOT_WEEKLY_CAP of Claude Code, read just before).
 4. It launches the candidates of each repo (`itm autopilot status`), up to
    the sessions of the repo and the free ones in total. For each one, in this
@@ -72,7 +73,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .. import agents, config, finish, github, launchers, locks, merges
+from .. import agents, config, finish, github, launchers, locks, merges, repos
 from .. import gitutil as git
 from ..base import ItmError, info, read_text, warn
 from ..published import check_policy
@@ -402,6 +403,9 @@ class Pass:
         """Why a dead session is not resumed, or None."""
         if paused(self.root):
             return "the autopilot is paused"
+        reason = work_folder_not_clean(self.root)
+        if reason:
+            return reason
         if now() - record["started"] > self.current.hours * 3600:
             return "it is past the hours cap"
         repo = self.repo_of(record)
@@ -715,9 +719,11 @@ def launched_today(root):
 
 
 def work_folder_not_clean(root):
-    """None if the work folder is not a git repository or is clean; if not,
-    why nothing is launched: the sessions read the rules and controls from
-    there, and a change may not touch what judges it."""
+    """None if the work folder is not a git repository, or if it is on its
+    default branch, clean and with nothing that is not on the remote default
+    branch; if not, why nothing is launched or resumed: the sessions read the
+    rules and controls from there, and a change that was not reviewed and
+    merged may not judge them."""
     root = Path(root)
     if not (root / ".git").exists():
         return None
@@ -726,6 +732,21 @@ def work_folder_not_clean(root):
         return "the state of the work folder could not be read with git"
     if result.stdout.strip():
         return "the work folder has changes that are not committed: the sessions read its rules from there"
+    base = repos.default_branch(str(root))
+    if not base:
+        return ("the work folder has no default branch on origin (no origin/HEAD, main or master): what the "
+                "sessions read from there cannot be checked against it")
+    branch = git.out(["-C", str(root), "symbolic-ref", "--quiet", "--short", "HEAD"])
+    if branch != base:
+        return ("the work folder is on %s, not on its default branch %s: the sessions read its rules from there"
+                % (branch or "a detached HEAD", base))
+    result = git.run(["-C", str(root), "rev-list", "--count", "refs/remotes/origin/%s..HEAD" % base])
+    if result.returncode != 0 or not result.stdout.strip().isdigit():
+        return "the commits of the work folder could not be compared with origin/%s" % base
+    ahead = int(result.stdout.strip())
+    if ahead:
+        return ("the work folder has %d commit%s that %s not on origin/%s: the sessions read its rules from there"
+                % (ahead, "" if ahead == 1 else "s", "is" if ahead == 1 else "are", base))
     return None
 
 
