@@ -267,6 +267,51 @@ class EnvironmentTest(ExampleCase):
         self.assertIn("variable of the URL", str(caught.exception))
 
 
+class PackagesTest(ExampleCase):
+    """node_modules against package-lock.json, before anything is brought up."""
+
+    def project(self, folder, installed, locked, extra_manifest=None):
+        manifest = {"dependencies": {"left-pad": "^1.0.0", "@scope/tool": "^2.0.0"}}
+        manifest.update(extra_manifest or {})
+        write(folder / "package.json", json.dumps(manifest))
+        packages = {"": {}}
+        packages.update({"node_modules/" + n: {"version": v} for n, v in locked.items()})
+        write(folder / "package-lock.json", json.dumps({"lockfileVersion": 3, "packages": packages}))
+        for name, version in installed.items():
+            write(folder / "node_modules" / name / "package.json", json.dumps({"version": version}))
+
+    def test_a_missing_package_stops_before_anything_is_brought_up(self):
+        self.project(self.path, {"left-pad": "1.3.0"}, {"left-pad": "1.3.0", "@scope/tool": "2.1.0"})
+        with self.assertRaises(ItmError) as caught:
+            self.verify()
+        self.assertIn("@scope/tool is not installed", str(caught.exception))
+        self.assertIn("npm ci", str(caught.exception))
+        self.assertEqual((self.status(), self.captured), (3, []))
+
+    def test_a_different_version_names_both(self):
+        self.project(self.path, {"left-pad": "1.2.0", "@scope/tool": "2.1.0"},
+                     {"left-pad": "1.3.0", "@scope/tool": "2.1.0"})
+        with self.assertRaises(ItmError) as caught:
+            self.verify()
+        self.assertIn("left-pad: installed 1.2.0, the lock file says 1.3.0", str(caught.exception))
+        self.assertEqual((self.status(), self.captured), (3, []))
+
+    def test_a_folder_of_the_copy_is_checked_too(self):
+        self.project(self.path, {"left-pad": "1.3.0", "@scope/tool": "2.1.0"},
+                     {"left-pad": "1.3.0", "@scope/tool": "2.1.0"})
+        self.project(self.path / "web", {}, {"left-pad": "1.3.0", "@scope/tool": "2.1.0"})
+        with self.assertRaises(ItmError) as caught:
+            self.verify()
+        self.assertIn("in web: run `npm ci` there", str(caught.exception))
+
+    def test_all_matching_runs_as_always(self):
+        both = {"left-pad": "1.3.0", "@scope/tool": "2.1.0"}
+        self.project(self.path, both, both, {"optionalDependencies": {"fsevents": "^2"}})
+        code, said = self.verify()
+        self.assertEqual(code, 0, said)
+        self.assertEqual(len(self.captured), 1)
+
+
 @unittest.skipUnless(os.environ.get("ITM_TEST_PLAYWRIGHT") and shutil.which("node"),
                      "a real browser needs node and ITM_TEST_PLAYWRIGHT=<folder of an installed playwright package>")
 @needs_git
