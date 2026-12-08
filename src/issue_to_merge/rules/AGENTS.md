@@ -182,7 +182,7 @@ read: what cannot be read or asked stays as pending.
   gets the link and what changes, in a few lines;
 - the pushes that follow to the same branch while the pull request is open: a
   red CI, a correction the person asked for;
-- rerunning the failed or cancelled jobs of the pull request's CI (`itm ci --rerun`), once;
+- rerunning the failed or cancelled jobs of the pull request's CI (`itm ci --rerun`), once; a job that never got a runner (GitHub had no capacity) is rerun up to 5 attempts, while no other job of its runner label is queued or running;
 - **the merge of the own pull request with `itm merge`**, once the CI
   finished green. The command checks, failing closed, that the pull request is
   yours, that its head is the one you pushed, that the whole CI is green and

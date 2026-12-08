@@ -157,7 +157,12 @@ If the error is not the change's but the environment's (a runner that went
 down, a network timeout, a known flaky test), `itm ci <repo> <n> --rerun`
 reruns only the failed or cancelled jobs (a job that hit its
 `timeout-minutes` ends cancelled), without asking. Once: if it fails again the same
-way, it is not the environment, and it gets a diagnosis.
+way, it is not the environment, and it gets a diagnosis. The exception is a
+job that never got a runner (cancelled with no steps and no runner: GitHub's
+capacity, as with macOS): `--rerun` says so and reruns it up to 5 attempts in
+all, and only while no other job of the same runner label is queued or
+running. If your own CI is cancelled like that past the limit, ask a person to
+rerun it from GitHub.
 
 If it fails because of something outside that the change does not touch (a
 new vulnerability in a dependency, a container image that disappeared), the
