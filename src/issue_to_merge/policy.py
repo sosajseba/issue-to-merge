@@ -25,10 +25,17 @@ AGENTS.md, CLAUDE.md or .claude/ and has, in its contents and paths, the
 controls of the work folder itself. Credentials and local paths stay
 controlled. The list fails closed: a malformed row is an error, not one row
 less.
+
+Extra leak phrases (catalog/leak-phrases.tsv in the work folder, optional):
+phrases that leak the same as the base ones in other words (another
+language, a name of the work folder). They only add: the base phrases stay,
+and they apply wherever those apply. A malformed list fails closed too.
 """
 import re
 from dataclasses import dataclass
 from pathlib import Path
+
+from .base import ItmError
 
 # Same as [^[:alnum:]] in grep with a UTF-8 locale: anything that is not a
 # letter (accented ones included) or a digit.
@@ -117,6 +124,44 @@ def load_profiles(root):
             raise ValueError("%s:%d: %r already has its profile above" % (PROFILES, number, repo))
         table[repo] = profile
     return table
+
+
+# The extra leak phrases, relative to the work folder. A phrase shorter than
+# this would match almost any text: it is refused, not loaded.
+LEAK_PHRASES = "catalog/leak-phrases.tsv"
+LEAK_PHRASE_MIN = 4
+
+
+def load_leak_phrases(root):
+    """The extra leak phrases (lower case) from catalog/leak-phrases.tsv: two
+    columns separated by TAB (phrase and reason), with comments (#) and blank
+    lines. Without the file, none. Fails closed (ValueError, naming the line):
+    a row without its two columns, without a reason, with a phrase shorter
+    than LEAK_PHRASE_MIN characters or with a repeated phrase."""
+    path = Path(root) / LEAK_PHRASES
+    if not path.exists():
+        return []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ValueError("%s cannot be read: %s" % (LEAK_PHRASES, error))
+    phrases = []
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.rstrip("\r")
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = [c.strip() for c in line.split("\t")]
+        if len(cols) != 2 or not all(cols):
+            raise ValueError("%s:%d: two columns separated by TAB are required: phrase and reason"
+                             % (LEAK_PHRASES, number))
+        phrase = cols[0].lower()
+        if len(phrase) < LEAK_PHRASE_MIN:
+            raise ValueError("%s:%d: %r is too short: a phrase has at least %d characters"
+                             % (LEAK_PHRASES, number, cols[0], LEAK_PHRASE_MIN))
+        if phrase in phrases:
+            raise ValueError("%s:%d: %r is already above" % (LEAK_PHRASES, number, cols[0]))
+        phrases.append(phrase)
+    return phrases
 
 
 def is_exempt(path):
@@ -241,11 +286,19 @@ def root_path_patterns(root):
 
 
 class Policy:
-    """The scanner for the work folder `root` (a Path or PureWindowsPath)."""
+    """The scanner for the work folder `root` (a Path or PureWindowsPath).
+    With a Path, the extra leak phrases of the work folder are added; a
+    malformed list raises ItmError, so nothing is checked without them."""
 
     def __init__(self, root, max_shown=5):
         self.max_shown = max_shown
         self.leak_phrases = [p.lower() for p in LEAK_FIXED]
+        if isinstance(root, Path):
+            try:
+                extra = load_leak_phrases(root)
+            except ValueError as error:
+                raise ItmError("%s. Fix the list in the work folder." % error)
+            self.leak_phrases += [p for p in extra if p not in self.leak_phrases]
         self.root_paths = root_path_patterns(root)
         self.secret_regex = re.compile("|".join("(?:%s)" % p for p in SECRET_PATTERNS), re.IGNORECASE)
         self.path_regex = re.compile(AGENT_PATH_REGEX, re.IGNORECASE)

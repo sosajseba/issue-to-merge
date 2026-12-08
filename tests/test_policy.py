@@ -4,8 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from issue_to_merge.policy import (PROFILE_AGENTS, PROFILES, Checks, Policy, Sample, checks_for_profile,
-                                   load_profiles)
+from issue_to_merge.base import ItmError
+from issue_to_merge.policy import (LEAK_PHRASES, PROFILE_AGENTS, PROFILES, Checks, Policy, Sample,
+                                   checks_for_profile, load_leak_phrases, load_profiles)
 
 from .helpers import write
 
@@ -190,6 +191,56 @@ class ProfilesTest(unittest.TestCase):
         (self.root / PROFILES).write_bytes(b"toolkit\tagents\t\xff\n")
         with self.assertRaisesRegex(ValueError, "cannot be read"):
             load_profiles(self.root)
+
+
+class LeakPhrasesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def load(self, content):
+        write(self.root / LEAK_PHRASES, content)
+        return load_leak_phrases(self.root)
+
+    def test_phrases_in_lower_case_with_comments(self):
+        self.assertEqual(self.load("# extra\n\nCarpeta Padre\tSpanish\nrepo raiz\tSpanish\n"),
+                         ["carpeta padre", "repo raiz"])
+
+    def test_without_the_list_none(self):
+        self.assertEqual(load_leak_phrases(self.root), [])
+
+    def test_fails_closed_naming_the_line(self):
+        for content, reason in [
+            ("carpeta padre\n", ":1: two columns"),
+            ("carpeta padre\t \n", ":1: two columns"),
+            ("# c\ncarpeta padre\tone\textra\n", ":2: two columns"),
+            ("abc\treason\n", ":1: 'abc' is too short"),
+            ("carpeta padre\tone\nCARPETA PADRE\tother\n", ":2: 'CARPETA PADRE' is already above"),
+        ]:
+            with self.assertRaisesRegex(ValueError, reason, msg=repr(content)):
+                self.load(content)
+
+    def test_an_unreadable_list_fails_closed(self):
+        (self.root / LEAK_PHRASES).mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "cannot be read"):
+            load_leak_phrases(self.root)
+
+    def test_the_policy_adds_them_to_the_base_phrases(self):
+        sample = Sample()
+        sample.add("copiado de la carpeta padre", "a.md", 1)
+        sample.add("copied from the parent repo", "a.md", 2)
+        self.assertEqual(len(Policy(self.root).scan(sample)), 1)
+        write(self.root / LEAK_PHRASES, "carpeta padre\tSpanish\n")
+        found = Policy(self.root).scan(sample)
+        self.assertEqual(len(found), 2, found)
+        self.assertTrue(Policy(self.root).path_hit("docs/carpeta padre.md"))
+        self.assertEqual(Policy(self.root).scan(sample, Checks(leak_phrases=False)), [])
+
+    def test_a_malformed_list_stops_the_policy(self):
+        write(self.root / LEAK_PHRASES, "carpeta padre\n")
+        with self.assertRaisesRegex(ItmError, "leak-phrases.tsv:1:"):
+            Policy(self.root)
 
 
 if __name__ == "__main__":

@@ -184,6 +184,19 @@ class DoctorTest(GitCase):
         code, out = self.doctor()
         self.assertIn("catalog/models.tsv: 1 level(s) and 1 request type(s)", out)
 
+    def test_a_malformed_leak_phrase_list_is_flagged_with_its_line(self):
+        code, out = self.doctor()
+        self.assertIn("no extra leak phrases", out)
+        write(self.root / "catalog" / "leak-phrases.tsv", "# extra\ncarpeta padre\tSpanish\nrepo\n")
+        code, out = self.doctor(summary=True)
+        self.assertEqual(code, 1, out)
+        self.assertIn("catalog/leak-phrases.tsv:3:", out)
+        self.assertIn("the hooks refuse every commit", out)
+        write(self.root / "catalog" / "leak-phrases.tsv", "carpeta padre\tSpanish\n")
+        code, out = self.doctor()
+        self.assertEqual(code, 0, out)
+        self.assertIn("catalog/leak-phrases.tsv: 1 extra leak phrase(s)", out)
+
     def test_pending_improvements_are_mentioned(self):
         write(self.root / "journal" / "improvements" / "2026-01-01-a.md", "# A\n\n- Status: proposed\n")
         write(self.root / "journal" / "improvements" / "2026-01-02-b.md", "# B\n\n- Status: discarded (no)\n")

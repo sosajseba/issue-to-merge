@@ -17,7 +17,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/commands/` | One module per command |
 | `src/issue_to_merge/base.py` | Shared basics: `ItmError`, output encoding, reading a text (`read_text`) |
 | `src/issue_to_merge/config.py` | The work folder (`itm.env` marks it) and its configuration (`itm.env`, `.itm/config.env`) |
-| `src/issue_to_merge/policy.py` | The content policy: credentials, local paths, leak phrases and agent configuration paths; profiles per repo |
+| `src/issue_to_merge/policy.py` | The content policy: credentials, local paths, leak phrases (the base ones and those of `catalog/leak-phrases.tsv`) and agent configuration paths; profiles per repo |
 | `src/issue_to_merge/mask.py` | The allow-list mask of configuration files, Terraform state and outputs |
 | `src/issue_to_merge/credstore.py` | The credential store: Windows Credential Manager, the macOS Keychain (`security`), `systemd-creds --user` on Linux |
 | `src/issue_to_merge/gitutil.py` | Running git, always with its arguments as a list |
