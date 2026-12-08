@@ -251,8 +251,7 @@ class LaunchTest(PassCase):
         for number in (7, 8, 9):
             self.agent_does(number, "work")
         self.run_pass()
-        for number in (7, 8):
-            self.started(number)
+        # The record is written before the session opens: nothing to wait for.
         record = self.record(7)
         self.assertEqual((record["request_type"], record["model"], record["effort"], record["raise_to"]),
                          ("bug", "fake-medium", "medium", "high"))
