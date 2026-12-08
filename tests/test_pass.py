@@ -320,16 +320,41 @@ class BrakeTest(PassCase):
         self.run_pass()
         self.launched_nothing()
 
+    def blocked(self):
+        return json.loads(rounds.last_pass_file(self.root).read_text(encoding="utf-8"))["blocked"]
+
     def test_a_clean_git_work_folder_launches(self):
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        write(self.root / ".gitignore", "repos/\n.itm/\n")
-        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
-        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Dev", "-c", "user.email=dev@example.invalid",
-                        "-c", "core.hooksPath=", "commit", "-q", "-m", "work folder"], check=True)
+        self.git_work_folder()
         self.issue(7)
         self.agent_does(7, "work")
         self.run_pass()
         self.started(7)
+        self.assertIsNone(self.blocked())
+
+    def test_a_work_folder_on_a_work_branch(self):
+        self.git_work_folder()
+        self.git("checkout", "-q", "-b", "feature/rules")
+        self.issue(7)
+        self.run_pass()
+        self.launched_nothing()
+        self.assertIn("the work folder is on feature/rules, not on its default branch main", self.blocked())
+
+    def test_a_work_folder_with_a_commit_not_pushed(self):
+        self.git_work_folder()
+        write(self.root / "notes.txt", "local\n")
+        self.git("add", "notes.txt")
+        self.git("commit", "-q", "-m", "not pushed")
+        self.issue(7)
+        self.run_pass()
+        self.launched_nothing()
+        self.assertIn("1 commit that is not on origin/main", self.blocked())
+
+    def test_a_git_work_folder_without_a_remote(self):
+        self.git_work_folder(remote=False)
+        self.issue(7)
+        self.run_pass()
+        self.launched_nothing()
+        self.assertIn("no default branch on origin", self.blocked())
 
     def test_a_work_folder_with_changes(self):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
@@ -563,6 +588,18 @@ class ResumeTest(PassCase):
         self.assertFalse((self.out / "7.started-1").exists())
         self.assertIn("needs-person", self.labels(7))
         self.assertIn("manual", self.comments[-1][1])
+
+    def test_not_resumed_off_the_default_branch(self):
+        self.git_work_folder()
+        self.issue(7)
+        self.agent_does(7, "die", "work")
+        self.run_pass()
+        self.dead(7)
+        self.git("checkout", "-q", "-b", "feature/rules")
+        self.run_pass()
+        self.assertFalse((self.out / "7.started-1").exists())
+        self.assertIn("needs-person", self.labels(7))
+        self.assertIn("not on its default branch", self.comments[-1][1])
 
     def test_not_resumed_past_the_hours(self):
         self.issue(7)

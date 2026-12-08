@@ -230,8 +230,8 @@ Dos pasadas nunca se superponen: una toma el candado del autopiloto o termina.
   siguiente deja las cortadas como `needs-person`.
 - Se pausa solo cuando dos sesiones seguidas mueren en menos de dos minutos
   (algo está roto: el agente, su login), y no lanza con el tope diario
-  alcanzado, con la carpeta de trabajo sucia o con el presupuesto del agente
-  agotado. Una sesión que pasa `ITM_AUTOPILOT_HOURS` se corta y su issue queda
+  alcanzado, con la carpeta de trabajo fuera de su rama por defecto, sucia o
+  con commits sin pushear, o con el presupuesto del agente agotado. Una sesión que pasa `ITM_AUTOPILOT_HOURS` se corta y su issue queda
   `needs-person`.
 - `itm autopilot status` (qué se tomaría), `itm autopilot summary [--days N]
   [--quality]` (qué hizo, qué lo frenó, el costo y si lo mergeado acertó) y la
@@ -278,8 +278,11 @@ una sesión manual te preguntaría, y niega `gh`, `curl` y `wget`, los conectore
 `repos/`. Los controles vienen del paquete instalado, no del clon
 que la sesión edita; las reglas que lee la sesión son la copia de
 `.itm/rules/` de la carpeta de trabajo (`itm init` la refresca después de
-actualizar); y el autopiloto no lanza desde una carpeta de trabajo con cambios
-sin commitear.
+actualizar); y el autopiloto no lanza ni retoma una sesión mientras la
+carpeta de trabajo (si es un repositorio git) está fuera de su rama por
+defecto, tiene cambios sin commitear o commits que no están en origin: un
+cambio que no se revisó ni se mergeó no juzga a las sesiones. El motivo se ve
+en la pasada y en `itm autopilot status`.
 
 ## Adaptadores
 
