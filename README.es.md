@@ -125,6 +125,12 @@ guardan las credenciales y cómo la carpeta de trabajo aprende de sus errores.
 `itm init` las copia a `.itm/rules/` y tu `AGENTS.md` apunta ahí; volvé a
 correrlo después de actualizar. Tus reglas propias van en `AGENTS.md`.
 
+`itm init` también escribe `knowledge/issue-template.md`, la plantilla de un
+issue que el piloto automático puede tomar (qué pasa hoy, qué tiene que pasar,
+criterios de aceptación para recorrer, fuera de alcance, depende de, zona). Es
+tuya: una segunda corrida la deja como la editaste, y el flujo de mejoras
+apunta a ella.
+
 `itm init` también escribe los **permisos de una sesión manual** de tu agente
 (en Claude Code, `.claude/settings.json`). **Niegan** leer archivos `.env`,
 claves privadas y archivos de credenciales (`~/.ssh` incluido), volcar el

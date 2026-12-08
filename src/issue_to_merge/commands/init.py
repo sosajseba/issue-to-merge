@@ -9,6 +9,8 @@ The folder gets:
   AGENTS.md                your local rules, on top of the rules of the package
   catalog/repos.tsv        the repos you work on: name, group, description
   knowledge/README.md      verified facts about your domain and your repos
+  knowledge/issue-template.md
+                           the template of an issue the autopilot can take
   journal/requests/        one file per request: what was asked and what was done
   journal/analyses/        long analyses
   journal/improvements/    proposed changes to the rules and the tools
@@ -109,6 +111,68 @@ repo is deployed, the traps of your environment. One topic per file, and only
 what was checked.
 """
 
+_ISSUE_TEMPLATE = """\
+# Issue template
+
+For the issues you write in a manual session and the autopilot can take. The
+acceptance criteria are **walkthroughs**: they guide the session that solves
+the issue, they are the reviewer's yardstick and they tell the person who
+tests what to try. An issue the autopilot would take (it does not carry
+`manual`) needs `## Acceptance criteria` with at least one line:
+one without criteria that can be walked through carries `manual`, or the
+session stops with a question.
+
+```markdown
+## What happens today
+
+<what the person sees, or what is missing, in two or three lines>
+
+## What should happen
+
+<the result, without saying how it is programmed>
+
+## Acceptance criteria
+
+- I go to <screen or place>, as <role>, do <action> and see <result>.
+- I go to ..., do ... and do NOT see ... (what must not happen).
+- <an edge case: no data, another language, a narrow screen, another tenant>.
+
+## Out of scope
+
+<what must not be touched, so the change does not grow>
+
+## Depends on
+
+<#950, #951 and whatever is needed, as #N; or Nothing. Without the section, it depends on nothing>
+
+## Zone
+
+- `src/area`
+- `tests/area`
+```
+
+- `## Depends on` lists the numbers of the issues that have to be closed
+  first (`#950, #951`): the autopilot does not take the issue until they are.
+  In prose alone ("step 1") it cannot be read, and the issue waits.
+- `## Zone` is optional: the folders or files the issue will touch, if
+  already known. The autopilot does not launch two issues whose zones
+  overlap (the same path, or one inside the other), so they do not collide on
+  merge. Without the section, the zone the session publishes in its plan
+  counts.
+- One walkthrough per criterion, with the role: permissions change what is
+  seen. What cannot be seen on a screen (a job, a mail, the API) is a
+  walkthrough too: "I run X, look at Y, find Z".
+- An issue that waits for something from the company (cost, domain, brand),
+  or that holds a product decision still open, or that you want to do
+  yourself, carries `manual`.
+- Before creating it, review each criterion and the scope: if one needs a
+  decision or an approval from you (accepting debt, leaving something out,
+  how much it covers), either it is settled first and the issue leaves with
+  nothing open, or it carries `manual`. Without `manual`, the autopilot takes
+  it within minutes and ends up asking you. When showing the batch, say which
+  issues carry `manual` and why.
+"""
+
 _GITIGNORE = """\
 # Your repos are independent git repositories: they are not versioned here.
 repos/
@@ -127,6 +191,7 @@ LAYOUT = (
     ("catalog/repos.tsv", _REPOS_TSV),
     ("knowledge", None),
     ("knowledge/README.md", _KNOWLEDGE_README),
+    ("knowledge/issue-template.md", _ISSUE_TEMPLATE),
     ("journal", None),
     ("journal/requests", None),
     ("journal/analyses", None),
