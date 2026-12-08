@@ -109,7 +109,9 @@ Después abrí tu agente en `mi-trabajo` y traele un issue.
 operan tus repos. Tiene tus reglas locales (`AGENTS.md`), el catálogo de tus
 repos, lo que sabés de ellos y un registro de pedidos; los repos se clonan
 adentro, en `repos/`. Las herramientas y las reglas base vienen del paquete;
-la carpeta de trabajo es tuya y queda privada.
+la carpeta de trabajo es tuya y queda privada. `itm catalog search` busca en
+el catálogo y, después de `itm catalog refresh`, también en un cache de todos
+los repos de tu cuenta de GitHub, marcando los que el catálogo no tiene.
 
 El registro es un repositorio git propio (`itm journal init`), con un remoto
 privado si querés una copia fuera de la máquina (`itm journal remote --create
