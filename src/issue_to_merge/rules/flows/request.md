@@ -70,9 +70,15 @@ wants to understand or evaluate.
 - A large pull request (dozens of files) is reviewed on a clone: the diff
   through the API is not enough to build, run the tests or read what the pull
   request does not touch. Check out its head in a separate worktree, detached,
-  so the clone's branch does not move, and remove it at the end. Before
+  so the clone's branch does not move, and remove it at the end:
+  `git -C repos/<repo> fetch origin pull/<n>/head`, then
+  `git -C repos/<repo> worktree add --detach <folder> FETCH_HEAD` and, when
+  done, `git -C repos/<repo> worktree remove --force <folder>`. Before
   running its tests, check that they do not load secrets or a real
   environment's configuration.
+- The second round, after the author pushes: write down the sha reviewed in
+  the first one and read only what is new with
+  `itm read <repo> --pr <n> --since <sha>`.
 - Do not state from memory how a database, a framework or an external API
   behaves: test what you are going to state before publishing it.
 - Findings prioritized and with evidence, in the answer or in
@@ -137,7 +143,10 @@ meaning that no test catches. So, before the go-ahead:
   - texts built from variables, constants or conditionals that a check does
     not see and the analysis did not list;
   - one more case of the same kind missing from the list;
-  - what the analysis builds by hand and the repo already has.
+  - what the analysis builds by hand and the repo already has;
+  - the controls that act when something is saved (a hook, a trigger, a
+    validation): their consequence has to be visible before the change, in the
+    analysis, not found after it is applied.
 - **What it returns is a hint:** verify each finding, apply it to the analysis
   and only then show it to the person, saying how many corrections came out of
   the review.
