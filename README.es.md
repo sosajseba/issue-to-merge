@@ -167,8 +167,9 @@ entradas. Un agente sin esos permisos (o `ITM_AGENT=none`) se informa como
 desprotegido: sus sesiones manuales dependen solo de los hooks y de vos.
 
 Para tu agente (primero Claude Code; `ITM_AGENT` en `itm.env`, o `none`), `itm
-init` instala además dos agentes auxiliares en un modelo más chico, con
-herramientas de solo lectura: un **lector de salidas** que informa cada caso
+init` instala además tres agentes auxiliares en un modelo más chico y con
+esfuerzo medio, con herramientas de solo lectura: un **explorador** que busca
+dónde está algo y devuelve las rutas y las líneas, un **lector de salidas** que informa cada caso
 que falló de una salida guardada de tests, de `itm mutate` o del CI, y un
 **revisor** que contrasta un diff o un análisis con el código sin conocer la
 conclusión de tu sesión. Y dos skills, **request** y **development**, que

@@ -21,9 +21,9 @@ The folder gets:
   .claude/settings.json    the permissions of a manual session of Claude Code:
                            what it denies, what it asks and which itm commands
                            it runs without asking
-  .claude/agents/          for Claude Code (the agent of ITM_AGENT): two helper
-  .claude/skills/          agents, output-reader and reviewer, and two skills,
-                           request and development
+  .claude/agents/          for Claude Code (the agent of ITM_AGENT): three
+  .claude/skills/          helper agents, explorer, output-reader and reviewer,
+                           and two skills, request and development
 
 The helper agents read and report, with read-only tools; the skills point to
 the flows in .itm/rules/. ITM_AGENT=none installs neither, and an agent
