@@ -588,7 +588,8 @@ def read_screen(session):
     completed = _run_template(session, "read", timeout=READ_TIMEOUT)
     if completed.returncode != 0:
         raise ItmError("%s exited with %d: %s" % (template_variable("read"), completed.returncode, _said(completed)))
-    return completed.stdout.decode("utf-8", "replace")
+    # A terminal on Windows may end its lines with \r\n.
+    return completed.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
 
 
 # --- `itm autopilot _run`

@@ -77,8 +77,9 @@ elif action == "alive":
 elif action == "close":
     os.remove(os.path.join(state, rest[0]))
 elif action == "read":
-    with open(os.path.join(state, "screen"), encoding="utf-8") as handle:
-        sys.stdout.write(handle.read())
+    # Its bytes as they are, with the line ends of this system.
+    with open(os.path.join(state, "screen"), "rb") as handle:
+        sys.stdout.buffer.write(handle.read().replace(b"\n", os.linesep.encode("ascii")))
 """
 
 
