@@ -245,6 +245,85 @@ class CiCommandTest(GitHubCase):
         self.assertEqual(sorted(self.reruns), [10, 13])
         self.assertIn("failed or cancelled jobs of e2e (run 13, it was cancelled) were rerun", out)
 
+    def _stuck(self, attempt=2, labels=("macos-latest",), **job):
+        """A run past its first attempt whose only job was cancelled."""
+        self.runs = [run(13, "test", "completed", "cancelled", attempt=attempt)]
+        base = {"id": 130, "name": "macos", "status": "completed", "conclusion": "cancelled", "steps": [],
+                "runner_id": 0, "runner_name": "", "labels": list(labels)}
+        base.update(job)
+        self.routes[("GET", BASE + "/actions/runs/13/jobs")] = (200, {"jobs": [base]})
+        self.routes[("POST", BASE + "/actions/runs/13/rerun-failed-jobs")] = \
+            lambda r: (self.reruns.append(13) or 201, None)
+        self.queue = {"queued": [], "in_progress": []}
+        self.routes[("GET", BASE + "/actions/runs")] = lambda r: (200, {"workflow_runs": (
+            self.runs if r.query.get("head_sha") == [HEAD] else self.queue.get(r.query.get("status", [""])[0], []))})
+
+    def test_a_job_that_never_got_a_runner_is_rerun_past_the_second_attempt(self):
+        self._stuck(attempt=3)
+        code, out, err = self.itm("ci", "demo", "1", "--rerun")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.reruns, [13])
+        self.assertIn("never got a runner (attempt 3 of 5)", out)
+
+    def test_a_job_that_never_got_a_runner_stops_at_the_limit_of_attempts(self):
+        self._stuck(attempt=5)
+        code, out, err = self.itm("ci", "demo", "1", "--rerun")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.reruns, [])
+        self.assertIn("in 5 attempts, the limit", out)
+
+    def test_a_job_that_ran_is_not_rerun_past_the_second_attempt(self):
+        # Cancelled while running (steps and a runner), failed, and timed out.
+        for job in ({"steps": [{"number": 1, "name": "x", "conclusion": "cancelled"}], "runner_id": 7,
+                     "runner_name": "GitHub Actions 7"},
+                    {"conclusion": "failure"}, {"conclusion": "timed_out"}):
+            self._stuck(**job)
+            self.reruns.clear()
+            code, out, err = self.itm("ci", "demo", "1", "--rerun")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(self.reruns, [], job)
+            self.assertIn("its jobs ran and failed", out)
+
+    def test_one_job_that_ran_among_the_unacquired_ones_keeps_the_rule_of_once(self):
+        self._stuck()
+        self.routes[("GET", BASE + "/actions/runs/13/jobs")] = (200, {"jobs": [
+            {"id": 130, "status": "completed", "conclusion": "cancelled", "steps": [], "labels": ["macos-latest"]},
+            {"id": 131, "status": "completed", "conclusion": "failure", "steps": [{"number": 1}],
+             "runner_id": 3, "labels": ["ubuntu-latest"]}]})
+        code, out, err = self.itm("ci", "demo", "1", "--rerun")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.reruns, [])
+
+    def test_it_waits_while_a_job_with_the_same_label_is_queued_or_running(self):
+        for status in ("queued", "in_progress"):
+            self._stuck()
+            self.reruns.clear()
+            self.queue[status] = [run(20, "other", status)]
+            self.routes[("GET", BASE + "/actions/runs/20/jobs")] = (200, {"jobs": [
+                {"id": 200, "status": status, "labels": ["macos-latest"]}]})
+            code, out, err = self.itm("ci", "demo", "1", "--rerun")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(self.reruns, [], status)
+            self.assertIn("another job with the runner label macos-latest is queued or running", out)
+
+    def test_a_job_with_another_label_does_not_hold_it_back(self):
+        self._stuck()
+        self.queue["queued"] = [run(20, "other", "queued")]
+        self.routes[("GET", BASE + "/actions/runs/20/jobs")] = (200, {"jobs": [
+            {"id": 200, "status": "queued", "labels": ["ubuntu-latest"]}]})
+        code, out, err = self.itm("ci", "demo", "1", "--rerun")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.reruns, [13])
+
+    def test_an_unreadable_queue_reruns_nothing(self):
+        self._stuck()
+        self.routes[("GET", BASE + "/actions/runs")] = lambda r: (
+            (200, {"workflow_runs": self.runs}) if r.query.get("head_sha") == [HEAD] else (500, {"message": "boom"}))
+        code, out, err = self.itm("ci", "demo", "1", "--rerun")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.reruns, [])
+        self.assertIn("the queue could not be read", out)
+
     def test_rerun_with_only_green_runs_reruns_nothing_and_says_so(self):
         self.runs = [run(11, "lint", "completed", "success")]
         code, out, err = self.itm("ci", "demo", "1", "--rerun")

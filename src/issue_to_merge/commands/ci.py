@@ -28,7 +28,16 @@ together) exits with 2, like argparse's: it is not mistaken for a red CI (1).
   --rerun      of each pull_request run of the head of an open pull request
                that ended in failure, timed_out or cancelled, runs again only
                its failed or cancelled jobs (rerun-failed-jobs), once: a run
-               already on its second attempt is not rerun. A run cancelled by
+               already on its second attempt is not rerun, because a job that
+               fails twice needs a diagnosis. The exception is a job that never
+               got a runner (cancelled, no steps, no runner in the API: GitHub
+               had no capacity for its label): it says so, and a run whose only
+               failed or cancelled jobs are of that kind is rerun up to
+               5 attempts in all, and only when no other job with the
+               same runner label is queued or running in the repo (if one is, it
+               says so and reruns nothing). A job that ran and failed, was
+               cancelled while running or hit its time limit keeps the rule of
+               once. A run cancelled by
                a newer push is not of this head, so it is not touched. It
                does not touch the ones that passed or the ones still running,
                it cancels nothing and starts no new workflow.
@@ -104,6 +113,7 @@ from ..repos import WORK_FOLDER, is_work_folder_name, resolve_work_folder
 LINES = 40
 FAILED = ("failure", "timed_out", "cancelled", "startup_failure", "action_required")
 RERUNNABLE = ("failure", "timed_out", "cancelled")
+MAX_ATTEMPTS = 5
 GREEN = ("success", "neutral", "skipped")
 MAX_WAIT = 30
 MAX_WAIT_MERGE = 480
@@ -497,6 +507,66 @@ def wait_merge(gh, owner, repo, num, limit=MAX_WAIT_MERGE * 60, interval=MERGE_I
         sleep(interval)
 
 
+def never_got_a_runner(job):
+    """A job cancelled before it started: no steps and no runner in the API.
+    One that ran and failed, was cancelled while running or hit its time
+    limit has steps and a runner."""
+    return (job.get("conclusion") == "cancelled" and not job.get("steps")
+            and not job.get("runner_id") and not job.get("runner_name"))
+
+
+def _labels(job):
+    return set(job.get("labels") or [])
+
+
+def _busy_run(gh, base, labels):
+    """The run of a job queued or running in the repo with one of the labels,
+    or None. A read that fails raises: the caller refuses."""
+    for status in ("queued", "in_progress"):
+        for other in gh.paginate("%s/actions/runs" % base, {"status": status}, key="workflow_runs"):
+            for job in gh.paginate("%s/actions/runs/%s/jobs" % (base, other["id"]), key="jobs"):
+                if job.get("status") != "completed" and _labels(job) & labels:
+                    return other
+    return None
+
+
+def _rerun_again(gh, base, run, out):
+    """Whether a run past its first attempt is rerun: only when every failed
+    or cancelled job of it never got a runner, under the limit of attempts and
+    with the runner label free. Says why not."""
+    name, attempt = run.get("name"), run.get("run_attempt") or 1
+    try:
+        jobs = gh.paginate("%s/actions/runs/%s/jobs" % (base, run["id"]), key="jobs")
+    except GitHubError as error:
+        out("%s (run %s) was already rerun and failed again; its jobs could not be read (%s), so it is not rerun"
+            % (name, run.get("run_number"), error))
+        return False
+    failed = [j for j in jobs if j.get("conclusion") in RERUNNABLE]
+    if not failed or not all(never_got_a_runner(j) for j in failed):
+        out("%s (run %s) was already rerun and failed again: its jobs ran and failed, it is not the environment, "
+            "it needs a diagnosis" % (name, run.get("run_number")))
+        return False
+    if attempt >= MAX_ATTEMPTS:
+        out("%s (run %s): its jobs never got a runner in %d attempts, the limit: it is not rerun"
+            % (name, run.get("run_number"), attempt))
+        return False
+    labels = set().union(*(_labels(j) for j in failed))
+    try:
+        busy = _busy_run(gh, base, labels)
+    except GitHubError as error:
+        out("%s (run %s): its jobs never got a runner, but the queue could not be read (%s): it is not rerun"
+            % (name, run.get("run_number"), error))
+        return False
+    if busy:
+        out("%s (run %s): its jobs never got a runner, but another job with the runner label %s is queued or "
+            "running (run %s of %s): it is not rerun" % (name, run.get("run_number"), ", ".join(sorted(labels)) or "?",
+                                                         busy.get("run_number"), busy.get("name")))
+        return False
+    out("%s (run %s): its jobs never got a runner (attempt %d of %d), not a failure of the change"
+        % (name, run.get("run_number"), attempt, MAX_ATTEMPTS))
+    return True
+
+
 def rerun(gh, owner, repo, num, out=print):
     """Run again the failed or cancelled jobs of each run of the head that
     ended in a failure or a cancellation, on its last attempt. Returns how many it reran."""
@@ -514,9 +584,7 @@ def rerun(gh, owner, repo, num, out=print):
     for run in sorted(last, key=lambda r: r.get("name") or ""):
         if run.get("status") != "completed" or run.get("conclusion") not in RERUNNABLE:
             continue
-        if (run.get("run_attempt") or 1) > 1:
-            out("%s (run %s) was already rerun and failed again: it is not the environment, it needs a diagnosis"
-                % (run.get("name"), run.get("run_number")))
+        if (run.get("run_attempt") or 1) > 1 and not _rerun_again(gh, base, run, out):
             continue
         try:
             gh.request("POST", "%s/actions/runs/%s/rerun-failed-jobs" % (base, run["id"]))
