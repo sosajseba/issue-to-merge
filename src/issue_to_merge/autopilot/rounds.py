@@ -51,7 +51,10 @@ to run in one of its sessions). Mode merge: it merges with `itm merge`, with
 all its controls, and finishes with `--merged`.
 
 A pass that cannot go on (a record or a setting it cannot read) stops, says
-why in last-pass.json for `itm doctor`, and exits with 1.
+why in last-pass.json for `itm doctor`, and exits with 1. Extra denials of
+the permission hook that cannot be read (catalog/autopilot-deny.tsv, naming
+the line) stop it before it launches or resumes anything: the hook of that
+session would deny every request.
 
 --dry-run says what it would close, resume and launch, and changes nothing:
 no write request to GitHub, no label, no launch, no local state.
@@ -478,6 +481,7 @@ class Pass:
             info("paused: %s. Nothing new is launched until `itm autopilot resume`." % reason)
 
     def watch(self):
+        unreadable_denials = agents.check_extra_denials(self.root)
         for name, record in sorted(records(self.root).items()):
             try:
                 decision = self.decide(record)
@@ -486,6 +490,11 @@ class Pass:
                 elif decision[0] == "resume":
                     if self.dry_run:
                         self.resume(record, decision[1], decision[2])
+                        self.running[name] = record
+                    elif unreadable_denials:
+                        # Its one resume is not spent: the next pass resumes
+                        # it, once the file is fixed (the pass says why).
+                        warn("%s is not resumed: %s" % (name, unreadable_denials))
                         self.running[name] = record
                     else:
                         try:
@@ -550,7 +559,11 @@ class Pass:
         return None
 
     def open(self, record, text, resume=False):
-        """Start (or resume) the agent of a record."""
+        """Start (or resume) the agent of a record. Not with extra denials
+        that cannot be read: its hook would deny everything."""
+        problem = agents.check_extra_denials(self.root)
+        if problem:
+            raise ItmError(problem)
         self.adapter.prepare(self.root)
         argv = self.adapter.command(self.root, record["session_id"], text, record["model"], record["effort"],
                                     resume=resume)
@@ -608,6 +621,10 @@ class Pass:
                                                    candidate.title))
 
     def launch_all(self):
+        # Fails closed, and the pass stops where itm doctor looks.
+        problem = agents.check_extra_denials(self.root)
+        if problem:
+            raise ItmError(problem)
         reason = self.brake()
         if reason:
             info("nothing is launched: %s" % reason)
@@ -862,6 +879,10 @@ def doctor_line(root):
         attention = True
     else:
         parts.append("active")
+    problem = agents.check_extra_denials(root)
+    if problem:
+        parts.append("it does not launch: %s" % problem)
+        attention = True
     try:
         last = launchers._read_json(last_pass_file(root), "The last pass")
     except ItmError:
