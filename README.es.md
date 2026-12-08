@@ -33,8 +33,10 @@ agente y toda persona, cada vez.
 
 - **Hooks de git que fallan cerrados.** Identidad, solo ramas de trabajo
   (nunca un commit en `main`), sin credenciales ni rutas locales de la máquina
-  en el contenido, en los mensajes de commit ni en el texto de un pull request.
-  Cuando un control no puede decidir, rechaza.
+  en el contenido, en los mensajes de commit ni en el texto de un pull request,
+  ni frases que nombren a la carpeta de trabajo como repo padre (también en
+  otro idioma: sumás las tuyas en `catalog/leak-phrases.tsv`). Cuando un
+  control no puede decidir, rechaza.
 - **Un merge con controles.** `itm merge` solo mergea un pull request que es
   tuyo, cuyo head es el commit que pusheaste, con todas las corridas del CI en
   verde y la rama al día. Los cambios a `.github/`, permisos, secretos o

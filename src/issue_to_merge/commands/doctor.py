@@ -1,6 +1,6 @@
 """The state of the work folder: identity, tools, credentials, SSH, the
-permission settings of its agent, repos, worktrees, instances of the local
-environment, the autopilot, locks, the journal and the helper agents and
+permission settings of its agent, repos, worktrees, the lists of the content
+policy, instances of the local environment, the autopilot, locks, the journal and the helper agents and
 skills of its agent.
 
   itm doctor              the full report
@@ -18,7 +18,7 @@ import os
 import platform
 import re
 
-from .. import agents, config, credstore, helpers, instances, locks, ssh
+from .. import agents, config, credstore, helpers, instances, locks, policy, ssh
 from ..autopilot import rounds
 from .. import gitutil as git
 from ..base import ItmError
@@ -218,6 +218,20 @@ def check_models(report, root):
                                                              len(catalog.requests)))
 
 
+def check_policy_lists(report, root):
+    """catalog/leak-phrases.tsv: a malformed row is flagged with its line (the
+    hooks refuse every commit until it is fixed)."""
+    try:
+        extra = policy.load_leak_phrases(root)
+    except ValueError as error:
+        report.flag("%s (the hooks refuse every commit until it is fixed)" % error)
+        return
+    if extra:
+        report.ok("%s: %d extra leak phrase(s)" % (policy.LEAK_PHRASES, len(extra)))
+    else:
+        report.ok("no extra leak phrases: only the base ones")
+
+
 def check_instances(report, root):
     """The declarations of catalog/instances.tsv and the reservations: a
     malformed declaration, a reservation that does not make sense or one
@@ -396,6 +410,10 @@ def execute(args):
     if not args.fix and report.attention > start and present:
         print("  Identity, hooks, SSH and remotes are fixed with: itm doctor --fix")
     check_worktrees(report, root, repos)
+    report.section_end()
+
+    report.section("Content policy (%s)" % policy.LEAK_PHRASES)
+    check_policy_lists(report, root)
     report.section_end()
 
     report.section("Models of the autopilot (%s)" % agents.MODELS_CATALOG)

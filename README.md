@@ -33,8 +33,9 @@ time.
 
 - **Fail-closed git hooks.** Identity, work branches only (never a commit on
   `main`), no credentials and no local machine paths in the content, the
-  commit messages or the text of a pull request. When a check cannot decide,
-  it refuses.
+  commit messages or the text of a pull request, nor phrases that name the
+  work folder as the parent repo (in another language too: you add yours in
+  `catalog/leak-phrases.tsv`). When a check cannot decide, it refuses.
 - **A guarded merge.** `itm merge` only merges a pull request that is yours,
   whose head is the commit you pushed, with every CI run green and the branch
   up to date. Changes to `.github/`, permissions, secrets or infrastructure are
