@@ -24,6 +24,7 @@ and it stops to ask about anything outside that.
 | `.claude/agents/`, `.claude/skills/` | For Claude Code (`ITM_AGENT`), written by `itm init`: the helper agents `output-reader` and `reviewer` and the skills `request` and `development` ([models](flows/models.md), "Readers"). Edits are kept |
 | `catalog/repos.tsv` | The repos of the work folder: name, group, description |
 | `catalog/reserved.tsv` | Optional: paths of a repo whose pull requests the person merges: repo, path pattern, reason |
+| `catalog/autopilot-deny.tsv` | Optional: commands the permission hook of the autopilot denies on top of its own: pattern (a regular expression), reason |
 | `catalog/mutations.tsv` | Optional: repos whose pull requests need an `itm mutate` run, every mutation red, on the head before `itm merge`: repo, reason |
 | `catalog/models.tsv` | Optional: the model of each level and the level and effort of each type of request of an autopilot session ([models](flows/models.md)) |
 | `knowledge/` | Verified facts: the domain, the repos, the traps of the environment |

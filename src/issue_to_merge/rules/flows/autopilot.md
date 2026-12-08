@@ -45,7 +45,9 @@ The names are the defaults; a repo can rename them in `catalog/autopilot.tsv`.
   denies stays denied: `gh`, `curl` and `wget` (GitHub goes through `itm`,
   localhost through `itm local`), the connectors of the person (MCP),
   `terraform plan` and `apply`, and editing the work folder outside `repos/`
-  (its rules, configuration and state: what judges you, you do not touch).
+  (its rules, configuration and state: what judges you, you do not touch),
+  plus the commands the work folder lists in `catalog/autopilot-deny.tsv`,
+  with their reason.
 - **Only your own worktree.** The session marker (`ITM_AUTOPILOT_SESSION`)
   makes `itm branch`, `itm commit`, `itm sync-main`, `itm push` and `itm merge`
   refuse any repo other than the session's. It also signs your work:

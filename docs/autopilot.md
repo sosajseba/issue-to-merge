@@ -291,6 +291,22 @@ uncommitted changes or has commits that are not on origin: a change that was
 not reviewed and merged does not judge the sessions. The reason shows in the
 pass and in `itm autopilot status`.
 
+The work folder can add its own denials in `catalog/autopilot-deny.tsv`: a
+command its sessions never run, such as a cloud command that runs a script on a
+remote machine, which is infrastructure in practice. Two columns separated by
+TAB, a regular expression searched in the command (case ignored) and the
+reason the session gets, with comments (`#`) and blank lines:
+
+```
+# pattern	reason
+aws\s+ssm\s+send-command	it runs a script on the remote machine: the person does it
+```
+
+It only adds: the denials above are checked first and still apply. A
+malformed row (not two columns, an expression that does not compile or one
+that matches an empty command) makes the hook deny every request, and the
+pass launches and resumes nothing, naming the line; `itm doctor` shows it.
+
 ## Adapters
 
 An adapter (`src/issue_to_merge/agents.py`) is what the autopilot needs from a

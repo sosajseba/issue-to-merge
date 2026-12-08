@@ -292,6 +292,23 @@ defecto, tiene cambios sin commitear o commits que no están en origin: un
 cambio que no se revisó ni se mergeó no juzga a las sesiones. El motivo se ve
 en la pasada y en `itm autopilot status`.
 
+La carpeta de trabajo puede sumar sus propias negaciones en
+`catalog/autopilot-deny.tsv`: un comando que sus sesiones nunca corren, como
+un comando de la nube que corre un script en una máquina remota, que en la
+práctica es infraestructura. Dos columnas separadas por TAB, una expresión
+regular que se busca en el comando (sin distinguir mayúsculas) y el motivo que
+recibe la sesión, con comentarios (`#`) y líneas en blanco:
+
+```
+# patrón	motivo
+aws\s+ssm\s+send-command	corre un script en la máquina remota: lo hace la persona
+```
+
+Solo suma: las negaciones de arriba se controlan antes y siguen valiendo. Una
+fila mal formada (que no son dos columnas, una expresión que no compila o una
+que coincide con un comando vacío) hace que el hook niegue todo pedido, y la
+pasada no lanza ni retoma nada, nombrando la línea; `itm doctor` lo muestra.
+
 ## Adaptadores
 
 Un adaptador (`src/issue_to_merge/agents.py`) es lo que el autopiloto necesita

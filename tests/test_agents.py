@@ -103,6 +103,63 @@ class PermissionTest(Folder):
                         edit(Path(tempfile.gettempdir()).parent / "elsewhere.txt")):
             self.assertDeniedBy("work-folder", request)
 
+    def deny_file(self, text):
+        write(self.root / agents.EXTRA_DENIALS, text)
+
+    def reason(self, request):
+        return self.decide(request)["hookSpecificOutput"]["decision"].get("message", "")
+
+    def test_extra_denials_from_the_work_folder(self):
+        self.deny_file("# commands that change the infrastructure\n\n"
+                       "aws\\s+ssm\\s+send-command\tit runs a script on the remote machine\n"
+                       "\\bkubectl\\s+delete\\b\tthe cluster is the person's\n")
+        for command in ("aws ssm send-command --document-name x", "cd infra && AWS SSM  Send-Command x",
+                        'bash -c "kubectl delete pod x"'):
+            self.assertDeniedBy("extra", bash(command))
+        self.assertIn("it runs a script on the remote machine", self.reason(bash("aws ssm send-command")))
+        self.assertIn(agents.EXTRA_DENIALS, self.reason(bash("aws ssm send-command")))
+        self.assertIn("the cluster is the person's", self.reason(bash("kubectl delete ns x")))
+        for request in (bash("aws s3 ls"), bash("kubectl get pods"), edit(self.worktree / "aws-ssm.md")):
+            self.assertEqual(self.behavior(request), "allow", request)
+
+    def test_without_the_file_nothing_is_added(self):
+        self.assertEqual(agents.load_extra_denials(self.root), [])
+        self.assertEqual(self.behavior(bash("aws ssm send-command")), "allow")
+
+    def test_the_base_denials_still_apply_with_the_file(self):
+        self.deny_file("aws\\s+ssm\tremote scripts\n")
+        self.assertDeniedBy("gh-curl-wget", bash("gh pr merge 3"))
+        self.assertDeniedBy("infrastructure", bash("terraform apply"))
+        self.assertDeniedBy("connectors", {"tool_name": "mcp__mail__send", "tool_input": {}})
+        self.assertDeniedBy("work-folder", edit(self.root / "catalog" / "autopilot-deny.tsv"))
+        self.assertIn("gh, curl or wget", self.reason(bash("gh pr merge 3")))
+
+    def test_a_malformed_file_denies_everything_naming_the_line(self):
+        cases = (
+            ("# fine\naws ssm\n", ":2: two columns"),
+            ("aws ssm\tremote\textra\n", ":1: two columns"),
+            ("aws ssm\t\n", ":1: two columns"),
+            ("ok\tfine\n(unclosed\treason\n", ":2: '(unclosed' is not a regular expression"),
+            (".*\tall\n", ":1: '.*' matches an empty command"),
+        )
+        for text, message in cases:
+            self.deny_file(text)
+            for request in (bash("ls"), edit(self.worktree / "src" / "app.py")):
+                self.assertDeniedBy("extra", request)
+                self.assertIn(agents.EXTRA_DENIALS + message, self.reason(request), text)
+            self.assertIn(agents.EXTRA_DENIALS + message, agents.check_extra_denials(self.root))
+        (self.root / agents.EXTRA_DENIALS).write_bytes(b"\xff\tnot utf-8\n")
+        self.assertDeniedBy("extra", bash("ls"))
+        self.assertIn("cannot be read", self.reason(bash("ls")))
+
+    def test_the_hook_command_with_extra_denials(self):
+        self.deny_file("aws\\s+ssm\tremote scripts\n")
+        for command, behavior in (("aws ssm send-command", "deny"), ("ls", "allow")):
+            code, out, _ = run_itm("autopilot", "permission", "--root", str(self.root),
+                                   stdin=json.dumps(bash(command)).encode("utf-8"),
+                                   extra_env={agents.SESSION_VARIABLE: "demo@7"})
+            self.assertEqual((code, json.loads(out)["hookSpecificOutput"]["decision"]["behavior"]), (0, behavior))
+
     def test_a_request_it_cannot_read(self):
         self.assertDeniedBy("unreadable", {"tool_name": "Bash", "tool_input": {"command": ["gh", "pr"]}})
         self.assertDeniedBy("unreadable", {"tool_name": "Edit", "tool_input": {"file_path": {"p": 1}}})

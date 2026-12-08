@@ -64,7 +64,9 @@ agente y toda persona, cada vez.
   sesión de un agente por issue, hasta un pull request en verde o hasta el
   merge, detrás de los mismos controles, con pausa y corte, los lanzadores y
   programadores de los tres sistemas, y un lanzador definido por comandos para
-  la aplicación de terminal en la que trabajás. Sus commits y pull requests llevan el
+  la aplicación de terminal en la que trabajás. Su hook de permisos niega lo que
+  una sesión nunca hace sola, más los comandos que listes en
+  `catalog/autopilot-deny.tsv`. Sus commits y pull requests llevan el
   trailer `Autopilot-Session: <repo>@<n>`, así los distinguís de los tuyos. Ver
   [docs/autopilot.es.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.es.md).
 

@@ -705,6 +705,45 @@ class FailureTest(PassCase):
         self.assertEqual(len(cut), 1)
 
 
+class ExtraDenialsTest(PassCase):
+    """A malformed catalog/autopilot-deny.tsv: the hook of a session would
+    deny every request, so nothing is launched or resumed until it is fixed."""
+
+    BAD = "aws\\s+ssm\n"
+
+    def test_a_malformed_file_stops_the_launch_and_doctor_says_so(self):
+        self.issue(7)
+        self.agent_does(7, "work")
+        write(self.root / agents.EXTRA_DENIALS, self.BAD)
+        self.assertEqual(self.run_pass(), 1)
+        self.assertFalse((self.out / "7.count").exists(), "nothing is launched with the file malformed")
+        self.assertFalse(rounds.record_file(self.root, "demo@7").exists())
+        self.assertEqual(self.labels(7), [])
+        text, attention = rounds.doctor_line(self.root)
+        self.assertTrue(attention)
+        self.assertIn("%s:1: two columns" % agents.EXTRA_DENIALS, text)
+        write(self.root / agents.EXTRA_DENIALS, "aws\\s+ssm\tremote scripts\n")
+        self.assertEqual(self.run_pass(), 0)
+        self.started(7)
+        text, _ = rounds.doctor_line(self.root)
+        self.assertNotIn(agents.EXTRA_DENIALS, text)
+
+    def test_a_malformed_file_does_not_spend_the_resume(self):
+        self.issue(7)
+        self.agent_does(7, "die", "work")
+        self.run_pass()
+        self.started(7)
+        self.dead(7)
+        write(self.root / agents.EXTRA_DENIALS, self.BAD)
+        self.run_pass()
+        self.assertFalse((self.out / "7.started-1").exists(), "not resumed with the file malformed")
+        self.assertIsNone(self.record(7)["resumed"])
+        self.assertEqual(self.labels(7), ["in-progress"])
+        (self.root / agents.EXTRA_DENIALS).unlink()
+        self.run_pass()
+        self.assertIn("--resume", self.started(7, 1)["argv"])
+
+
 class OrphanTest(PassCase):
     def test_in_progress_without_a_session(self):
         self.issue(7, labels=["in-progress"])
