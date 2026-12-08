@@ -148,7 +148,8 @@ and the lines of the log that lead to the error. No browser needed.
 
 If the error is not the change's but the environment's (a runner that went
 down, a network timeout, a known flaky test), `itm ci <repo> <n> --rerun`
-reruns only the failed jobs, without asking. Once: if it fails again the same
+reruns only the failed or cancelled jobs (a job that hit its
+`timeout-minutes` ends cancelled), without asking. Once: if it fails again the same
 way, it is not the environment, and it gets a diagnosis.
 
 If it fails because of something outside that the change does not touch (a

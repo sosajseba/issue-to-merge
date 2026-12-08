@@ -236,6 +236,22 @@ class CiCommandTest(GitHubCase):
         self.assertEqual(self.reruns, [10])
         self.assertIn("was already rerun and failed again", out)
 
+    def test_rerun_also_reruns_a_cancelled_run_of_the_head(self):
+        self.runs.append(run(13, "e2e", "completed", "cancelled"))
+        self.routes[("POST", BASE + "/actions/runs/13/rerun-failed-jobs")] = \
+            lambda r: (self.reruns.append(13) or 201, None)
+        code, out, err = self.itm("ci", "demo", "1", "--rerun")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sorted(self.reruns), [10, 13])
+        self.assertIn("failed or cancelled jobs of e2e (run 13, it was cancelled) were rerun", out)
+
+    def test_rerun_with_only_green_runs_reruns_nothing_and_says_so(self):
+        self.runs = [run(11, "lint", "completed", "success")]
+        code, out, err = self.itm("ci", "demo", "1", "--rerun")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.reruns, [])
+        self.assertIn("there are no failed or cancelled runs to rerun", out)
+
     def test_rerun_on_a_closed_pull_request_is_refused(self):
         self.pr["state"] = "closed"
         code, _, err = self.itm("ci", "demo", "1", "--rerun")
