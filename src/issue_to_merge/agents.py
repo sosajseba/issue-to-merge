@@ -20,7 +20,8 @@ Claude Code: `--session-id` / `--resume`, `--model`, `--effort`,
 `--permission-mode auto`, without the question tool (nobody answers it), and
 `--settings` with a PermissionRequest hook, `itm autopilot permission`. The
 hook allows what a manual session would ask the person, and denies what a
-session must never do on its own.
+session must never do on its own, plus the commands the work folder lists in
+catalog/autopilot-deny.tsv (EXTRA_DENIALS).
 """
 import datetime
 import json
@@ -288,6 +289,70 @@ UNCONTROLLED = re.compile(_START + r"(gh|curl|wget)" + _END, re.I)
 INFRASTRUCTURE = re.compile(_START + r"terraform" + _END + r".*?(^|[\s'\"])(plan|apply)(?=$|[\s;&|()`'\"])",
                             re.I | re.S)
 
+# Extra denials of the work folder: commands its autopilot sessions never run
+# (a cloud command that runs a script on a remote machine, for example). Two
+# columns separated by TAB, a regular expression and the reason, with comments
+# (#) and blank lines. The expression is searched in the command of a Bash
+# request, case ignored. It only adds: the rules of the package are checked
+# first and still deny with the file present.
+EXTRA_DENIALS = "catalog/autopilot-deny.tsv"
+
+
+def _extra_text(root):
+    """The text of the extra denials, or None if the file is not there. Fails
+    closed (ItmError): only "it is not there" means there is no file."""
+    source = Path(root) / EXTRA_DENIALS
+    try:
+        try:
+            os.lstat(str(source))
+        except FileNotFoundError:
+            folder = str(source.parent)
+            if os.path.lexists(folder) and not os.path.isdir(folder):
+                raise
+            return None
+        return source.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ItmError("%s cannot be read: %s" % (EXTRA_DENIALS, error))
+
+
+def load_extra_denials(root):
+    """[(regex, reason)] from catalog/autopilot-deny.tsv of the work folder.
+    Without the file, none. Fails closed (ItmError, naming the line): a row
+    without its two columns, an expression that does not compile, or one that
+    matches an empty command (it would deny every command: a mistake, not a
+    rule)."""
+    text = _extra_text(root)
+    if text is None:
+        return []
+    found = []
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.rstrip("\r")
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        where = "%s:%d" % (EXTRA_DENIALS, number)
+        cols = [c.strip() for c in line.split("\t")]
+        if len(cols) != 2 or not all(cols):
+            raise ItmError("%s: two columns separated by TAB are required: command pattern (a regular "
+                           "expression) and reason" % where)
+        try:
+            pattern = re.compile(cols[0], re.I)
+        except (re.error, RecursionError, OverflowError) as error:
+            raise ItmError("%s: %r is not a regular expression: %s" % (where, cols[0], error))
+        if pattern.search(""):
+            raise ItmError("%s: %r matches an empty command: it would deny every command" % (where, cols[0]))
+        found.append((pattern, cols[1]))
+    return found
+
+
+def check_extra_denials(root):
+    """None, or why the extra denials of the work folder cannot be read: the
+    pass does not launch and itm doctor shows it."""
+    try:
+        load_extra_denials(root)
+    except ItmError as error:
+        return str(error)
+    return None
+
 
 def _deny(message):
     return {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
@@ -360,15 +425,28 @@ def _work_folder(tool, data, request, root):
             "if the fix needs more, finish with --needs-person." % where)
 
 
+def _extra(tool, data, request, root):
+    """The extra denials of the work folder (EXTRA_DENIALS). A file that
+    cannot be read raises: decide_permission() denies every request."""
+    command = _command(tool, data)
+    for pattern, reason in load_extra_denials(root):
+        if command and pattern.search(command):
+            return ("An autopilot session does not run this command (%s: %s); if the issue needs it, "
+                    "finish with --needs-person." % (EXTRA_DENIALS, reason))
+    return None
+
+
 # The rules of the hook, in order: (name, check). A check returns the reason
 # to deny, or None. The names cover REQUIRED_DENIALS: require_gate() checks
-# the adapter against them.
+# the adapter against them. The extra denials of the work folder go last:
+# they add to the others and never replace them.
 PERMISSION_RULES = [
     ("unreadable", _unreadable),
     ("connectors", _connectors),
     ("gh-curl-wget", _uncontrolled),
     ("infrastructure", _infrastructure),
     ("work-folder", _work_folder),
+    ("extra", _extra),
 ]
 
 
@@ -378,14 +456,18 @@ def decide_permission(request, root, session):
     the person as always. Inside, it allows what a manual session would ask,
     except what a rule of PERMISSION_RULES denies: the connectors (mcp__),
     gh/curl/wget, terraform plan/apply, and editing the work folder outside
-    repos/."""
+    repos/, plus the extra denials of the work folder (EXTRA_DENIALS). If
+    that file cannot be read, it denies every request."""
     if not session or not isinstance(request, dict):
         return {}
     tool = request.get("tool_name") if isinstance(request.get("tool_name"), str) else ""
     data = request.get("tool_input")
     data = data if isinstance(data, dict) else {}
     for _, check in PERMISSION_RULES:
-        reason = check(tool, data, request, root)
+        try:
+            reason = check(tool, data, request, root)
+        except ItmError as error:
+            return _deny("The permission hook of the autopilot denies everything: %s." % error)
         if reason:
             return _deny(reason)
     return {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}

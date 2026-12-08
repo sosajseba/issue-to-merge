@@ -63,7 +63,9 @@ time.
 - **An autopilot.** `itm autopilot` takes the issues you approve and runs one
   agent session per issue, up to a green pull request or up to the merge,
   behind the same controls, with a pause and a stop and the launchers and
-  schedulers of the three systems. Its commits and pull requests carry the
+  schedulers of the three systems. Its permission hook denies what a session
+  must never do on its own, plus the commands you list in
+  `catalog/autopilot-deny.tsv`. Its commits and pull requests carry the
   trailer `Autopilot-Session: <repo>@<n>`, so you can tell them from yours. See
   [docs/autopilot.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.md).
 
