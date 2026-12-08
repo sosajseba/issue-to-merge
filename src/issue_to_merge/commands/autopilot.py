@@ -25,9 +25,11 @@ same controls as a manual session.
                                              or what it cannot decide or do on its own
   itm autopilot logs <repo>@<n> [--follow]  the output of a session without a screen
                                              (ITM_AUTOPILOT_LAUNCHER=headless); one in tmux
-                                             is seen with `tmux attach -t itm-autopilot`
+                                             is seen with `tmux attach -t itm-autopilot`, one of
+                                             the command launcher in its terminal window
 
-The sessions are started through a launcher (tmux, or headless), which runs
+The sessions are started through a launcher (tmux, headless, or command:
+templates of the configuration that drive your terminal application), which runs
 `itm autopilot _run <repo>@<n>`: the wrapper that sets the session marker and
 starts the agent with an argument list, never through a shell. It is not run
 by hand.

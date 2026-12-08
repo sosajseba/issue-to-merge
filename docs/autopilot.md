@@ -48,7 +48,7 @@ a repo you did not put in `catalog/autopilot.tsv`.
    | `ITM_AUTOPILOT_HOURS` | 2 | Hours a session may run before it is cut |
    | `ITM_AUTOPILOT_QUIET` | 20 | Minutes a session may stay quiet after its turn ended without `finish` |
    | `ITM_AUTOPILOT_DAILY` | 10 | Issues launched per day, at most |
-   | `ITM_AUTOPILOT_LAUNCHER` | `tmux` if installed | `tmux` or `headless` ([launchers](#launchers)) |
+   | `ITM_AUTOPILOT_LAUNCHER` | `tmux` if installed | `tmux`, `headless` or `command` ([launchers](#launchers)) |
    | `ITM_AUTOPILOT_AGENT` | `claude` | The agent ([adapters](#adapters)) |
 
    The model and the effort of each session come from the levels of the base
@@ -117,8 +117,8 @@ the pull request is merged and the issue is closed.
 
 ## Launchers
 
-A launcher opens a session, says whether it is alive and closes it; it never
-reads the screen. Both start `itm autopilot _run <repo>@<n>` (an internal
+A launcher opens a session, says whether it is alive and closes it; only the
+command launcher can also read its screen. All of them start `itm autopilot _run <repo>@<n>` (an internal
 wrapper, never run by hand) that sets the session marker
 `ITM_AUTOPILOT_SESSION=<repo>@<n>` and starts the agent with an argument list,
 without a shell.
@@ -134,10 +134,78 @@ session, nothing is added.
 | --- | --- | --- |
 | `tmux` (the default where installed) | Linux, macOS | `tmux attach -t itm-autopilot`, one window per session |
 | `headless` | Linux, macOS, Windows | `itm autopilot logs <repo>@<n> [--follow]`; you cannot write to it |
+| `command` | Linux, macOS, Windows | The terminal application you work in (an IDE with terminal tabs, another multiplexer), through its command line |
 
 A session nobody can see is a decision of the person: `headless` is used only
 when `ITM_AUTOPILOT_LAUNCHER=headless` is set. Without tmux and without that
 variable nothing is launched.
+
+### The command launcher
+
+`ITM_AUTOPILOT_LAUNCHER=command` drives any terminal application that has a
+command line. You define it in `itm.env` (or `.itm/config.env`) with
+templates: each one is a JSON list of arguments, run as a list, never
+through a shell, from the work folder, with up to 60 seconds to answer.
+
+| Variable | Required | What it does | Its exit code |
+| --- | --- | --- | --- |
+| `ITM_AUTOPILOT_COMMAND_OPEN` | yes | Opens a window that runs the session | 0: opened; anything else: the launch fails |
+| `ITM_AUTOPILOT_COMMAND_ALIVE` | yes | Says whether the window is still there | 0: it is; anything else: it is not |
+| `ITM_AUTOPILOT_COMMAND_CLOSE` | yes | Closes the window | 0: closed; anything else: a warning |
+| `ITM_AUTOPILOT_COMMAND_READ` | no | Writes the text on the screen of the window to its output | 0: read; anything else: not read |
+| `ITM_AUTOPILOT_COMMAND_HANDLE` | no | Where the handle is in the JSON that the open template answers: keys separated by dots (`result.terminal.handle`) | |
+
+The placeholders, inside any argument:
+
+| Placeholder | In | What it becomes |
+| --- | --- | --- |
+| `{title}` | all | The session, `<repo>@<n>` |
+| `{folder}` | all | The work folder |
+| `{command}` | open | The wrapper as one line: with POSIX shell quoting, or on Windows with the quoting of a program's arguments (`subprocess.list2cmdline`), which does not protect `& \| ^ %` from `cmd.exe`: there, prefer `{argv}` |
+| `{argv}` | open | The wrapper as separate arguments; it must be a whole argument |
+| `{handle}` | alive, close, read | What the open template answered (trimmed: one line, not empty, not starting with `-`), or the value at `ITM_AUTOPILOT_COMMAND_HANDLE` |
+
+The program (the first argument) is a plain name or path, without
+placeholders. A placeholder a template does not take, a template that is not
+a list of texts, or a required one missing stops the launch with the reason;
+nothing is launched on a guess.
+
+How a session goes:
+
+1. The open template opens the window with `{command}` (or `{argv}`), and
+   its answer gives the handle.
+2. The wrapper writes its own pid in the session folder and waits; the
+   launch writes the session and the wrapper starts the agent. A wrapper that
+   does not start in 2 minutes, an open template that exits with an error,
+   or an answer without the handle leave the session not launched, with the
+   reason (the issue goes `needs-person`), and the wrapper never starts the
+   agent. Each launch has its own token: a wrapper of an earlier launch that
+   a slow terminal starts late never starts its agent.
+3. The session is alive while the wrapper's process is (its pid and its
+   start time, like the other launchers). It is cut the same way: Ctrl+C
+   first, then the process tree. If the terminal does not start the wrapper
+   leading its own process group, the Ctrl+C becomes a SIGTERM to the agent,
+   and the cut reaches only the wrapper and the agent. On Windows the
+   Ctrl+C (CTRL_BREAK) only reaches a session on the console of whoever
+   cuts it: a session in another terminal is cut with its tree right away.
+4. When it ends, the close template closes its window, if the alive
+   template says it is still there.
+
+With the read template, `itm autopilot status` shows the sessions that run
+and what their screen says: `waits for a permission`, `working`, or `its
+turn ended: it waits for the person`.
+
+An example for an application whose command line opens a tab with a
+command (the names are illustrative; use those of yours):
+
+```sh
+ITM_AUTOPILOT_LAUNCHER=command
+ITM_AUTOPILOT_COMMAND_OPEN=["term-cli", "tab", "create", "--title", "itm {title}", "--cwd", "{folder}", "--command", "{command}", "--json"]
+ITM_AUTOPILOT_COMMAND_HANDLE=result.tab.id
+ITM_AUTOPILOT_COMMAND_ALIVE=["term-cli", "tab", "show", "--tab", "{handle}"]
+ITM_AUTOPILOT_COMMAND_CLOSE=["term-cli", "tab", "close", "--tab", "{handle}"]
+ITM_AUTOPILOT_COMMAND_READ=["term-cli", "tab", "read", "--tab", "{handle}", "--screen"]
+```
 
 ## Schedulers
 
