@@ -19,7 +19,7 @@ from issue_to_merge.commands.init import rule_files
 from .helpers import ROOT, run_itm, write
 
 READ_ONLY = {"Read", "Grep", "Glob"}
-INSTALLED = (".claude/agents/output-reader.md", ".claude/agents/reviewer.md",
+INSTALLED = (".claude/agents/explorer.md", ".claude/agents/output-reader.md", ".claude/agents/reviewer.md",
              ".claude/skills/development/SKILL.md", ".claude/skills/request/SKILL.md")
 
 
@@ -215,7 +215,17 @@ class ContentTest(unittest.TestCase):
             self.assertTrue(tools and tools <= READ_ONLY, (rel, tools))
             self.assertTrue(meta.get("model"), rel)
             self.assertTrue(meta.get("description"), rel)
-        self.assertEqual(agents_found, 2)
+            # Their own effort: a large session's would make them cost like it.
+            self.assertEqual(meta.get("effort"), "medium", rel)
+        self.assertEqual(agents_found, 3)
+
+    def test_the_explorer_is_on_the_small_level(self):
+        found = dict(self.files())
+        rel = ".claude/agents/explorer.md"
+        self.assertIn(rel, found)
+        meta = front_matter(found[rel].read_text(encoding="utf-8"))
+        self.assertEqual(meta["model"], agents.ClaudeCode.models["small"])
+        self.assertEqual({tool.strip() for tool in meta["tools"].split(",")}, READ_ONLY)
 
     def test_helpers_say_what_they_return_is_verified(self):
         for rel, source in self.files():

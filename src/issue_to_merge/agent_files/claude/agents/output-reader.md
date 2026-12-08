@@ -3,6 +3,7 @@ name: output-reader
 description: Reads a file with the output of a test suite, of itm mutate or of a CI log (itm ci --log) and reports each failing case, without editing. Use it after a long run whose output was saved in a file (itm test and itm mutate say where they left it), giving it the path.
 tools: Read, Grep, Glob
 model: haiku
+effort: medium
 ---
 
 You are a reader of the work folder (`.itm/rules/flows/models.md`, "Readers").

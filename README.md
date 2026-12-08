@@ -165,9 +165,10 @@ agent without such settings (or `ITM_AGENT=none`) is reported as unprotected:
 its manual sessions rely only on the hooks and on you.
 
 For your agent (Claude Code first; `ITM_AGENT` in `itm.env`, or `none`), `itm
-init` also installs two helper agents on a smaller model, with read-only tools:
-an **output reader** that reports each failing case of a saved test, `itm
-mutate` or CI output, and a **reviewer** that checks a diff or an analysis
+init` also installs three helper agents on a smaller model and medium effort,
+with read-only tools: an **explorer** that finds where something is and returns
+the paths and the lines, an **output reader** that reports each failing case of
+a saved test, `itm mutate` or CI output, and a **reviewer** that checks a diff or an analysis
 against the code without knowing your session's conclusion. And two skills,
 **request** and **development**, that point to the flows. What they return is
 verified by the main session before it states it. A helper you edit is kept;

@@ -21,7 +21,7 @@ and it stops to ask about anything outside that.
 | `itm.env` | Shared defaults; it marks the folder as a work folder |
 | `.itm/config.env` | The person's identity and GitHub account. Never versioned |
 | `.itm/rules/` | This copy of the base rules and their [flows](flows/request.md) |
-| `.claude/agents/`, `.claude/skills/` | For Claude Code (`ITM_AGENT`), written by `itm init`: the helper agents `output-reader` and `reviewer` and the skills `request` and `development` ([models](flows/models.md), "Readers"). Edits are kept |
+| `.claude/agents/`, `.claude/skills/` | For Claude Code (`ITM_AGENT`), written by `itm init`: the helper agents `explorer`, `output-reader` and `reviewer` and the skills `request` and `development` ([models](flows/models.md), "Readers"). Edits are kept |
 | `catalog/repos.tsv` | The repos of the work folder: name, group, description |
 | `catalog/reserved.tsv` | Optional: paths of a repo whose pull requests the person merges: repo, path pattern, reason |
 | `catalog/autopilot-deny.tsv` | Optional: commands the permission hook of the autopilot denies on top of its own: pattern (a regular expression), reason |

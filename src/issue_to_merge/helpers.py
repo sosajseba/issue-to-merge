@@ -1,10 +1,12 @@
 """The helper agents and skills of the work folder's agent: what `itm init`
 installs and `itm doctor` lists.
 
-Two helper agents (readers, with read-only tools) and two skills ship in the
-package, in agent_files/<agent>/, for each agent whose adapter supports them
+Three helper agents (readers, with read-only tools and their own effort) and
+two skills ship in the package, in agent_files/<agent>/, for each agent whose adapter supports them
 (`helpers` in agents.py; Claude Code first, in .claude/):
 
+  explorer        finds where something is in a repo and returns the paths
+                  and the lines
   output-reader   reads a saved test, `itm mutate` or CI output and reports
                   each failing case
   reviewer        reviews a diff or an analysis saved in a file against the

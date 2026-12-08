@@ -3,6 +3,7 @@ name: reviewer
 description: Reviews a diff, or an analysis, saved in a file against the code it touches, and returns findings with evidence, without editing. Use it for a second look before a pull request, when reviewing someone else's, or on the analysis of a requirement before the person sees it, giving it the path of the file and the folder of the repo, not your own conclusion.
 tools: Read, Grep, Glob
 model: sonnet
+effort: medium
 ---
 
 You are a reader of the work folder (`.itm/rules/flows/models.md`, "Readers").
