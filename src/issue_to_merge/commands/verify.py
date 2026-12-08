@@ -27,6 +27,12 @@ summary.json.
 
 What it does, in order:
 
+  0. Before anything is brought up, the installed packages are compared with
+     the lock file: in the copy and in each of its folders that has a
+     package.json and a package-lock.json, every dependency of package.json
+     (not the optional ones) has to be in node_modules at the version the lock
+     file says. If not, it stops (exit 2) naming each package and the
+     `npm ci` to run in that folder.
   1. `<script> --instance N --status`: 0 is up, and it is used as it is; 3 is
      down, and `--up` brings it up (and checks --status again). Anything else
      (half up, a port taken by another copy) stops without touching it:
@@ -240,6 +246,79 @@ def find_playwright(copy, given=None):
                    "the repo's dependencies in this copy, or give --playwright <folder>." % copy.name)
 
 
+def _lock_versions(lock):
+    """{name: version} of the top-level packages of a package-lock.json
+    (lockfile v2/v3 `packages`, or v1 `dependencies`); the optional ones and
+    the linked ones are left out."""
+    found = {}
+    packages = lock.get("packages")
+    if isinstance(packages, dict):
+        for key, entry in packages.items():
+            if key.startswith("node_modules/") and "/node_modules/" not in key[1:] and isinstance(entry, dict) \
+                    and entry.get("version") and not entry.get("link") and not entry.get("optional"):
+                found[key[len("node_modules/"):]] = entry["version"]
+    elif isinstance(lock.get("dependencies"), dict):
+        for key, entry in lock["dependencies"].items():
+            if isinstance(entry, dict) and entry.get("version") and not entry.get("optional"):
+                found[key] = entry["version"]
+    return found
+
+
+def _json_file(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        raise ItmError("%s cannot be read as JSON: %s" % (path, error))
+    return data if isinstance(data, dict) else {}
+
+
+def package_problems(folder):
+    """What differs between the lock file of a folder and its node_modules:
+    a list of texts, empty if all matches or the folder has no lock file."""
+    manifest, lock = folder / "package.json", folder / "package-lock.json"
+    if not manifest.is_file() or not lock.is_file():
+        return []
+    wanted = _json_file(manifest)
+    locked = _lock_versions(_json_file(lock))
+    names = set()
+    for key in ("dependencies", "devDependencies"):
+        if isinstance(wanted.get(key), dict):
+            names.update(wanted[key])
+    problems = []
+    for name in sorted(names):
+        if name not in locked:
+            continue
+        installed = folder / "node_modules" / name / "package.json"
+        if not installed.is_file():
+            problems.append("%s is not installed (the lock file says %s)" % (name, locked[name]))
+            continue
+        version = _json_file(installed).get("version")
+        if version != locked[name]:
+            problems.append("%s: installed %s, the lock file says %s" % (name, version, locked[name]))
+    return problems
+
+
+def check_packages(copy):
+    """Stops, naming the package and the npm ci to run, if node_modules does
+    not match package-lock.json in the copy or in one of its folders."""
+    try:
+        children = sorted(p for p in copy.iterdir()
+                          if p.is_dir() and not p.name.startswith(".") and p.name != "node_modules")
+    except OSError as error:
+        raise ItmError("%s cannot be read: %s" % (copy, error))
+    lines = []
+    for folder in [copy] + children:
+        problems = package_problems(folder)
+        if problems:
+            where = "." if folder == copy else folder.name
+            lines.append("  in %s: run `npm ci` there" % where)
+            lines += ["    " + p for p in problems[:UNEXPECTED_SHOWN]]
+            if len(problems) > UNEXPECTED_SHOWN:
+                lines.append("    and %d more" % (len(problems) - UNEXPECTED_SHOWN))
+    if lines:
+        raise ItmError("node_modules does not match package-lock.json; nothing was brought up:\n" + "\n".join(lines))
+
+
 def new_output_folder(root, name):
     base = Path(root) / config.STATE_DIR / "outputs"
     base.mkdir(parents=True, exist_ok=True)
@@ -356,6 +435,7 @@ def execute(args):
     values = instances.env(copy, name, declaration, n)
     url = address(args.path, values.get(declaration.url_variable))
     playwright = find_playwright(copy, args.playwright)
+    check_packages(copy)
     node = shutil.which("node")
     if not node:
         raise ItmError("node was not found: the capture runs with the repo's Playwright, on node.")
