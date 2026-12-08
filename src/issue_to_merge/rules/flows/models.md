@@ -51,6 +51,39 @@ The starting point for each type of request:
 It is a starting point, not a ceiling: the local `AGENTS.md` can change it,
 and what you measure with your own work (`itm usage`) adjusts it.
 
+### The table of the autopilot: `catalog/models.tsv`
+
+An autopilot session cannot read the local `AGENTS.md` before it is launched:
+the level and the effort it starts with come from the table above, or from
+`catalog/models.tsv` of the work folder when there is one. Columns separated
+by a TAB; lines that start with `#` are comments:
+
+```
+# level    <level>    <model of the agent>
+level	medium	sonnet
+# request  <type>  <level>  <effort>  [<effort to raise to>]
+request	bug	medium	medium	high
+request	docs	small	low
+```
+
+- **`level` rows** say which model of the agent each level is (`small`,
+  `medium`, `large`). The agent's own setting (`ITM_AUTOPILOT_CLAUDE_<LEVEL>`
+  for Claude Code) still wins over the catalog.
+- **`request` rows** give a type of request its level, its effort (`low`,
+  `medium`, `high`, `xhigh` or `max`) and, optionally, the effort to raise to
+  (not below the effort; the session's record keeps it). A row replaces the
+  type of the table above; the types it does not name keep their row there,
+  and a row `unknown` is what a type nobody knows gets.
+- **A new type** is taken by its label: an issue with a label that names a
+  type of the catalog gets that type (the first one in the order of the file,
+  if it has several). Without such a label, `bug` with the label `bug`, and
+  `requirement` without it, as always; a revert is always `revert`.
+- **A malformed row stops the pass,** naming the line, and nothing is
+  launched until it is fixed; `itm doctor` shows it too. Without the file,
+  the table above holds.
+
+Manual sessions do not read it: there the person chooses the model.
+
 - **When classifying the request** ([request](request.md), "Classify"), say
   the level and the effort together with the type: "I take it as a bug: large
   level, medium effort".
