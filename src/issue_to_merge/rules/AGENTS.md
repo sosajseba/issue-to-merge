@@ -25,6 +25,7 @@ and it stops to ask about anything outside that.
 | `catalog/repos.tsv` | The repos of the work folder: name, group, description |
 | `catalog/reserved.tsv` | Optional: paths of a repo whose pull requests the person merges: repo, path pattern, reason |
 | `catalog/mutations.tsv` | Optional: repos whose pull requests need an `itm mutate` run, every mutation red, on the head before `itm merge`: repo, reason |
+| `catalog/models.tsv` | Optional: the model of each level and the level and effort of each type of request of an autopilot session ([models](flows/models.md)) |
 | `knowledge/` | Verified facts: the domain, the repos, the traps of the environment |
 | `journal/` | The person's journal: requests, analyses and proposed improvements. Its own private git repository (`itm journal`), never versioned with the work folder |
 | `repos/` | The repos, each one an independent clone. Never versioned here |

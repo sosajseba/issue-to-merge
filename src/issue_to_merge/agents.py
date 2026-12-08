@@ -7,7 +7,8 @@ An adapter gives the autopilot five things:
   - the permission gate: what the session may do without asking, decided by
     a control of the agent itself and never by the session's text;
   - the model and the effort of each type of request, from the levels of the
-    base rules (small, medium, large);
+    base rules (small, medium, large), or from catalog/models.tsv of the work
+    folder when it has one;
   - the cost of a finished session;
   - an optional usage budget, read just before launching.
 
@@ -61,6 +62,92 @@ REQUEST_LEVELS = {
     "unknown": ("large", "medium"),
 }
 LEVELS = ("small", "medium", "large")
+# The efforts an agent may be given, from the least to the most.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+# The optional catalog of a work folder that changes the table above
+# (rules/flows/models.md): which model each level is, and which level and
+# effort each type of request gets.
+MODELS_CATALOG = "catalog/models.tsv"
+_REQUEST_TYPE_RE = re.compile(r"^[a-z][a-z0-9-]{0,49}$")
+_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,99}$")
+
+
+class ModelCatalog:
+    """What catalog/models.tsv says: `levels` {level: model} and `requests`
+    {type: (level, effort, raise_to or None)}, the latter in the order of
+    the file."""
+
+    def __init__(self, levels=None, requests=None):
+        self.levels = dict(levels or {})
+        self.requests = dict(requests or {})
+
+
+def _models_row(cols, where):
+    """One row of catalog/models.tsv: ("level", level, model) or
+    ("request", type, (level, effort, raise_to))."""
+    kind = cols[0]
+    if kind == "level":
+        if len(cols) != 3:
+            raise ItmError("%s: a level row has three columns separated by TAB: level, <level> and <model>" % where)
+        _, level, model = cols
+        if level not in LEVELS:
+            raise ItmError("%s: %r is not a level (%s)" % (where, level, ", ".join(LEVELS)))
+        if not _MODEL_RE.match(model):
+            raise ItmError("%s: %r is not a model name" % (where, model))
+        return kind, level, model
+    if kind == "request":
+        if len(cols) not in (4, 5):
+            raise ItmError("%s: a request row has four or five columns separated by TAB: request, <type>, <level>, "
+                           "<effort> and, optionally, the effort to raise to" % where)
+        name, level, effort = cols[1:4]
+        raise_to = cols[4] if len(cols) == 5 else None
+        if not _REQUEST_TYPE_RE.match(name):
+            raise ItmError("%s: %r is not a request type (lowercase letters, digits and -)" % (where, name))
+        if level not in LEVELS:
+            raise ItmError("%s: %r is not a level (%s)" % (where, level, ", ".join(LEVELS)))
+        for value in (effort, raise_to):
+            if value is not None and value not in EFFORTS:
+                raise ItmError("%s: %r is not an effort (%s)" % (where, value, ", ".join(EFFORTS)))
+        if raise_to is not None and EFFORTS.index(raise_to) < EFFORTS.index(effort):
+            raise ItmError("%s: the effort to raise to (%s) is below the effort (%s)" % (where, raise_to, effort))
+        return kind, name, (level, effort, raise_to)
+    raise ItmError("%s: the first column is `level` or `request`, not %r" % (where, kind))
+
+
+def load_models(root):
+    """The catalog/models.tsv of the work folder at root, or None without the
+    file. Columns separated by TAB, with comments (#) and blank lines:
+
+        level    <small|medium|large>  <model>
+        request  <type>  <level>  <effort>  [<effort to raise to>]
+
+    Fails closed (ItmError, naming the line): a row it cannot read, or a
+    level or a type twice."""
+    path = Path(root) / MODELS_CATALOG
+    if not os.path.lexists(str(path)):
+        return None
+    if not path.is_file():
+        raise ItmError("%s is not a regular file" % MODELS_CATALOG)
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ItmError("%s cannot be read: %s" % (MODELS_CATALOG, error))
+    catalog = ModelCatalog()
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.rstrip("\r")
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        where = "%s, line %d" % (MODELS_CATALOG, number)
+        cols = [c.strip() for c in line.split("\t")]
+        if not all(cols):
+            raise ItmError("%s: an empty column (the columns are separated by one TAB)" % where)
+        kind, name, value = _models_row(cols, where)
+        table = catalog.levels if kind == "level" else catalog.requests
+        if name in table:
+            raise ItmError("%s: the %s %s is already in the catalog" % (where, kind, name))
+        table[name] = value
+    return catalog
 
 
 def current_session(environ=None):
@@ -95,9 +182,36 @@ class Adapter:
     def setting(self, key, default=""):
         return self.cfg.get(key, default) if self.cfg is not None else default
 
+    def use_catalog(self, catalog):
+        """Take the levels and request types of catalog/models.tsv (a
+        ModelCatalog, or None for the table of the base rules). A model of
+        the agent's own settings (ITM_AUTOPILOT_<AGENT>_<LEVEL>) still wins
+        over the catalog's."""
+        self.catalog = catalog
+        if catalog is not None:
+            self.models = dict(self.models)
+            for level, model in catalog.levels.items():
+                if level not in self.own_models:
+                    self.models[level] = model
+
+    catalog = None
+    own_models = ()  # the levels whose model the agent's own settings set
+
+    def request(self, request_type):
+        """(level, effort, effort to raise to or None) of a type of request:
+        from the catalog, else from the base rules; a type neither knows is
+        "unknown"."""
+        requests = self.catalog.requests if self.catalog is not None else {}
+        found = requests.get(request_type)
+        if found is None and request_type in REQUEST_LEVELS:
+            found = REQUEST_LEVELS[request_type] + (None,)
+        if found is None:
+            found = requests.get("unknown") or REQUEST_LEVELS["unknown"] + (None,)
+        return found
+
     def model_for(self, request_type):
         """(model, effort) of a type of request."""
-        level, effort = REQUEST_LEVELS.get(request_type) or REQUEST_LEVELS["unknown"]
+        level, effort, _ = self.request(request_type)
         return self.models[level], effort
 
     def command(self, root, session_id, prompt, model, effort, resume=False):
@@ -428,10 +542,13 @@ class ClaudeCode(Adapter):
         # What its hook denies, read from the rules themselves.
         self.denials = tuple(name for name, _ in PERMISSION_RULES)
         self.models = dict(self.models)
+        own_models = []
         for level in LEVELS:
             own = self.setting("ITM_AUTOPILOT_CLAUDE_%s" % level.upper())
             if own:
                 self.models[level] = own
+                own_models.append(level)
+        self.own_models = tuple(own_models)
 
     @property
     def executable(self):

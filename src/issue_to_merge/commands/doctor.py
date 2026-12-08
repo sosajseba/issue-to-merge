@@ -202,6 +202,22 @@ def check_agent_settings(report, root, cfg):
                   % (name, os.path.relpath(str(path), str(root)).replace(os.sep, "/")))
 
 
+def check_models(report, root):
+    """catalog/models.tsv: a malformed row is flagged with its line (the
+    autopilot launches nothing until it is fixed); without the file, the
+    levels and efforts of the base rules hold."""
+    try:
+        catalog = agents.load_models(root)
+    except ItmError as error:
+        report.flag("%s (the autopilot launches nothing until it is fixed)" % error)
+        return
+    if catalog is None:
+        report.ok("no %s: the levels and efforts of the base rules" % agents.MODELS_CATALOG)
+    else:
+        report.ok("%s: %d level(s) and %d request type(s)" % (agents.MODELS_CATALOG, len(catalog.levels),
+                                                             len(catalog.requests)))
+
+
 def check_instances(report, root):
     """The declarations of catalog/instances.tsv and the reservations: a
     malformed declaration, a reservation that does not make sense or one
@@ -380,6 +396,10 @@ def execute(args):
     if not args.fix and report.attention > start and present:
         print("  Identity, hooks, SSH and remotes are fixed with: itm doctor --fix")
     check_worktrees(report, root, repos)
+    report.section_end()
+
+    report.section("Models of the autopilot (%s)" % agents.MODELS_CATALOG)
+    check_models(report, root)
     report.section_end()
 
     report.section("Instances (.itm/instances/)")
