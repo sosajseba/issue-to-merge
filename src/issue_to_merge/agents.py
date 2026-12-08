@@ -547,19 +547,27 @@ MANUAL_DENY = (
     # .env.* takes the templates too (.env.example): itm show-config reads them.
     "Read(**/.env)", "Read(**/.env.*)", "Edit(**/.env)",
     "Read(**/*.pem)", "Read(**/*.key)", "Read(**/*.p12)", "Read(**/*.pfx)",
-    "Read(**/*credentials.json)", "Read(**/secrets/**)",
+    "Read(**/*credentials.json)", "Read(**/secrets/**)", "Read(**/secret-data/**)", "Read(**/*.secret)",
     # Keys and credential files of the account: nobody reads them.
     "Read(~/.ssh/**)", "Edit(~/.ssh/**)", "Read(~/.git-credentials)", "Read(~/.aws/**)",
     "Read(~/.config/gh/hosts.yml)", "Read(~/.config/itm/**)", "Edit(~/.config/itm/**)",
     "Read(~/.claude/.credentials.json)",
     # The environment holds tokens: it is never dumped.
 ) + _program("env") + _program("printenv") + (
-    "Bash(gh auth token*)", "Bash(*security find-generic-password*)", "Bash(*security dump-keychain*)",
+    "Bash(gh auth token*)", "Bash(gh auth login*)", "Bash(*security find-generic-password*)", "Bash(*security dump-keychain*)",
     "Bash(*systemd-creds*)", "Bash(cmdkey *)",
     # The URL of a remote can carry a token.
     "Bash(git remote -v)", "Bash(git -C * remote -v)", "Bash(git remote get-url *)",
     "Bash(git -C * remote get-url *)", "Bash(git remote show *)", "Bash(git -C * remote show *)",
     "Bash(*remote.origin.url*)",
+    # The git credential helper settings say where the credentials are kept.
+    "Bash(git config *credential*)", "Bash(git -C * config *credential*)",
+    # Raw Terraform state and outputs hold secrets in clear: they are read
+    # with itm terraform-state, which masks them.
+    "Bash(*terraform state show*)", "Bash(*terraform -chdir=* state show*)",
+    "Bash(*terraform state pull*)", "Bash(*terraform -chdir=* state pull*)",
+    "Bash(*terraform show*)", "Bash(*terraform -chdir=* show*)",
+    "Bash(*terraform output*)", "Bash(*terraform -chdir=* output*)",
     # The git hooks are never skipped.
     "Bash(*--no-verify*)", "Bash(git commit -n)", "Bash(git commit -n *)", "Bash(git commit * -n)",
     "Bash(git commit * -n *)", "Bash(git -C * commit -n)", "Bash(git -C * commit -n *)", "Bash(*core.hooksPath*)",
@@ -571,6 +579,10 @@ MANUAL_ASK = _program("curl") + _program("wget") + _program("gh") + _program("gi
     # argparse takes -XPOST and abbreviations (--meth): the patterns are wide.
     "Bash(itm api *-X*)", "Bash(itm api *--m*)",
     "Bash(issue-to-merge api *-X*)", "Bash(issue-to-merge api *--m*)",
+    # Publishing a review or a comment, and cloning, are confirmed each time,
+    # even if the person adds a broader allow rule (ask goes before allow).
+) + tuple(rule for prefix in ("itm", "issue-to-merge") for command in ("review", "comment", "clone")
+          for rule in _program(prefix, command)) + (
     # What decides the agent's permissions and the hooks.
     "Edit(./.claude/**)", "Edit(./.itm/**)",
 )

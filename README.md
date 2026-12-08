@@ -134,10 +134,13 @@ second run keeps it as you edited it, and the improvements flow points to it.
 
 `itm init` also writes the **permissions of a manual session** of your agent
 (for Claude Code, `.claude/settings.json`). They **deny** reading `.env`
-files, private keys and credential files (`~/.ssh` included), dumping the
-environment (`env`, `printenv`), printing the URL of a remote and skipping the
-git hooks (`--no-verify`, `core.hooksPath`); they **ask** before `curl`,
-`wget`, `gh`, `git push`, a write through `itm api` and an edit of `.claude/`
+files, private keys, credential files (`~/.ssh` included) and secret files
+(`*.secret`, `secret-data/`), dumping the environment (`env`, `printenv`),
+printing the URL of a remote, the git credential helper settings,
+`gh auth login`, raw Terraform state and outputs (`itm terraform-state` reads
+them masked) and skipping the git hooks (`--no-verify`, `core.hooksPath`);
+they **ask** before `curl`, `wget`, `gh`, `git push`, a write through
+`itm api`, `itm review`, `itm comment`, `itm clone` and an edit of `.claude/`
 or `.itm/`; and they **allow** the `itm` commands that the go-ahead to a plan
 already covers (`branch`, `commit`, `push`, `ci`, `merge`...) and those that
 only read. They are a guardrail, not a sandbox: the file rules cover the

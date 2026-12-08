@@ -135,11 +135,14 @@ apunta a ella.
 
 `itm init` también escribe los **permisos de una sesión manual** de tu agente
 (en Claude Code, `.claude/settings.json`). **Niegan** leer archivos `.env`,
-claves privadas y archivos de credenciales (`~/.ssh` incluido), volcar el
-entorno (`env`, `printenv`), imprimir la URL de un remoto y saltear los hooks
-de git (`--no-verify`, `core.hooksPath`); **preguntan** antes de `curl`,
-`wget`, `gh`, `git push`, una escritura por `itm api` y una edición de
-`.claude/` o `.itm/`; y **permiten** los comandos de `itm` que el visto bueno a
+claves privadas, archivos de credenciales (`~/.ssh` incluido) y archivos de
+secretos (`*.secret`, `secret-data/`), volcar el entorno (`env`, `printenv`),
+imprimir la URL de un remoto, la configuración del credential helper de git,
+`gh auth login`, el estado y las salidas crudas de Terraform
+(`itm terraform-state` los lee enmascarados) y saltear los hooks de git
+(`--no-verify`, `core.hooksPath`); **preguntan** antes de `curl`, `wget`, `gh`,
+`git push`, una escritura por `itm api`, `itm review`, `itm comment`,
+`itm clone` y una edición de `.claude/` o `.itm/`; y **permiten** los comandos de `itm` que el visto bueno a
 un plan ya cubre (`branch`, `commit`, `push`, `ci`, `merge`...) y los que solo
 leen. Son una baranda, no un encierro: las reglas de archivos cubren las
 herramientas de archivos del agente, no un `cat` por la terminal, y las reglas

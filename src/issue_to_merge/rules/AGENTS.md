@@ -288,12 +288,17 @@ with uncommitted changes.
 settings (for Claude Code, `.claude/settings.json` of the work folder), and
 `itm doctor` flags an entry that is missing:
 
-- **denied:** reading `.env` files, private keys and credential files
-  (`~/.ssh` included), `env` and `printenv`, printing the URL of a remote,
-  and skipping the git hooks (`--no-verify`, `git commit -n`,
-  `core.hooksPath`);
+- **denied:** reading `.env` files, private keys, credential files
+  (`~/.ssh` included) and secret files (`*.secret`, `secret-data/`), `env`
+  and `printenv`, printing the URL of a remote, the git credential helper
+  settings (`git config credential...`), `gh auth login` and `gh auth token`,
+  raw Terraform state and outputs (`terraform state show`, `state pull`,
+  `show`, `output`: read them with `itm terraform-state`), and skipping the
+  git hooks (`--no-verify`, `git commit -n`, `core.hooksPath`);
 - **asked:** `curl`, `wget`, `gh` and `git push` (GitHub goes through `itm`),
-  a write through `itm api`, and editing `.claude/` or `.itm/`;
+  a write through `itm api`, `itm review`, `itm comment` and `itm clone`
+  (asked even if a broader allow rule is added), and editing `.claude/` or
+  `.itm/`;
 - **allowed:** the `itm` commands the go-ahead to a plan already covers, and
   those that only read.
 
