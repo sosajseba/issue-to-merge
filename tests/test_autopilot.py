@@ -4,6 +4,7 @@ Zone` failing closed, `status` read-only, `task` without the comments of
 non-approvers and `setup` writing only after a confirmation. Against the
 fake GitHub of the tests."""
 import io
+import subprocess
 import unittest
 from argparse import Namespace
 from unittest import mock
@@ -123,6 +124,25 @@ class AutopilotCase(GitHubCase):
 
     def waiting(self, running=None):
         return {w.number: "; ".join(w.reasons) for w in self.review(running).waiting}
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Dev", "-c", "user.email=dev@example.invalid",
+                        "-c", "core.hooksPath="] + list(args), check=True, stdout=subprocess.DEVNULL)
+
+    def git_work_folder(self, remote=True):
+        """The work folder as a git repository on main, committed and, with
+        remote, pushed to a bare origin whose HEAD is main."""
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.git("symbolic-ref", "HEAD", "refs/heads/main")
+        write(self.root / ".gitignore", "repos/\n.itm/\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "work folder")
+        if remote:
+            origin = self.tmp / "origin.git"
+            subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+            self.git("remote", "add", "origin", str(origin))
+            self.git("push", "-q", "origin", "main")
+            self.git("remote", "set-head", "origin", "main")
 
     def assertOnlyReads(self):
         for request in self.gh_server.requests:
@@ -578,6 +598,17 @@ class StatusTest(AutopilotCase):
         code, out, _ = self.itm("autopilot", "status")
         self.assertEqual(code, 0)
         self.assertIn("Nothing would launch: no repo has an approved issue ready.", out)
+
+    def test_a_work_folder_off_its_default_branch_launches_nothing(self):
+        self.fake.issue(1)
+        self.git_work_folder()
+        self.git("checkout", "-q", "-b", "feature/rules")
+        code, out, _ = self.itm("autopilot", "status")
+        self.assertEqual(code, 0)
+        self.assertIn("would take:", out)
+        self.assertIn("Nothing would launch: the work folder is on feature/rules, not on its default branch main", out)
+        self.assertNotIn("Would launch", out)
+        self.assertOnlyReads()
 
     def test_a_repo_that_cannot_be_reviewed(self):
         self.routes[("GET", BASE + "/issues")] = (500, {"message": "Server Error"})
