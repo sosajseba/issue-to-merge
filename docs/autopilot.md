@@ -51,6 +51,13 @@ a repo you did not put in `catalog/autopilot.tsv`.
    | `ITM_AUTOPILOT_LAUNCHER` | `tmux` if installed | `tmux` or `headless` ([launchers](#launchers)) |
    | `ITM_AUTOPILOT_AGENT` | `claude` | The agent ([adapters](#adapters)) |
 
+   The model and the effort of each session come from the levels of the base
+   rules; an optional `catalog/models.tsv` changes them: which model each
+   level is, and which level and effort each type of request gets, a new
+   type included
+   ([models](https://github.com/sosajseba/issue-to-merge/blob/main/src/issue_to_merge/rules/flows/models.md)).
+   A malformed row stops the pass, naming the line, and `itm doctor` shows it.
+
 3. `itm autopilot setup <repo>` shows the labels the repo is missing and, after
    your confirmation, creates them (`--yes` skips the question: only after you
    confirmed). `itm autopilot status <repo>` and `task <n> --repo <repo>` limit
@@ -225,7 +232,7 @@ coding agent. It gives five things:
 | --- | --- | --- |
 | The command of a session | `command(root, session_id, prompt, model, effort, resume=False)` | An argument list: a new session, or the same conversation resumed. Never a shell line |
 | The permission gate | `prepare(root)` and `denials` | A control of the agent itself, not the session's text, that denies `gh-curl-wget`, `work-folder` and `connectors` (`REQUIRED_DENIALS`) |
-| The model and the effort | `models` (level `small`, `medium`, `large`) and `model_for(request_type)` | From the levels of the base rules |
+| The model and the effort | `models` (level `small`, `medium`, `large`) and `model_for(request_type)` | From the levels of the base rules, or from `catalog/models.tsv` (`use_catalog`) |
 | The cost | `cost(session_id)` | What a finished session consumed, or `None` |
 | A budget (optional) | `budget(state_dir)` | `None`, or `(allowed, reason)`; without the figure nothing is launched |
 
@@ -251,7 +258,8 @@ The first adapter is Claude Code (`ITM_AUTOPILOT_AGENT=claude`), with its
 permission hook (`itm autopilot permission`, called by the agent). Its
 settings: `ITM_AUTOPILOT_CLAUDE_COMMAND` (the executable, `claude`),
 `ITM_AUTOPILOT_CLAUDE_SMALL`, `_MEDIUM` and `_LARGE` (the model of each level,
-`haiku`, `sonnet` and `opus` by default) and `ITM_AUTOPILOT_WEEKLY_CAP` (a
+`haiku`, `sonnet` and `opus` by default; they win over a `level` row of
+`catalog/models.tsv`) and `ITM_AUTOPILOT_WEEKLY_CAP` (a
 percentage of the weekly usage of the subscription from which nothing is
 launched; off by default). To add another agent, write its adapter, register it
 in `ADAPTERS`, and prove its gate with the tests of `tests/test_agents.py`.

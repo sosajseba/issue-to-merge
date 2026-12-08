@@ -173,6 +173,17 @@ class DoctorTest(GitCase):
         self.assertIn("mutate-demo.lock: held now (process %d," % os.getpid(), out)
         self.assertNotIn("mutate-left.lock", out)
 
+    def test_a_malformed_models_catalog_is_flagged_with_its_line(self):
+        code, out = self.doctor()
+        self.assertIn("no catalog/models.tsv", out)
+        write(self.root / "catalog" / "models.tsv", "level\tlarge\topus\nrequest\tbug\thuge\tlow\n")
+        code, out = self.doctor(summary=True)
+        self.assertEqual(code, 1, out)
+        self.assertIn("catalog/models.tsv, line 2", out)
+        write(self.root / "catalog" / "models.tsv", "level\tlarge\topus\nrequest\tbug\tmedium\tlow\n")
+        code, out = self.doctor()
+        self.assertIn("catalog/models.tsv: 1 level(s) and 1 request type(s)", out)
+
     def test_pending_improvements_are_mentioned(self):
         write(self.root / "journal" / "improvements" / "2026-01-01-a.md", "# A\n\n- Status: proposed\n")
         write(self.root / "journal" / "improvements" / "2026-01-02-b.md", "# B\n\n- Status: discarded (no)\n")

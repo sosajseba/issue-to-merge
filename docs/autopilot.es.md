@@ -51,6 +51,14 @@ repo que no pusiste en `catalog/autopilot.tsv`.
    | `ITM_AUTOPILOT_LAUNCHER` | `tmux` si está instalado | `tmux` o `headless` ([lanzadores](#lanzadores)) |
    | `ITM_AUTOPILOT_AGENT` | `claude` | El agente ([adaptadores](#adaptadores)) |
 
+   El modelo y el esfuerzo de cada sesión salen de los niveles de las reglas
+   base; un `catalog/models.tsv` opcional los cambia: qué modelo es cada
+   nivel, y qué nivel y esfuerzo le tocan a cada tipo de pedido, un tipo nuevo
+   incluido
+   ([modelos](https://github.com/sosajseba/issue-to-merge/blob/main/src/issue_to_merge/rules/flows/models.md)).
+   Una fila mal formada frena la pasada, con el número de línea, e
+   `itm doctor` la muestra.
+
 3. `itm autopilot setup <repo>` muestra las etiquetas que le faltan al repo y,
    con tu confirmación, las crea (`--yes` se saltea la pregunta: solo después de
    que confirmaste). `itm autopilot status <repo>` y `task <n> --repo <repo>`
@@ -223,7 +231,7 @@ de un agente de código. Da cinco cosas:
 | --- | --- | --- |
 | El comando de una sesión | `command(root, session_id, prompt, model, effort, resume=False)` | Una lista de argumentos: una sesión nueva, o la misma conversación retomada. Nunca una línea de shell |
 | El control de permisos | `prepare(root)` y `denials` | Un control del agente mismo, no del texto de la sesión, que niegue `gh-curl-wget`, `work-folder` y `connectors` (`REQUIRED_DENIALS`) |
-| El modelo y el esfuerzo | `models` (nivel `small`, `medium`, `large`) y `model_for(request_type)` | Salen de los niveles de las reglas base |
+| El modelo y el esfuerzo | `models` (nivel `small`, `medium`, `large`) y `model_for(request_type)` | Salen de los niveles de las reglas base, o de `catalog/models.tsv` (`use_catalog`) |
 | El costo | `cost(session_id)` | Lo que consumió una sesión terminada, o `None` |
 | Un presupuesto (opcional) | `budget(state_dir)` | `None`, o `(allowed, reason)`; sin el dato no se lanza nada |
 
@@ -249,7 +257,8 @@ El primer adaptador es Claude Code (`ITM_AUTOPILOT_AGENT=claude`), con su hook
 de permisos (`itm autopilot permission`, que llama el agente). Sus valores:
 `ITM_AUTOPILOT_CLAUDE_COMMAND` (el ejecutable, `claude`),
 `ITM_AUTOPILOT_CLAUDE_SMALL`, `_MEDIUM` y `_LARGE` (el modelo de cada nivel,
-`haiku`, `sonnet` y `opus` por defecto) e `ITM_AUTOPILOT_WEEKLY_CAP` (un
+`haiku`, `sonnet` y `opus` por defecto; ganan sobre una fila `level` de
+`catalog/models.tsv`) e `ITM_AUTOPILOT_WEEKLY_CAP` (un
 porcentaje del uso semanal de la suscripción desde el cual no se lanza nada;
 apagado por defecto). Para sumar otro agente, escribí su adaptador, registralo
 en `ADAPTERS` y probá su control con las pruebas de `tests/test_agents.py`.
