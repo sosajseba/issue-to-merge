@@ -9,7 +9,9 @@ in order, up to the free sessions; what waits (its dependencies, a zone
 that overlaps, a worktree of its own, an approval that an edit dropped);
 what a label keeps out; how many open issues are not approved; and the
 labels the repo is missing (until `itm autopilot setup <repo>` creates them,
-nothing is launched there).
+nothing is launched there). If the work folder is a git repository, nothing
+is launched unless it is on its default branch, clean and with nothing that
+is not on origin: the sessions read their rules and controls from there.
 
 The configuration, one row per repo in catalog/autopilot.tsv, fields
 separated by TAB:
@@ -116,7 +118,12 @@ def execute(args):
         if reason and reason not in blocked:
             blocked.append(reason)
     info("")
-    if launched:
+    # Imported here: rounds imports this module.
+    from .rounds import work_folder_not_clean
+    folder = work_folder_not_clean(root)
+    if folder:
+        info("Nothing would launch: %s." % folder)
+    elif launched:
         info("Would launch %d session%s." % (launched, "" if launched == 1 else "s"))
     else:
         reasons = blocked or ["no repo has an approved issue ready"]
