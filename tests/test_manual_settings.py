@@ -102,15 +102,41 @@ class ManualListsTest(unittest.TestCase):
                         "gh auth token", "security find-generic-password -s itm:github-pat -w"):
             self.check("deny", "Bash", command)
 
+    def test_denies_raw_terraform_state_credential_helpers_and_secret_files(self):
+        for path in ("repos/app/deploy/db.secret", "repos/app/secret-data/key.txt", "secret-data/a/b.json"):
+            self.check("deny", "Read", path)
+        for command in ("terraform state show aws_db_instance.main", "terraform -chdir=infra state show x",
+                        "terraform state pull", "terraform -chdir=infra state pull > state.json",
+                        "terraform show", "terraform show -json plan.out", "terraform -chdir=infra show",
+                        "terraform output", "terraform output -json", "terraform -chdir=infra output db_password",
+                        "cd infra && terraform output -raw token", "AWS_PROFILE=x terraform state pull",
+                        "git config credential.helper", "git config --global credential.helper",
+                        "git config --get-regexp credential", "git -C repos/app config --get credential.helper",
+                        "gh auth login", "gh auth login --with-token"):
+            self.check("deny", "Bash", command)
+        for command in ("itm terraform-state infra", "itm terraform-state infra --outputs",
+                        "terraform plan", "git config user.email"):
+            self.assertNotEqual(decide(self.permissions, "Bash", command), "deny", command)
+
     def test_asks_before_reaching_github_or_the_network(self):
         for command in ("curl https://example.com", "curl", "wget https://example.com", "gh pr list", "gh",
                         "cd repos/app && curl -s https://example.com", "git push origin feature/x", "git push",
                         "git -C repos/app push origin feature/x", "itm api repos/o/r/issues -X POST -f title=t",
                         "itm api repos/o/r/labels --method POST", "itm api repos/o/r/labels -XPOST",
-                        "itm api repos/o/r/labels --meth POST"):
+                        "itm api repos/o/r/labels --meth POST", "itm comment app 12 --body-file x.md",
+                        "itm review app 12 --event approve", "itm clone app", "itm clone owner/app",
+                        "issue-to-merge comment app 12 --body-file x.md", "issue-to-merge review app 12",
+                        "issue-to-merge clone app"):
             self.check("ask", "Bash", command)
         self.check("ask", "Edit", ".claude/settings.json")
         self.check("ask", "Edit", ".itm/config.env")
+
+    def test_review_comment_and_clone_ask_even_with_a_broader_allow_rule(self):
+        permissions = dict(self.permissions)
+        permissions["allow"] = permissions["allow"] + ("Bash(itm *)", "Bash(issue-to-merge *)")
+        for command in ("itm review app 12", "itm comment app 12 --body-file x.md", "itm clone app",
+                        "issue-to-merge review app 12", "issue-to-merge comment app 1", "issue-to-merge clone app"):
+            self.assertEqual(decide(permissions, "Bash", command), "ask", command)
 
     def test_allows_what_the_go_ahead_covers(self):
         for command in ("itm branch app --branch feature/x --task t", "itm commit app -m x", "itm push app --pr",
@@ -120,8 +146,7 @@ class ManualListsTest(unittest.TestCase):
             self.check("allow", "Bash", command)
 
     def test_leaves_the_rest_to_the_person(self):
-        for command in ("git commit -m x", "itm comment app 12 --body-file x.md", "itm review app 12",
-                        "itm clone app", "itm credentials set github-pat", "itm push app && rm -rf x",
+        for command in ("git commit -m x", "itm credentials set github-pat", "itm push app && rm -rf x",
                         "itm test app -- curl https://example.com", "itm test app -- git push origin x",
                         "itm mutate app spec.json", "itm verify app /", "itm seed app seed.sql"):
             self.check("default", "Bash", command)
@@ -171,6 +196,9 @@ class InitSettingsTest(unittest.TestCase):
         self.assertEqual(again["permissions"]["allow"][0], "Bash(make test)")
         self.assertIn("Read(./private/**)", again["permissions"]["deny"])
         self.assertIn("Bash(printenv)", again["permissions"]["deny"])
+        for kind, rule in (("deny", "Bash(*terraform output*)"), ("deny", "Bash(git config *credential*)"),
+                           ("deny", "Read(**/*.secret)"), ("ask", "Bash(itm clone *)")):
+            self.assertIn(rule, again["permissions"][kind])
         code, out, _ = run_itm("init", self.folder)
         self.assertIn("kept     .claude/settings.json (claude)", out)
 
@@ -258,6 +286,23 @@ class DoctorSettingsTest(unittest.TestCase):
         self.assertEqual(attention, 1)
         self.assertIn("1 deny entry is missing (Bash(*--no-verify*))", out)
         self.assertIn("itm init adds what is missing", out)
+
+    def test_each_entry_of_issue_89_is_flagged_when_missing(self):
+        entries = (("deny", "Bash(*terraform state show*)"), ("deny", "Bash(*terraform -chdir=* state pull*)"),
+                   ("deny", "Bash(*terraform show*)"), ("deny", "Bash(*terraform output*)"),
+                   ("deny", "Bash(git config *credential*)"), ("deny", "Bash(git -C * config *credential*)"),
+                   ("deny", "Bash(gh auth login*)"), ("deny", "Read(**/*.secret)"),
+                   ("deny", "Read(**/secret-data/**)"), ("ask", "Bash(itm review *)"),
+                   ("ask", "Bash(itm comment *)"), ("ask", "Bash(itm clone *)"),
+                   ("ask", "Bash(issue-to-merge clone)"))
+        for kind, entry in entries:
+            if self.settings.exists():
+                self.settings.unlink()
+            agents.ClaudeCode().write_manual_settings(self.root)
+            self.edit(lambda permissions: permissions[kind].remove(entry))
+            attention, out = self.check()
+            self.assertEqual(attention, 1, entry)
+            self.assertIn("1 %s entry is missing (%s)" % (kind, entry), out)
 
     def test_a_missing_ask_entry_and_an_allowed_denial_are_flagged(self):
         agents.ClaudeCode().write_manual_settings(self.root)
