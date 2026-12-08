@@ -441,6 +441,37 @@ class ProfileTest(GitCase):
 
 
 @needs_git
+class LeakPhrasesTest(GitCase):
+    def test_an_extra_phrase_is_refused_in_content_and_messages(self):
+        repo = self.new_repo("demo")
+        self.git("-C", repo, "switch", "-q", "-c", "feature/x")
+        self.assertAccepted(self.commit_file(repo, "a.md", "copiado de la carpeta padre"))
+        write(self.root / "catalog" / "leak-phrases.tsv", "carpeta padre\tthe same leak in Spanish\n")
+        self.assertRefused(self.commit_file(repo, "b.md", "copiado de la Carpeta Padre"), "work folder leak")
+        self.reset(repo)
+        self.assertRefused(self.commit_file(repo, "c.md", "normal", message="docs: de la carpeta padre"),
+                           "work folder leak")
+        self.reset(repo)
+        self.assertRefused(self.commit_file(repo, "docs/carpeta padre.md", "normal"), "forbidden path")
+
+    def test_the_agents_profile_is_not_checked_for_them(self):
+        write(self.root / "catalog" / "profiles.tsv", "tool\tagents\tits subject is agents\n")
+        write(self.root / "catalog" / "leak-phrases.tsv", "carpeta padre\tthe same leak in Spanish\n")
+        tool = self.new_repo("tool")
+        self.git("-C", tool, "switch", "-q", "-c", "feature/x")
+        self.assertAccepted(self.commit_file(tool, "a.md", "copiado de la carpeta padre"))
+
+    def test_a_malformed_list_refuses_every_commit_naming_the_line(self):
+        write(self.root / "catalog" / "leak-phrases.tsv", "# extra\ncarpeta padre\n")
+        repo = self.new_repo("demo")
+        self.git("-C", repo, "switch", "-q", "-c", "feature/x")
+        self.assertRefused(self.commit_file(repo, "a.txt", "normal content"), "leak-phrases.tsv:2:")
+        self.reset(repo)
+        write(self.root / "catalog" / "leak-phrases.tsv", "")
+        self.assertAccepted(self.commit_file(repo, "a.txt", "normal content"))
+
+
+@needs_git
 class NativeHookTest(GitCase):
     def test_the_repos_own_hook_runs_after_the_controls_and_can_refuse(self):
         repo = self.new_repo("demo", hooks=False)
