@@ -81,8 +81,11 @@ Rules for the script:
   `pytest -k` or `path::test`, `jest`/`vitest -t`) is not a whole suite.
 - `itm verify <repo>@<n> <path>`: brings the copy's app up if it is down
   (`--status`, `--up`), captures the page with the repo's Playwright (widths,
-  themes, steps, accessibility) and brings it down at the end. Half up, or
-  someone else's, it stops without touching it.
+  themes, steps, accessibility) and brings it down at the end. Before
+  bringing anything up it stops, naming the package and the `npm ci` to run,
+  if a dependency of a `package.json` is not in `node_modules` or has another
+  version than `package-lock.json` (in the copy and in its folders that have
+  both files). Half up, or someone else's, it stops without touching it.
 - `itm seed <repo>@<n> <file>`: runs `--seed` with the file on its standard
   input, against the copy's instance. With the seed input `psql`, it first
   reads the file as psql does and refuses it whole, naming the line, if it

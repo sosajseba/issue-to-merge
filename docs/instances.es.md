@@ -83,8 +83,12 @@ Reglas para el script:
   `pytest -k` o `ruta::test`, `jest`/`vitest -t`) no es la suite entera.
 - `itm verify <repo>@<n> <ruta>`: levanta la app de la copia si está abajo
   (`--status`, `--up`), captura la página con el Playwright del repo (anchos,
-  temas, pasos, accesibilidad) y la baja al terminar. Si está a medias, o es
-  de otro, frena sin tocarla.
+  temas, pasos, accesibilidad) y la baja al terminar. Antes de levantar nada
+  frena, nombrando el paquete y el `npm ci` que hay que correr, si una
+  dependencia de un `package.json` no está en `node_modules` o tiene otra
+  versión que la de `package-lock.json` (en la copia y en sus carpetas que
+  tengan los dos archivos). Si está a medias, o es de otro, frena sin
+  tocarla.
 - `itm seed <repo>@<n> <archivo>`: corre `--seed` con el archivo en la
   entrada estándar, contra la instancia de la copia. Con la entrada `psql`,
   antes lee el archivo como psql y lo rechaza entero, con la línea, si trae
