@@ -109,7 +109,9 @@ Then open your agent in `my-work` and bring it an issue.
 operate your repos. It holds your local rules (`AGENTS.md`), the catalog of
 your repos, what you know about them and a journal of requests; the repos are
 cloned inside it, in `repos/`. The tools and the base rules come from the
-package; the work folder is yours and stays private.
+package; the work folder is yours and stays private. `itm catalog search`
+looks in the catalog and, after `itm catalog refresh`, also in a cache of
+every repo of your GitHub account, marking the ones the catalog lacks.
 
 The journal is its own git repository (`itm journal init`), with a private
 remote if you want a copy off the machine (`itm journal remote --create
