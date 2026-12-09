@@ -153,9 +153,13 @@ is too. Never touched: a branch that was not pushed, one with commits that are
 not in the default branch, or the branch in use with uncommitted changes. The
 remote copy is deleted only if it is still where the last fetch saw it.
 
-A merged branch that lives in a worktree is deleted only if the worktree is
-clean (no changes, no untracked files): first the worktree is removed, then
-the local and remote branches. If it is dirty, nothing is touched.
+A merged branch that lives in a worktree is deleted only if the worktree
+has nothing to lose: no changes, no untracked files, and no ignored local
+configuration file (`.env`, `.env.*`, `*.env`, `*.local`) other than an
+unchanged copy of the clone's. Other ignored files (`node_modules/`, build
+output, an instance's state) are regenerable and go with it. First the
+worktree is removed, then the local and remote branches. Otherwise, nothing
+is touched.
 
 ## What the tools never do
 

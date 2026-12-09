@@ -46,7 +46,6 @@ other sessions read its rules, and the other commands take it as
 work-folder@<slug>. Nothing is copied into it. itm update removes it, clean,
 once its branch is merged.
 """
-import re
 import shutil
 from pathlib import Path
 
@@ -54,14 +53,10 @@ from .. import config, session
 from .. import gitutil as git
 from ..base import ItmError, info
 from ..cleanup import clean_merged, clean_merged_remote
-from ..repos import (WORK_FOLDER, WORK_FOLDER_WT_NAME_RE, WORK_FOLDER_WT_SLUG_RE, branch_is_allowed_work,
+from ..repos import (LOCAL_FILES, WORK_FOLDER, WORK_FOLDER_WT_NAME_RE, WORK_FOLDER_WT_SLUG_RE, branch_is_allowed_work,
                      branch_is_protected, ensure_repo_config, issue_number, require_clean, require_default_branch,
                      resolve_repo, same_path, untracked_files, work_folder_worktrees_dir, worktree_dir, worktree_of,
                      worktrees)
-
-# The local files a worktree needs from the clone: the ones git ignores that
-# set up the environment (dev.env, .env, .env.local, config.local).
-LOCAL_FILES = re.compile(r"(^|/)(\.env(\.[^/]+)?|[^/]+\.env|[^/]+\.local)$")
 
 ANOTHER_SESSION = ("the clone may belong to another session: it is not moved. Create the branch in its own worktree, "
                    "with itm branch %s --branch fix/<n>-<slug> --task ... --worktree")

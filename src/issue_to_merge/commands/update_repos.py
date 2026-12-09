@@ -22,8 +22,10 @@ Even when the clone is skipped (uncommitted changes or a detached HEAD), it
 fetches and cleans up its worktrees per issue (repos/.wt/) whose branch was
 merged: clean, pushed and with no commits outside the default branch. Of the
 clone nothing is touched: neither its branch, nor its files, nor its other
-branches. A worktree with changes, with commits outside the default branch
-or with a mutate lock held stays.
+branches. A worktree with changes, with commits outside the default branch,
+with an ignored local configuration file that is not an unchanged copy of
+the clone's (.env, *.env, *.local) or with a mutate lock held stays; other
+ignored files (node_modules/, build output) are regenerable and go with it.
 """
 from .. import config
 from .. import gitutil as git
