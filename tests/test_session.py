@@ -249,6 +249,20 @@ class IssueCriteriaTest(GitHubCase):
             self.assertIn("## Acceptance criteria", err)
         self.assertNoWrites()
 
+    def test_the_criteria_heading_of_the_row(self):
+        self.catalog("criteria=Criterios de aceptacion")
+        own = "Por que.\n\n## Criterios de aceptacion\n- Anda.\n"
+        code, out, err = self.issue(own)
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.issue(self.GOOD)
+        self.assertEqual(code, 0, out + err)
+        writes = len(self.created)
+        for body in ("Por que.\n\n## Criterios de aceptacion\n\n## Otro\nx\n", "Sin criterios.\n"):
+            code, _, err = self.issue(body)
+            self.assertEqual(code, 1, body)
+            self.assertIn("## Criterios de aceptacion", err)
+        self.assertEqual(len(self.created), writes)
+
     def test_with_criteria_it_is_created_and_says_the_autopilot_takes_it(self):
         self.catalog()
         code, out, err = self.issue(self.GOOD)

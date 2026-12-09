@@ -16,8 +16,10 @@ Options, each one as name=value in a field of its own:
 
   depends-on=<heading>[|<heading>...]
   zone=<heading>[|<heading>...]
-              other headings read as `## Depends on` or `## Zone` (for issues
-              written in another language, for example).
+  criteria=<heading>[|<heading>...]
+              other headings read as `## Depends on`, `## Zone` or
+              `## Acceptance criteria` (for issues written in another
+              language, for example).
   label-<role>=<name>
               the name of a label in that repo; the roles and their defaults
               are manual, on-hold, in-progress, needs-person and revert.
@@ -66,10 +68,13 @@ _REMOVED = {
                         "the issues opened by the approvers of the row"),
 }
 ZONE_HEADING = "Zone"
+CRITERIA_HEADING = "Acceptance criteria"
 
 LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 _REPO = re.compile(r"^(?:(?P<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/)?(?P<repo>[A-Za-z0-9._-]+)$")
 _OPTION = re.compile(r"^(?P<key>[a-z][a-z-]*)=(?P<value>.*)$")
+# The options that take other names for a heading of the issue.
+HEADING_OPTIONS = ("depends-on", "zone", "criteria")
 # A heading alias: words, without the characters that would break the section.
 _HEADING = re.compile(r"^[^\s#|`][^#|`\n]*$")
 # A label name as GitHub takes it, without commas (they separate labels in a query).
@@ -87,12 +92,13 @@ class RepoSettings:
     """One row of catalog/autopilot.tsv."""
 
     def __init__(self, owner, repo, approvers, mode="pr", sessions=1, depends=None, zone=None,
-                 labels=None, line=0):
+                 labels=None, line=0, criteria=None):
         self.owner, self.repo = owner, repo
         self.approvers = [a.lower() for a in approvers]
         self.mode, self.sessions = mode, sessions
         self.depends_headings = [DEPENDS_HEADING] + list(depends or [])
         self.zone_headings = [ZONE_HEADING] + list(zone or [])
+        self.criteria_headings = [CRITERIA_HEADING] + list(criteria or [])
         self.labels = dict((role, role) for role in LABEL_ROLES)
         self.labels.update(labels or {})
         self.line = line
@@ -144,7 +150,7 @@ def parse_row(fields, line, default_owner):
         raise ItmError("%s: the mode is pr or merge, not %r." % (where, mode))
     sessions = _positive(fields[3] if len(fields) > 3 else "", "the sessions", line, "1")
 
-    depends, zone, labels = [], [], {}
+    depends, zone, criteria, labels = [], [], [], {}
     seen = set()
     for field in fields[4:]:
         if not field:
@@ -158,20 +164,21 @@ def parse_row(fields, line, default_owner):
         seen.add(key)
         if key in _REMOVED:
             raise ItmError("%s: %s." % (where, _REMOVED[key]))
-        if key in ("depends-on", "zone"):
+        if key in HEADING_OPTIONS:
             headings = [h.strip() for h in value.split("|")]
             if not headings or any(not _HEADING.match(h) for h in headings):
                 raise ItmError("%s: %s takes headings separated by |, without #, | or backticks: %r"
                                % (where, key, value))
-            (depends if key == "depends-on" else zone).extend(headings)
+            {"depends-on": depends, "zone": zone, "criteria": criteria}[key].extend(headings)
         elif key.startswith("label-") and key[len("label-"):] in LABEL_ROLES:
             if not _LABEL.match(value):
                 raise ItmError("%s: invalid label name for %s: %r" % (where, key, value))
             labels[key[len("label-"):]] = value
         else:
-            raise ItmError("%s: unknown option %s. The options are depends-on, zone and label-<role> "
+            raise ItmError("%s: unknown option %s. The options are depends-on, zone, criteria and label-<role> "
                            "(%s)." % (where, key, ", ".join(LABEL_ROLES)))
-    settings = RepoSettings(owner, found.group("repo"), approvers, mode, sessions, depends, zone, labels, line)
+    settings = RepoSettings(owner, found.group("repo"), approvers, mode, sessions, depends, zone, labels, line,
+                            criteria)
     names = [settings.label(role).lower() for role in LABEL_ROLES]
     if len(set(names)) != len(names):
         raise ItmError("%s: two roles share the same label name." % where)

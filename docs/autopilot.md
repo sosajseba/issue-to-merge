@@ -34,7 +34,7 @@ a repo you did not put in `catalog/autopilot.tsv`.
 
    | Option | What it does |
    | --- | --- |
-   | `depends-on=<heading>\|...`, `zone=<heading>\|...` | Other headings read as `## Depends on` and `## Zone` (for issues written in another language) |
+   | `depends-on=<heading>\|...`, `zone=<heading>\|...`, `criteria=<heading>\|...` | Other headings read as `## Depends on`, `## Zone` and `## Acceptance criteria` (for issues written in another language) |
    | `label-<role>=<name>` | The name of a label of the repo. The roles are `manual`, `on-hold`, `in-progress`, `needs-person` and `revert` |
 
    Lines that start with `#` are comments. A malformed row stops the
@@ -97,8 +97,8 @@ a session that reverts it; its pull request carries a `## Retro` section: why
 the reverted change got through and the control that would have stopped it.
 
 `itm issue`, in a repo of the autopilot, refuses an issue it would take that
-has no `## Acceptance criteria` with at least one line (or it carries
-`manual`), and from an autopilot session an issue always carries `manual`:
+has no `## Acceptance criteria` (or a heading of the row's `criteria=`) with
+at least one line (or it carries `manual`), and from an autopilot session an issue always carries `manual`:
 the autopilot does not feed itself.
 
 ## Modes

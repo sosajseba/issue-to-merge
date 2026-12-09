@@ -34,7 +34,7 @@ repo que no pusiste en `catalog/autopilot.tsv`.
 
    | Opción | Qué hace |
    | --- | --- |
-   | `depends-on=<título>\|...`, `zone=<título>\|...` | Otros títulos que se leen como `## Depends on` y `## Zone` (para issues escritos en otro idioma) |
+   | `depends-on=<título>\|...`, `zone=<título>\|...`, `criteria=<título>\|...` | Otros títulos que se leen como `## Depends on`, `## Zone` y `## Acceptance criteria` (para issues escritos en otro idioma) |
    | `label-<rol>=<nombre>` | El nombre de una etiqueta del repo. Los roles son `manual`, `on-hold`, `in-progress`, `needs-person` y `revert` |
 
    Las líneas que empiezan con `#` son comentarios. Una fila mal formada frena
@@ -99,7 +99,8 @@ aprobador, lanza una sesión que lo revierte; su pull request lleva una sección
 frenado.
 
 `itm issue`, en un repo del autopiloto, frena un issue que tomaría y no tiene
-`## Acceptance criteria` con al menos un renglón (o lleva `manual`), y desde
+`## Acceptance criteria` (o un título del `criteria=` de su fila) con al menos
+un renglón (o lleva `manual`), y desde
 una sesión del autopiloto un issue siempre lleva `manual`: el autopiloto no se
 alimenta solo.
 
