@@ -30,7 +30,10 @@ my-app	dev.sh	APP_URL	psql
   cualquier otro de forma directa. Corre con la copia del repo como carpeta
   actual, con un tiempo límite por llamada.
 - **variable de la URL**: la variable de `--env` que tiene la dirección de
-  la app, para los comandos que la abren en un navegador; `-` si no hay.
+  la app, para los comandos que la abren en un navegador; `-` si no hay. Un
+  repo que sirve más de un frente (una app y una consola de administración,
+  cada una en su puerto) pone sus variables separadas por comas, primero la
+  de siempre: `APP_URL,CONSOLE_URL`. Un nombre vacío o repetido se niega.
 - **entrada de la siembra**: qué hace `--seed` con el archivo, para
   `itm seed`. `psql` si se lo pasa a psql (`psql -f -`,
   `docker exec -i ... psql`): itm revisa el archivo antes (abajo). `other`
@@ -93,7 +96,13 @@ Reglas para el script:
   dependencia de un `package.json` no está en `node_modules` o tiene otra
   versión que la de `package-lock.json` (en la copia y en sus carpetas que
   tengan los dos archivos). Si está a medias, o es de otro, frena sin
-  tocarla.
+  tocarla. Con varias apps declaradas, `--app <VARIABLE>` elige cuál se
+  captura (`itm verify my-app@3 /settings --app CONSOLE_URL`), y sin él la
+  primera; una variable que no está en la fila frena antes de levantar nada.
+  Una dirección entera se acepta si es de una de las apps de la fila
+  (esquema, host y puerto), y se captura como esa app. Las URLs de las apps
+  se muestran; cualquier otro valor de `--env` sigue oculto. `--up`,
+  `--down` y `--status` son por instancia, no por app.
 - `itm seed <repo>@<n> <archivo>`: corre `--seed` con el archivo en la
   entrada estándar, contra la instancia de la copia. Con la entrada `psql`,
   antes lee el archivo como psql y lo rechaza entero, con la línea, si trae

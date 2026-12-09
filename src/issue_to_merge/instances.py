@@ -7,7 +7,9 @@ The contract (docs/instances.md):
 
   catalog/instances.tsv declares the repo: three columns separated by TAB,
   repo, script (a path inside the repo) and the variable of the URL of its
-  app ("-" if it has none), and an optional fourth, the seed input: "psql"
+  app ("-" if it has none; several apps, such as an app and a console, go
+  separated by commas, APP,CONSOLE, the first one the default), and an
+  optional fourth, the seed input: "psql"
   (--seed hands the file to psql, and itm seed checks it first) or "other"
   (the script reads it some other way and checks it itself). Without it,
   itm seed refuses. A repo that is not there has no instances.
@@ -92,8 +94,16 @@ def number(text):
 # --- the declaration --------------------------------------------------------
 
 class Declaration:
-    def __init__(self, repo, script, url_variable, seed_input=None):
-        self.repo, self.script, self.url_variable = repo, script, url_variable
+    def __init__(self, repo, script, url_variables, seed_input=None):
+        """url_variables: the variables of the URLs of its apps, the default
+        one first (a single name is taken as a list of one); empty or None if
+        it has none."""
+        if isinstance(url_variables, str):
+            url_variables = [url_variables]
+        self.repo, self.script = repo, script
+        self.url_variables = tuple(url_variables or ())
+        # The default app (the first one), or None.
+        self.url_variable = self.url_variables[0] if self.url_variables else None
         # SEED_PSQL, SEED_OTHER or None (not declared: itm seed refuses).
         self.seed_input = seed_input
 
@@ -109,8 +119,9 @@ def load(root):
     """{repo: Declaration} from catalog/instances.tsv. Without the file, none.
     Fails closed (ItmError): a row without its three columns (or with more
     than four), a repo that is not a name, a script that is not a relative
-    path inside the repo, a URL variable that is not a name, a seed input
-    that is not psql or other, or a repeated repo."""
+    path inside the repo, a URL variable that is not a name (in a list
+    separated by commas: an empty or a repeated one too), a seed input that
+    is not psql or other, or a repeated repo."""
     path = Path(root) / DECLARATIONS
     if not path.exists():
         return {}
@@ -134,13 +145,18 @@ def load(root):
             raise ItmError("%s: %r is not a repo name" % (where, repo))
         if not _valid_script(script):
             raise ItmError("%s: %r is not a relative path inside the repo (forward slashes, no ..)" % (where, script))
-        if url_variable != "-" and not url_variable.isidentifier():
-            raise ItmError("%s: %r is not a variable name (- if there is none)" % (where, url_variable))
+        url_variables = [] if url_variable == "-" else [v.strip() for v in url_variable.split(",")]
+        for variable in url_variables:
+            if not variable.isidentifier():
+                raise ItmError("%s: %r is not a variable name (- if there is none; several, separated by commas)"
+                               % (where, variable))
+        if len(set(url_variables)) != len(url_variables):
+            raise ItmError("%s: a URL variable is repeated in %r" % (where, url_variable))
         if seed_input is not None and seed_input not in SEED_INPUTS:
             raise ItmError("%s: the seed input is psql or other, not %r" % (where, seed_input))
         if repo in table:
             raise ItmError("%s: %r is already declared above" % (where, repo))
-        table[repo] = Declaration(repo, script, None if url_variable == "-" else url_variable, seed_input)
+        table[repo] = Declaration(repo, script, url_variables, seed_input)
     return table
 
 
