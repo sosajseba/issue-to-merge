@@ -18,12 +18,24 @@ last fetch saw it (--force-with-lease): if someone pushed to it since, it
 stays.
 
 A merged branch in use in a worktree per issue (repos/.wt/) is deleted only
-if the worktree is clean (no changes, no untracked files and no ignored
-ones, which would be lost) and no mutate or instance lock is held on it:
-first the worktree is removed, then its instance of the local environment if
-it has one (instances.py, from the clone), and only then the local and
-remote branches. If the worktree is dirty or cannot
-be removed, nothing is touched.
+if the worktree has nothing that would be lost and no mutate or instance
+lock is held on it: first the worktree is removed, then its instance of the
+local environment if it has one (instances.py, from the clone), and only
+then the local and remote branches. If the worktree has something to lose
+or cannot be removed, nothing is touched.
+
+What would be lost (git worktree remove deletes ignored files without
+asking):
+  - uncommitted changes and untracked files keep the worktree;
+  - an ignored local configuration file (the names itm branch copies from
+    the clone: .env, .env.*, *.env, *.local; repos.LOCAL_FILES) keeps it
+    unless the clone has the same file at the same path, byte for byte: a
+    copy made by itm branch and left unchanged is not lost;
+  - any other ignored file (node_modules/, build output, an instance's
+    state such as .dev/) is regenerable and does not keep it. Inside an
+    ignored folder, configuration files are looked for too (node_modules/
+    is not searched: what a package ships is not local configuration).
+If the ignored files cannot be listed or read, the worktree is kept.
 
 A branch left only on the remote, with no local copy, is deleted if GitHub
 says that a pull request of that branch was merged with that same tip
@@ -36,10 +48,14 @@ person collaborates, the branches may be other people's. There only the local
 copies go, and clean_merged_remote touches nothing. If the owner of the remote
 is not known (it is not GitHub), nothing is deleted there either.
 """
+import filecmp
+import os
+from pathlib import Path
+
 from . import github, instances, locks
 from . import gitutil as git
 from .base import ItmError, info
-from .repos import branch_is_allowed_work, same_path, tracked_changes, worktree_of, worktrees
+from .repos import LOCAL_FILES, branch_is_allowed_work, same_path, tracked_changes, worktree_of, worktrees
 
 
 def _candidates(repo):
@@ -167,16 +183,19 @@ def clean_merged(root, repo, cfg, main, allow_switch=False, only_worktrees=False
 
 
 def remove_worktree(root, repo, path):
-    """Remove the worktree of a merged branch if it is clean and nobody is
-    using it (a mutate lock held). True if it was removed; otherwise nothing
+    """Remove the worktree of a merged branch if it has nothing to lose
+    (module docstring) and nobody is using it (a mutate or instance lock
+    held). True if it was removed; otherwise nothing
     is touched."""
     found = worktree_of(root, path)
     if found and locks.held(root, "%s@%s" % found, "mutate") is not None:
         return False
-    # --ignored: git worktree remove deletes ignored files (.env, local
-    # settings) without asking; a worktree that has any is kept.
-    state = git.run(["-C", path, "status", "--porcelain", "--ignored"])
+    state = git.run(["-C", path, "status", "--porcelain"])
     if state.returncode != 0 or state.stdout.strip():
+        return False
+    # git worktree remove deletes ignored files without asking: only copies
+    # of the clone's configuration and regenerable content may go.
+    if not ignored_files_are_disposable(repo, path):
         return False
     if found and locks.held(root, "%s@%s" % found, instances.PREPARING_LOCK) is not None:
         return False
@@ -186,6 +205,61 @@ def remove_worktree(root, repo, path):
     if found:
         _remove_instance(root, repo, "%s@%s" % found)
     return True
+
+
+# Folders whose content is installed, never local configuration: not searched.
+INSTALLED_DIRS = ("node_modules",)
+
+
+def ignored_files_are_disposable(repo, path):
+    """True if every ignored file of the worktree can be deleted without
+    losing anything (module docstring): each local configuration file is a
+    regular file equal to the clone's at the same path, and the rest is
+    regenerable. False if one would be lost, or if they cannot be listed or
+    read (fails closed)."""
+    listing = git.run(["-C", path, "-c", "core.quotePath=false", "ls-files", "-z", "--others", "--ignored",
+                       "--exclude-standard", "--directory"])
+    if listing.returncode != 0:
+        return False
+    try:
+        for rel in (entry for entry in listing.stdout.split("\0") if entry):
+            for config in _local_config_files(Path(path), rel.rstrip("/"), rel.endswith("/")):
+                if not _same_as_clone(Path(repo), Path(path), config):
+                    return False
+    except OSError:
+        return False
+    return True
+
+
+def _local_config_files(path, rel, is_dir):
+    """The local configuration files (relative paths, with /) of an ignored
+    entry: the entry itself, or those inside an ignored folder, without
+    following links or entering installed folders."""
+    if not is_dir:
+        return [rel] if LOCAL_FILES.search(rel) else []
+    if rel.split("/")[-1] in INSTALLED_DIRS:
+        return []
+    found = []
+
+    def fail(error):
+        raise error
+
+    for folder, dirs, files in os.walk(str(path / rel), onerror=fail):
+        dirs[:] = [d for d in dirs if d not in INSTALLED_DIRS]
+        base = Path(folder).relative_to(path).as_posix()
+        names = files + [d for d in dirs if os.path.islink(os.path.join(folder, d))]
+        found.extend(base + "/" + name for name in names if LOCAL_FILES.search(base + "/" + name))
+    return found
+
+
+def _same_as_clone(repo, path, rel):
+    """True if the worktree's file is a regular file, not a link, and the
+    clone has a regular file at the same path with the same bytes."""
+    mine, theirs = path / rel, repo / rel
+    for candidate in (mine, theirs):
+        if candidate.is_symlink() or not candidate.is_file():
+            return False
+    return filecmp.cmp(str(mine), str(theirs), shallow=False)
 
 
 def _remove_instance(root, repo, copy):

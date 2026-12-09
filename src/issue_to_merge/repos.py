@@ -50,6 +50,12 @@ WORK_FOLDER = "work-folder"
 WORK_FOLDER_WT_NAME_RE = re.compile(r"^work-folder@(?P<slug>[A-Za-z0-9][A-Za-z0-9._-]*)$")
 WORK_FOLDER_WT_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
+# The local files a worktree needs from the clone: the ones git ignores that
+# set up the environment (dev.env, .env, .env.local, config.local). itm branch
+# copies them into a new worktree, and the cleanup keeps a merged worktree
+# whose copy differs from the clone's.
+LOCAL_FILES = re.compile(r"(^|/)(\.env(\.[^/]+)?|[^/]+\.env|[^/]+\.local)$")
+
 
 def repos_dir(root):
     return Path(root) / REPOS

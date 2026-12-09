@@ -59,6 +59,11 @@ Reglas para el script:
   donde los guardan los servicios compartidos (el servidor de base, el
   almacén de buckets, una carpeta compartida), así el worktree queda limpio
   y se puede quitar después del merge.
+  Lo que el script sí guarda en el worktree, ignorado por git (una carpeta
+  de estado como `.dev/`), se toma como regenerable: no retiene un
+  worktree ya mergeado, y se borra con él. Un archivo de configuración
+  local (`.env`, `.env.*`, `*.env`, `*.local`) sí lo retiene, salvo que sea
+  igual, byte a byte, al del clon (la copia que hace `itm branch --worktree`).
 - Nunca toca el entorno de siempre desde una llamada con `N` del 1 al 9.
 - `--env` imprime valores que pueden ser secretos (una URL con clave): itm
   los lee dentro de su proceso, nunca los imprime ni los pasa en una línea

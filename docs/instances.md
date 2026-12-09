@@ -57,6 +57,11 @@ Rules for the script:
 - Keep nothing in the worktree: itm keeps the number. Data goes where the
   shared services keep it (the database server, the bucket store, a shared
   folder), so the worktree stays clean and can be removed after the merge.
+  What the script does keep in the worktree, ignored by git (a state folder
+  such as `.dev/`), is taken as regenerable: it does not keep a merged
+  worktree, and it is deleted with it. A local configuration file (`.env`,
+  `.env.*`, `*.env`, `*.local`) does keep it, unless it is the same, byte
+  for byte, as the clone's (the copy `itm branch --worktree` makes).
 - Never touch the default environment from a call with `N` between 1 and 9.
 - `--env` prints values that may be secrets (a URL with a password): itm
   reads them inside its process and never prints them, nor passes them on a
