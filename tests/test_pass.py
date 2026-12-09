@@ -787,6 +787,84 @@ class TmuxKeptWindowTest(KeptWindowCases, PassCase):
         return patcher.stop
 
 
+class ReadyTemplatePassTest(PassCase):
+    """ITM_AUTOPILOT_COMMAND_READY that fails (the terminal application is
+    closed): like a pause, without spending anything. Nothing is launched,
+    labeled or resumed, and status and doctor say why and since when."""
+    launcher = "command"
+
+    def setUp(self):
+        super().setUp()
+        ready = [sys.executable, str(self.tmp / "terminal.py"), "ready", str(self.tmp / "terminal-state")]
+        text, self.state = command_launcher(self.tmp, {"READY": ready})
+        with open(str(self.root / "itm.env"), "a", encoding="utf-8") as handle:
+            handle.write("\n" + text + "ITM_AUTOPILOT_COMMAND_READY_KEY=result.runtime.reachable\n")
+
+    def closed(self):
+        (self.state / "unreachable").touch()
+
+    def opened(self):
+        (self.state / "unreachable").unlink()
+
+    def test_a_pass_with_candidates_launches_and_labels_nothing_and_says_why(self):
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.closed()
+        self.assertEqual(self.run_pass(), 0)
+        self.assertEqual([c[0] for c in calls(self.state)], ["ready"], "only the ready template ran")
+        self.assertEqual(self.labels(7), [])
+        self.assertEqual(self.writes(), [])
+        self.assertFalse(rounds.record_file(self.root, "demo@7").exists())
+        last = json.loads(rounds.last_pass_file(self.root).read_text(encoding="utf-8"))
+        self.assertIn("the terminal application is not ready since", last["blocked"])
+        self.assertIn("answered false at result.runtime.reachable", last["blocked"])
+        since = rounds.not_ready_since(self.root)["since"]
+        text, attention = rounds.doctor_line(self.root)
+        self.assertTrue(attention)
+        self.assertIn("it neither launches nor resumes: the terminal application is not ready since", text)
+        code, out, err = self.itm("doctor")
+        self.assertIn("it neither launches nor resumes", out)
+        code, out, err = self.itm("autopilot", "status")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Nothing would launch or be resumed: the terminal application is not ready since", out)
+        # A second pass keeps the first since.
+        self.run_pass()
+        self.assertEqual(rounds.not_ready_since(self.root)["since"], since)
+        self.opened()
+        self.run_pass()
+        self.started(7)
+        self.assertEqual(self.labels(7), ["in-progress"])
+        self.assertIsNone(rounds.not_ready_since(self.root))
+        self.assertNotIn("not ready", rounds.doctor_line(self.root)[0])
+
+    def test_a_session_that_died_while_closed_is_resumed_when_it_is_back(self):
+        self.issue(7)
+        self.agent_does(7, "die", "work")
+        self.run_pass()
+        self.started(7)
+        self.dead(7)
+        self.closed()
+        self.run_pass()
+        self.run_pass()
+        self.assertFalse((self.out / "7.started-1").exists(), "not resumed while the application is closed")
+        self.assertIsNone(self.record(7)["resumed"], "its one resume is not spent")
+        self.assertEqual(self.labels(7), ["in-progress"])
+        self.assertEqual(self.comments, [])
+        self.assertEqual(self.history(), [])
+        self.opened()
+        self.run_pass()
+        self.assertIn("--resume", self.started(7, 1)["argv"])
+        self.assertEqual(self.labels(7), ["in-progress"])
+
+    def test_a_dry_run_runs_it_and_writes_nothing(self):
+        self.issue(7)
+        self.closed()
+        self.run_pass(dry_run=True)
+        self.assertEqual([c[0] for c in calls(self.state)], ["ready"])
+        self.assertFalse(rounds.not_ready_file(self.root).exists())
+        self.assertFalse(rounds.last_pass_file(self.root).exists())
+
+
 class ResumeTest(PassCase):
     def test_resumed_once_then_needs_person(self):
         self.issue(7)

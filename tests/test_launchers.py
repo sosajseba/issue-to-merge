@@ -51,8 +51,9 @@ ODD = ["plain", 'with "double" quotes', "with 'single' quotes", "with  spaces", 
 # The fake terminal application of the command launcher: `open <state>
 # <title> <folder> <argv...>` starts the command apart and answers JSON with
 # the handle of its window (a file in <state>); `alive`, `close` and `read`
-# take the handle. Every call is written down as it arrived. A file
-# fail-<action> in <state> makes that action exit with 3.
+# take the handle; `ready` answers JSON with whether its runtime is reachable
+# (not while a file unreachable is in <state>). Every call is written down as
+# it arrived. A file fail-<action> in <state> makes that action exit with 3.
 FAKE_TERMINAL = r"""
 import json, os, subprocess, sys
 action, state = sys.argv[1], sys.argv[2]
@@ -76,6 +77,9 @@ elif action == "alive":
     sys.exit(0 if os.path.exists(os.path.join(state, rest[0])) else 1)
 elif action == "close":
     os.remove(os.path.join(state, rest[0]))
+elif action == "ready":
+    reachable = not os.path.exists(os.path.join(state, "unreachable"))
+    print(json.dumps({"ok": True, "result": {"runtime": {"reachable": reachable}}}))
 elif action == "read":
     # Its bytes as they are, with the line ends of this system.
     with open(os.path.join(state, "screen"), "rb") as handle:
@@ -429,6 +433,66 @@ class CommandTemplatesTest(unittest.TestCase):
         filled = launchers._fill(["term", "--title", "itm {title}", "--run", "{command}", "{argv}"],
                                  {"title": "demo@7", "command": line, "argv": argv})
         self.assertEqual(filled, ["term", "--title", "itm demo@7", "--run", line] + argv)
+
+
+class ReadyTemplateTest(unittest.TestCase):
+    """ITM_AUTOPILOT_COMMAND_READY: whether the terminal application can open
+    windows now. Only the command launcher has it, and it is optional."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="itm-ready-"))
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+        self.state = self.tmp / "terminal-state"
+        self.ready = [sys.executable, str(self.tmp / "terminal.py"), "ready", str(self.state)]
+
+    def configure(self, ready, key=None):
+        text, _ = command_launcher(self.tmp, {"READY": ready})
+        write(self.tmp / "itm.env", text + ("ITM_AUTOPILOT_COMMAND_READY_KEY=%s\n" % key if key else ""))
+
+    def test_without_the_template_it_is_always_ready(self):
+        self.configure(None)
+        self.assertIsNone(launchers.not_ready(self.tmp))
+        self.assertNotIn("ready", launchers.templates(self.tmp))
+        self.assertEqual(calls(self.state), [])
+
+    def test_another_launcher_never_runs_it(self):
+        self.configure(self.ready)
+        (self.state / "fail-ready").touch()
+        self.assertIsNone(launchers.not_ready(self.tmp, "headless"))
+        self.assertEqual(calls(self.state), [])
+
+    def test_its_exit_code(self):
+        self.configure(self.ready)
+        self.assertIsNone(launchers.not_ready(self.tmp))
+        self.assertEqual(calls(self.state), [["ready"]])
+        (self.state / "fail-ready").touch()
+        reason = launchers.not_ready(self.tmp)
+        self.assertIn("ITM_AUTOPILOT_COMMAND_READY exited with 3", reason)
+        self.assertIn("the fake terminal refuses to ready", reason)
+
+    def test_a_key_of_its_json_answer(self):
+        self.configure(self.ready, "result.runtime.reachable")
+        self.assertIsNone(launchers.not_ready(self.tmp))
+        (self.state / "unreachable").touch()
+        self.assertIn("answered false at result.runtime.reachable", launchers.not_ready(self.tmp))
+        self.configure(self.ready, "result.runtime.missing")
+        (self.state / "unreachable").unlink()
+        self.assertIn("answered null at result.runtime.missing", launchers.not_ready(self.tmp))
+        self.configure([sys.executable, "-c", "print('ok')"], "result.runtime.reachable")
+        self.assertIn("did not answer JSON", launchers.not_ready(self.tmp))
+
+    def test_one_that_cannot_run_or_does_not_answer_in_time(self):
+        self.configure([str(self.tmp / "no-such-program")])
+        self.assertIn("ITM_AUTOPILOT_COMMAND_READY", launchers.not_ready(self.tmp))
+        self.configure([sys.executable, "-c", "import time; time.sleep(5)"])
+        with mock.patch.object(launchers, "READY_TIMEOUT", 1):
+            self.assertIn("did not answer in 1 s", launchers.not_ready(self.tmp))
+
+    def test_one_not_understood_fails_closed(self):
+        self.configure(["x", "{handle}"])
+        self.assertIn("ITM_AUTOPILOT_COMMAND_READY uses {handle}", launchers.not_ready(self.tmp))
+        with self.assertRaises(ItmError):
+            launchers.choose(self.tmp)
 
 
 class FingerprintTest(unittest.TestCase):

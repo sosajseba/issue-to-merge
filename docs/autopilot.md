@@ -154,12 +154,14 @@ through a shell, from the work folder, with up to 60 seconds to answer.
 | `ITM_AUTOPILOT_COMMAND_CLOSE` | yes | Closes the window | 0: closed; anything else: a warning (a window kept for the person is tried again by the next pass) |
 | `ITM_AUTOPILOT_COMMAND_READ` | no | Writes the text on the screen of the window to its output | 0: read; anything else: not read |
 | `ITM_AUTOPILOT_COMMAND_HANDLE` | no | Where the handle is in the JSON that the open template answers: keys separated by dots (`result.terminal.handle`) | |
+| `ITM_AUTOPILOT_COMMAND_READY` | no | Says whether the application can open windows now (it is open), with up to 20 seconds to answer | 0: ready; anything else, or no answer in time: not ready |
+| `ITM_AUTOPILOT_COMMAND_READY_KEY` | no | For an application that exits with 0 and says inside its JSON answer whether it is ready: where, with keys separated by dots (`result.runtime.reachable`); the value there must be `true` | |
 
 The placeholders, inside any argument:
 
 | Placeholder | In | What it becomes |
 | --- | --- | --- |
-| `{title}` | all | The session, `<repo>@<n>` |
+| `{title}` | all but ready | The session, `<repo>@<n>` |
 | `{folder}` | all | The work folder |
 | `{command}` | open | The wrapper as one line: with POSIX shell quoting, or on Windows with the quoting of a program's arguments (`subprocess.list2cmdline`), which does not protect `& \| ^ %` from `cmd.exe`: there, prefer `{argv}` |
 | `{argv}` | open | The wrapper as separate arguments; it must be a whole argument |
@@ -195,6 +197,17 @@ With the read template, `itm autopilot status` shows the sessions that run
 and what their screen says: `waits for a permission`, `working`, or `its
 turn ended: it waits for the person`.
 
+The ready template is for an application that is not always open. Each pass
+runs it once, first; while it fails, the pass is like a pause: it launches
+nothing and resumes nothing, the sessions that run are still watched, no
+issue gets `needs-person`, and a session that died (closing the application
+usually ends all of them) keeps its one resume for the first pass that finds
+the application ready again, within `ITM_AUTOPILOT_HOURS`. The pass, `itm
+autopilot status` and the autopilot line of `itm doctor` say why and since
+when. Without the template, an application that is closed makes each launch
+fail, and its issue becomes `needs-person`. The only placeholder it takes is
+`{folder}`.
+
 An example for an application whose command line opens a tab with a
 command (the names are illustrative; use those of yours):
 
@@ -205,6 +218,8 @@ ITM_AUTOPILOT_COMMAND_HANDLE=result.tab.id
 ITM_AUTOPILOT_COMMAND_ALIVE=["term-cli", "tab", "show", "--tab", "{handle}"]
 ITM_AUTOPILOT_COMMAND_CLOSE=["term-cli", "tab", "close", "--tab", "{handle}"]
 ITM_AUTOPILOT_COMMAND_READ=["term-cli", "tab", "read", "--tab", "{handle}", "--screen"]
+ITM_AUTOPILOT_COMMAND_READY=["term-cli", "status", "--json"]
+ITM_AUTOPILOT_COMMAND_READY_KEY=result.runtime.reachable
 ```
 
 ## Schedulers
@@ -237,8 +252,9 @@ Two passes never overlap: a pass takes the lock of the autopilot or ends.
 - It pauses by itself when two sessions in a row die in under two minutes
   (something is broken: the agent, its login), and it does not launch with the
   daily cap reached, with the work folder off its default branch, not clean
-  or with commits that are not pushed, or with the budget of the agent
-  reached. A session that passes `ITM_AUTOPILOT_HOURS` is cut and its
+  or with commits that are not pushed, with the budget of the agent
+  reached, or with the ready template of the command launcher failing (nor
+  does it resume then). A session that passes `ITM_AUTOPILOT_HOURS` is cut and its
   issue becomes `needs-person`.
 - A session that ends as `needs-person` with its process alive (it ran
   `finish --needs-person`, the merge it claimed is not one, or it ended its

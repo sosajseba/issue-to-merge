@@ -156,12 +156,14 @@ contestar.
 | `ITM_AUTOPILOT_COMMAND_CLOSE` | sí | Cierra la ventana | 0: cerró; otro: un aviso (la de una ventana que quedó para la persona se reintenta en la pasada siguiente) |
 | `ITM_AUTOPILOT_COMMAND_READ` | no | Escribe en su salida el texto de la pantalla de la ventana | 0: la leyó; otro: no |
 | `ITM_AUTOPILOT_COMMAND_HANDLE` | no | Dónde está el handle en el JSON que contesta la plantilla de abrir: claves separadas por puntos (`result.terminal.handle`) | |
+| `ITM_AUTOPILOT_COMMAND_READY` | no | Dice si la aplicación puede abrir ventanas ahora (está abierta), con hasta 20 segundos para contestar | 0: lista; otro, o sin respuesta a tiempo: no está lista |
+| `ITM_AUTOPILOT_COMMAND_READY_KEY` | no | Para una aplicación que sale con 0 y dice dentro de su respuesta JSON si está lista: dónde, con claves separadas por puntos (`result.runtime.reachable`); el valor ahí tiene que ser `true` | |
 
 Los marcadores, dentro de cualquier argumento:
 
 | Marcador | En | Qué pasa a ser |
 | --- | --- | --- |
-| `{title}` | todas | La sesión, `<repo>@<n>` |
+| `{title}` | todas menos lista | La sesión, `<repo>@<n>` |
 | `{folder}` | todas | La carpeta de trabajo |
 | `{command}` | abrir | El envoltorio en una línea: con las comillas del shell POSIX, o en Windows con las de los argumentos de un programa (`subprocess.list2cmdline`), que no protegen `& \| ^ %` de `cmd.exe`: ahí, mejor `{argv}` |
 | `{argv}` | abrir | El envoltorio en argumentos separados; tiene que ser un argumento entero |
@@ -198,6 +200,17 @@ corren y lo que dice su pantalla: `waits for a permission` (espera un
 permiso), `working` (trabajando) o `its turn ended: it waits for the person`
 (terminó su turno: espera a la persona).
 
+La plantilla de lista es para una aplicación que no está siempre abierta. Cada
+pasada la corre una vez, primero; mientras falla, la pasada es como una pausa:
+no lanza ni retoma nada, las sesiones que corren se siguen mirando, ningún
+issue queda `needs-person`, y una sesión que murió (cerrar la aplicación suele
+terminarlas todas) guarda su única retoma para la primera pasada que encuentra
+la aplicación lista otra vez, dentro de `ITM_AUTOPILOT_HOURS`. La pasada,
+`itm autopilot status` y la línea del autopiloto de `itm doctor` dicen por qué
+y desde cuándo. Sin la plantilla, una aplicación cerrada hace fallar cada
+lanzamiento, y su issue queda `needs-person`. El único marcador que toma es
+`{folder}`.
+
 Un ejemplo para una aplicación cuya línea de comandos abre una pestaña con un
 comando (los nombres son ilustrativos; usá los de la tuya):
 
@@ -208,6 +221,8 @@ ITM_AUTOPILOT_COMMAND_HANDLE=result.tab.id
 ITM_AUTOPILOT_COMMAND_ALIVE=["term-cli", "tab", "show", "--tab", "{handle}"]
 ITM_AUTOPILOT_COMMAND_CLOSE=["term-cli", "tab", "close", "--tab", "{handle}"]
 ITM_AUTOPILOT_COMMAND_READ=["term-cli", "tab", "read", "--tab", "{handle}", "--screen"]
+ITM_AUTOPILOT_COMMAND_READY=["term-cli", "status", "--json"]
+ITM_AUTOPILOT_COMMAND_READY_KEY=result.runtime.reachable
 ```
 
 ## Programadores
@@ -240,7 +255,9 @@ Dos pasadas nunca se superponen: una toma el candado del autopiloto o termina.
 - Se pausa solo cuando dos sesiones seguidas mueren en menos de dos minutos
   (algo está roto: el agente, su login), y no lanza con el tope diario
   alcanzado, con la carpeta de trabajo fuera de su rama por defecto, sucia o
-  con commits sin pushear, o con el presupuesto del agente agotado. Una sesión que pasa `ITM_AUTOPILOT_HOURS` se corta y su issue queda
+  con commits sin pushear, con el presupuesto del agente agotado, o con la
+  plantilla de lista del lanzador por comandos fallando (y entonces tampoco
+  retoma). Una sesión que pasa `ITM_AUTOPILOT_HOURS` se corta y su issue queda
   `needs-person`.
 - Una sesión que termina como `needs-person` con su proceso vivo (corrió
   `finish --needs-person`, el merge que dijo no es tal, o terminó su turno y
