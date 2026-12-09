@@ -15,7 +15,10 @@ is not on origin: the sessions read their rules and controls from there.
 
 The sessions that run come first. With the command launcher and its read
 template (ITM_AUTOPILOT_COMMAND_READ), each one also says what its screen
-shows it waits for: a permission, the person, or nothing (working).
+shows it waits for: a permission, the person, or nothing (working). With its
+ready template (ITM_AUTOPILOT_COMMAND_READY), it is run once: if it fails,
+nothing would launch or be resumed, and it says why and since when (since
+the first pass that found it so).
 
 The configuration, one row per repo in catalog/autopilot.tsv, fields
 separated by TAB:
@@ -146,10 +149,18 @@ def execute(args):
             blocked.append(reason)
     info("")
     # Imported here: rounds imports this module.
-    from .rounds import work_folder_not_clean
+    from .rounds import not_ready_since, not_ready_text, work_folder_not_clean
     folder = work_folder_not_clean(root)
+    terminal = launchers.not_ready(root)
+    if terminal:
+        # Since when, if a pass already found it so.
+        state = not_ready_since(root) or {}
+        state["reason"] = terminal
+        terminal = not_ready_text(state)
     if folder:
         info("Nothing would launch: %s." % folder)
+    elif terminal:
+        info("Nothing would launch or be resumed: %s." % terminal)
     elif launched:
         info("Would launch %d session%s." % (launched, "" if launched == 1 else "s"))
     else:
