@@ -14,9 +14,12 @@ the command launcher can also read its screen. There are three:
   command   Any terminal application with a command line (an IDE with
             terminal tabs, another multiplexer), defined in the configuration
             by templates: ITM_AUTOPILOT_COMMAND_OPEN, _ALIVE, _CLOSE and,
-            optionally, _READ (the screen). Each one is a JSON list of
+            optionally, _READ (the screen) and _READY (whether the
+            application can open windows now). Each one is a JSON list of
             arguments, run without a shell; a template that is missing or
-            fails makes the launch fail closed.
+            fails makes the launch fail closed. A ready template that fails
+            is not a failed launch: the pass neither launches nor resumes
+            until it succeeds again (not_ready).
 
 All three start the same thing, `itm autopilot _run <repo>@<n>`, which reads the
 agent's command (an argument list, its environment and its folder) from
@@ -54,13 +57,15 @@ NAME_RE = re.compile(r"^([A-Za-z0-9._-]+)@([0-9]+)$")
 GRACE = 30
 # The command launcher: its templates, the placeholders each one takes, how
 # long a template may run and how long the wrapper has to start.
-TEMPLATES = ("open", "alive", "close", "read")
+TEMPLATES = ("open", "alive", "close", "read", "ready")
 REQUIRED_TEMPLATES = ("open", "alive", "close")
 PLACEHOLDERS = {"open": ("title", "folder", "command", "argv"), "alive": ("title", "folder", "handle"),
-                "close": ("title", "folder", "handle"), "read": ("title", "folder", "handle")}
+                "close": ("title", "folder", "handle"), "read": ("title", "folder", "handle"),
+                "ready": ("folder",)}
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 TEMPLATE_TIMEOUT = 60
 READ_TIMEOUT = 15
+READY_TIMEOUT = 20
 START_LIMIT = 120
 # Names of variables that are not written to command.json: a credential is
 # never written to a file. The agent finds its own.
@@ -153,7 +158,9 @@ def log_path(root, name):
 
 
 TEMPLATE_VARIABLES = {"open": "ITM_AUTOPILOT_COMMAND_OPEN", "alive": "ITM_AUTOPILOT_COMMAND_ALIVE",
-                      "close": "ITM_AUTOPILOT_COMMAND_CLOSE", "read": "ITM_AUTOPILOT_COMMAND_READ"}
+                      "close": "ITM_AUTOPILOT_COMMAND_CLOSE", "read": "ITM_AUTOPILOT_COMMAND_READ",
+                      "ready": "ITM_AUTOPILOT_COMMAND_READY"}
+READY_KEY = "ITM_AUTOPILOT_COMMAND_READY_KEY"
 
 
 def template_variable(which):
@@ -217,6 +224,47 @@ def templates(root):
                                % (variable, word))
         found[which] = words
     return found
+
+
+def not_ready(root, launcher=None):
+    """Why the terminal application of the command launcher cannot open
+    windows now, or None: with another launcher, or without the ready
+    template, always None. The template must exit with 0 within
+    READY_TIMEOUT seconds and, with ITM_AUTOPILOT_COMMAND_READY_KEY (keys
+    separated by dots), answer JSON whose value there is true: some
+    applications answer 0 and say inside whether they can. A template that
+    is not understood is a reason too: it fails closed."""
+    root = Path(root)
+    cfg = config.load(root)
+    launcher = launcher or cfg.get("ITM_AUTOPILOT_LAUNCHER", "").strip().lower()
+    if launcher != "command":
+        return None
+    try:
+        found = templates(root)
+    except ItmError as error:
+        return str(error)
+    if "ready" not in found:
+        return None
+    probe = {"title": "", "folder": str(root), "templates": found}
+    variable = template_variable("ready")
+    try:
+        completed = _run_template(probe, "ready", timeout=READY_TIMEOUT)
+    except ItmError as error:
+        return str(error)
+    if completed.returncode != 0:
+        return "%s exited with %d: %s" % (variable, completed.returncode, _said(completed))
+    path = cfg.get(READY_KEY).strip()
+    if not path:
+        return None
+    try:
+        value = json.loads(completed.stdout.decode("utf-8", "replace"))
+    except ValueError:
+        return "%s is %s and %s did not answer JSON" % (READY_KEY, path, variable)
+    for key in path.split("."):
+        value = value.get(key) if isinstance(value, dict) else None
+    if value is not True:
+        return "%s answered %s at %s, not true" % (variable, json.dumps(value)[:100], path)
+    return None
 
 
 def _fill(words, values):

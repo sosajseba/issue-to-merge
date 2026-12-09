@@ -38,6 +38,14 @@ A pass, in order, holding the lock of the autopilot (two passes never overlap):
    it is a git repository: the sessions read the rules and controls from
    there; nor does it resume a session then), without a launcher, or with the usage budget of the agent
    reached (ITM_AUTOPILOT_WEEKLY_CAP of Claude Code, read just before).
+   With the command launcher and its ready template
+   (ITM_AUTOPILOT_COMMAND_READY), checked once at the start of each pass,
+   a template that fails (the terminal application is closed) is like a
+   pause: nothing is launched or resumed, nothing gets needs-person, the
+   sessions that run are still watched, and a session that died keeps its
+   one resume for the first pass that finds the application ready again.
+   Since when is kept in not-ready, for `itm autopilot status` and
+   `itm doctor`.
 4. It launches the candidates of each repo (`itm autopilot status`), up to
    the sessions of the repo and the free ones in total. For each one, in this
    order: the session is recorded, the issue gets in-progress, and the
@@ -64,7 +72,8 @@ The state is in .itm/autopilot/: sessions/<repo>-<n>/ (the record, the
 command, the output of a headless session), history.jsonl (one row per
 session closed or resumed, with its cost, the version it ran with and, when
 merged, the hours from the issue to the merge), launches.jsonl (the daily cap),
-pause, and last-pass.json (what `itm doctor` shows without the network).
+pause, not-ready (since when the terminal application cannot open windows)
+and last-pass.json (what `itm doctor` shows without the network).
 """
 import datetime
 import json
@@ -122,6 +131,28 @@ def resumed_at(root):
         return float(resumed_file(root).read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         return 0
+
+
+def not_ready_file(root):
+    return state_dir(root) / "not-ready"
+
+
+def not_ready_since(root):
+    """{"since": <seconds>, "reason": <text>} while the last pass found the
+    terminal application not ready, or None."""
+    try:
+        data = launchers._read_json(not_ready_file(root), "The state of the terminal application")
+    except ItmError:
+        return None
+    if not data or not isinstance(data.get("since"), (int, float)):
+        return None
+    return data
+
+
+def not_ready_text(state):
+    """The reason as the pass, status and doctor say it."""
+    since = " since %s" % _stamp(state["since"]) if state.get("since") else ""
+    return "the terminal application is not ready%s (%s)" % (since, state.get("reason") or "no reason")
 
 
 def last_pass_file(root):
@@ -304,6 +335,7 @@ class Pass:
         self.root, self.gh, self.current, self.adapter = Path(root), gh, current, adapter
         self.dry_run, self.launcher = dry_run, launcher
         self.launched, self.closed, self.resumed, self.running = [], [], [], {}
+        self.not_ready = None
 
     # -- the records
 
@@ -330,6 +362,27 @@ class Pass:
             "cost_usd": (cost or {}).get("cost_usd"), "tokens": (cost or {}).get("tokens"),
             "version": record.get("version"), "merged_at": record.get("merged_at"),
             "hours_to_merge": record.get("hours_to_merge")})
+
+    # -- 0. the terminal application
+
+    def check_ready(self):
+        """Run the ready template of the command launcher once and keep since
+        when it fails (not in a dry run): self.not_ready is why nothing is
+        launched or resumed, or None."""
+        reason = launchers.not_ready(self.root, self.launcher)
+        if reason is None:
+            if not self.dry_run:
+                try:
+                    not_ready_file(self.root).unlink()
+                except FileNotFoundError:
+                    pass
+            self.not_ready = None
+            return
+        state = not_ready_since(self.root) or {"since": int(now())}
+        state["reason"] = reason
+        if not self.dry_run:
+            _write_json(not_ready_file(self.root), state)
+        self.not_ready = not_ready_text(state)
 
     # -- 1. the sessions
 
@@ -499,7 +552,12 @@ class Pass:
                 if decision[0] == "running":
                     self.running[name] = record
                 elif decision[0] == "resume":
-                    if self.dry_run:
+                    if self.not_ready:
+                        # Its one resume is not spent: the first pass that
+                        # finds the application ready resumes it.
+                        info("%s is not resumed yet: %s" % (name, self.not_ready))
+                        self.running[name] = record
+                    elif self.dry_run:
                         self.resume(record, decision[1], decision[2])
                         self.running[name] = record
                     elif unreadable_denials:
@@ -559,6 +617,8 @@ class Pass:
         reason = paused(self.root)
         if reason:
             return "paused: %s" % reason
+        if self.not_ready:
+            return self.not_ready
         if len(self.running) >= self.current.sessions:
             return "%d session%s running, the cap is %d" % (
                 len(self.running), "" if len(self.running) == 1 else "s", self.current.sessions)
@@ -703,6 +763,7 @@ class Pass:
     def run(self):
         code = 0
         try:
+            self.check_ready()
             self.watch()
             for repo in self.current.repos:
                 try:
@@ -719,7 +780,7 @@ class Pass:
             _write_json(last_pass_file(self.root), {
                 "at": int(now()), "running": sorted(self.running), "launched": self.launched,
                 "closed": self.closed, "resumed": self.resumed, "blocked": blocked,
-                "needs_person": self.needs_person()})
+                "not_ready": self.not_ready, "needs_person": self.needs_person()})
         else:
             info("dry run: nothing was changed")
         return code
@@ -916,6 +977,10 @@ def doctor_line(root):
     problem = agents.check_extra_denials(root)
     if problem:
         parts.append("it does not launch: %s" % problem)
+        attention = True
+    state = not_ready_since(root)
+    if state:
+        parts.append("it neither launches nor resumes: %s" % not_ready_text(state))
         attention = True
     try:
         last = launchers._read_json(last_pass_file(root), "The last pass")
