@@ -189,18 +189,19 @@ def choose(root):
                    "`itm autopilot logs`)." % (" (and does not run on Windows)" if os.name == "nt" else ""))
 
 
-def templates(root):
+def templates(root, required=REQUIRED_TEMPLATES):
     """The templates of the command launcher, {which: [arguments]}, checked:
     each one a JSON list of texts, its program a plain text, and only the
     placeholders it takes. A required one missing, or any that is not
-    understood, is an error: nothing is launched on a guess."""
+    understood, is an error: nothing is launched on a guess. `itm sessions
+    watch` requires none here and checks the read template itself."""
     cfg = config.load(root)
     found = {}
     for which in TEMPLATES:
         variable = template_variable(which)
         text = cfg.get(variable).strip()
         if not text:
-            if which in REQUIRED_TEMPLATES:
+            if which in required:
                 raise ItmError("ITM_AUTOPILOT_LAUNCHER is command and %s is missing: the launcher needs %s "
                                "(docs/autopilot.md, launchers)." % (variable, ", ".join(
                                    template_variable(w) for w in REQUIRED_TEMPLATES)))
@@ -306,6 +307,12 @@ def _run_template(session, which, timeout=TEMPLATE_TIMEOUT):
         raise ItmError("%s did not answer in %d s." % (template_variable(which), timeout))
     except OSError as error:
         raise ItmError("%s could not run %s: %s." % (template_variable(which), argv[0], error.strerror or error))
+
+
+def run_template(session, which, timeout=TEMPLATE_TIMEOUT):
+    """_run_template, for `itm sessions watch`: a session there is only
+    {title, folder, templates, target}."""
+    return _run_template(session, which, timeout=timeout)
 
 
 def _said(completed):

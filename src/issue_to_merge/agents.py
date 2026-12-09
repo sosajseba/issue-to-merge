@@ -36,6 +36,10 @@ from pathlib import Path
 from .base import ItmError, warn
 
 SESSION_VARIABLE = "ITM_AUTOPILOT_SESSION"
+# The line a session writes, at the start of a line, when it stops for the
+# person (rules/AGENTS.md); a work folder in another language adds its own
+# with ITM_PERSON_MARK.
+PERSON_MARK = "FOR THE PERSON:"
 SESSION_RE = re.compile(r"^(?P<repo>[A-Za-z0-9._-]+)@(?P<number>[1-9][0-9]*)$")
 STATE_DIR = Path(".itm") / "autopilot"
 
@@ -245,6 +249,17 @@ class Adapter:
     def screen(self, text):
         """What the screen of a running session says it waits for: one of
         SCREEN_STATES, or None if the agent cannot tell from its screen."""
+        return None
+
+    # Whether watch() knows the agent's screen: `itm sessions watch` refuses
+    # an agent without it instead of reporting every session as idle.
+    watches = False
+
+    def watch(self, text, marks=(PERSON_MARK,)):
+        """The state of a session from its screen, for `itm sessions watch`:
+        one of WATCH_STATES, or None if the agent cannot tell. `marks` are the
+        texts a session writes at the start of a line when it stops for the
+        person (PERSON_MARK and the work folder's own, ITM_PERSON_MARK)."""
         return None
 
     # The permission settings of a manual session: the agent's own settings
@@ -647,6 +662,53 @@ CLAUDE_WORKING = re.compile("\\(\\d+[ms][^)]*tokens|esc to interrupt|ctrl\\+b to
                             "|^[ \\t]*[\u00b7\u2722*\u2736\u273b\u273d\u2733][ \\t]+\\S[^\\n]*?\u2026[ \\t]+\\(",
                             re.IGNORECASE | re.MULTILINE)
 
+# What a screen says to `itm sessions watch` (Adapter.watch). The watcher adds
+# its own two: the terminal is gone, and the read failed.
+WATCH_PERMISSION = "asks for a permission"
+WATCH_PERSON = "waits for the person"
+WATCH_WORKING = "working"
+WATCH_OWN = "waiting on something of its own"
+WATCH_IDLE = "idle"
+WATCH_STATES = (WATCH_PERMISSION, WATCH_PERSON, WATCH_WORKING, WATCH_OWN, WATCH_IDLE)
+# Commands of its own in the background, in the footer: "2 shells still
+# running", "\u00b7 1 shell", "2 monitors still running" or "\u00b7 2 monitors".
+CLAUDE_BACKGROUND = re.compile(r"\b\d+ (?:shells?|monitors?) still running\b|\u00b7\s*\d+ (?:shells?|monitors?)\b",
+                               re.IGNORECASE)
+# Subagents in the background: "Waiting for 2 background agents to finish"
+# and, in the footer, each one running with its counter
+# ("\u25ef reviewer ... 21s \u00b7 \u2193 114.8k tokens").
+CLAUDE_SUBAGENTS = re.compile(r"\bWaiting for \d+ background agents?\b"
+                              r"|^[ \t]*\u25ef[ \t]+\S[^\n]*\d+[smh] \u00b7 \u2193 [\d.]+k? tokens",
+                              re.IGNORECASE | re.MULTILINE)
+# What, after the line for the person, says it was answered: the prompt with
+# text (the person's answer; the empty prompt of the footer is not one) or a
+# new message of the session, with its bullet at the start of the line.
+CLAUDE_ANSWERED = re.compile("^[ \\t]*(?:\u276f[ \\t]*\\S|\u25cf)", re.MULTILINE)
+
+
+def person_marks(cfg):
+    """PERSON_MARK and, with ITM_PERSON_MARK, the work folder's own: one line,
+    not empty once trimmed."""
+    own = cfg.get("ITM_PERSON_MARK", "").strip() if cfg else ""
+    if "\n" in own or "\r" in own:
+        raise ItmError("ITM_PERSON_MARK is one line: the text a session writes at the start of a line when it "
+                       "stops for the person.")
+    return (PERSON_MARK,) + ((own,) if own and own != PERSON_MARK else ())
+
+
+def _claude_waits_for_person(text, marks):
+    """The last line for the person on the screen, at the start of a line
+    (after the message bullet or the indentation; inside a sentence it does
+    not count), if nothing answered it after it."""
+    line = re.compile("^[ \\t\u25cf\u23bf]*(?:%s)" % "|".join(re.escape(m) for m in marks), re.MULTILINE)
+    last = None
+    for last in line.finditer(text):
+        pass
+    if last is None:
+        return False
+    end = text.find("\n", last.end())
+    return end < 0 or not CLAUDE_ANSWERED.search(text, end + 1)
+
 
 class ClaudeCode(Adapter):
     name = "claude"
@@ -841,6 +903,25 @@ class ClaudeCode(Adapter):
         if CLAUDE_WORKING.search(text):
             return SCREEN_WORKING
         return SCREEN_PERSON
+
+    watches = True
+
+    def watch(self, text, marks=(PERSON_MARK,)):
+        """The permission dialog wins; then a step running (even after a line
+        for the person: the session went on); then the line for the person,
+        not answered (even with commands in the background: the wait for a
+        merge runs there); then commands or subagents of its own; else idle."""
+        if not isinstance(text, str):
+            return None
+        if CLAUDE_PERMISSION.search(text):
+            return WATCH_PERMISSION
+        if CLAUDE_WORKING.search(text):
+            return WATCH_WORKING
+        if _claude_waits_for_person(text, marks):
+            return WATCH_PERSON
+        if CLAUDE_BACKGROUND.search(text) or CLAUDE_SUBAGENTS.search(text):
+            return WATCH_OWN
+        return WATCH_IDLE
 
     def weekly_cap(self):
         """ITM_AUTOPILOT_WEEKLY_CAP as a fraction (80 -> 0.8), or None when it

@@ -84,6 +84,7 @@ the same confirmations.
 | `itm seed` | Apply a file to the instance of a copy, with the repo's own `--seed` | available |
 | `itm test` | Run a repo's tests with its test environment and its instance | available |
 | `itm verify` | See an interface change in the browser, on the copy's instance | available |
+| `itm sessions` | `watch <title>=<handle> ...`: follow the agent sessions opened by hand with the launcher (its `READ` and `ALIVE` templates), one line `HH:MM:SS <title>: <state>` per change of state, never what the screen says; left running in the background while they work | available |
 | `itm autopilot` | The autopilot of approved issues: `status` (what it would take and why the rest waits, read-only), `task <n>` (the issue with only the approvers' comments), `setup <repo>` (its labels, with confirmation), `pass` (one round: watch, close, resume once, launch; `--dry-run` changes nothing), `pause`, `resume`, `stop` (pause and cut the sessions), `summary` (what it did, what it cost and whether the merges got it right; `--quality` reads GitHub), `loop` (a pass every few minutes, in the foreground), `install` (the system's scheduler runs the passes; `--enable` turns it on, the person's call), `logs` (the output of a session without a screen); in one of its sessions, `itm autopilot plan <n>` publishes its plan and `itm autopilot finish` is how it ends ([autopilot flow](flows/autopilot.md)) | available |
 
 `git` directly also works (`git -C repos/<repo> ...`): the hooks apply the

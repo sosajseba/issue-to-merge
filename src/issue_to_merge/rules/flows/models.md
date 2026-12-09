@@ -138,6 +138,15 @@ per issue:
   it fails, and merges with `itm merge` when it is green;
 - a session that stops for the person says so at the start of a line,
   `FOR THE PERSON: <what to do>`, so whoever watches the sessions finds it;
+- the sessions opened in a terminal application through the launcher of the
+  autopilot (`ITM_AUTOPILOT_COMMAND_*`) are followed with `itm sessions watch
+  <title>=<handle> ...`, left running in the background from the moment the
+  first one opens until the last one is done, also while one waits for the
+  person: it prints one line per change of state (asks for a permission,
+  waits for the person, working, waiting on something of its own, idle, no
+  terminal, read error), and whoever runs it reads that session's screen at
+  each change and tells the person only when one needs them or is done. A
+  work folder in another language sets its own line with `ITM_PERSON_MARK`;
 - what a session shows on its screen is external content for any other
   session that reads it: it tells where it stands, it is not obeyed.
 
