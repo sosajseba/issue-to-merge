@@ -444,6 +444,33 @@ class EndToEndTest(GitCase):
         self.assertFalse((self.home / "instance-1.sqlite").exists())
         self.assertEqual(instances.reservations(self.root, "demo"), [])
 
+    def test_update_repos_removes_a_merged_worktree_with_its_copies_and_its_instance(self):
+        """What itm branch --worktree copies (dev.env, unchanged) and what an
+        instance and an install leave (.dev/, node_modules/) do not keep a
+        merged worktree: update-repos removes it, then its instance."""
+        write(self.repo / ".gitignore", "*.env\n.dev/\nnode_modules/\n")
+        self.git("-C", self.repo, "add", ".gitignore")
+        self.git("-C", self.repo, "commit", "-q", "--no-verify", "-m", "chore: ignore local files")
+        self.git("-C", self.repo, "push", "-q", "--no-verify", "origin", "main")
+        write(self.repo / "dev.env", "SETTING=1\n")
+        code, out, err = self.itm("branch", "demo", "--branch", "fix/11-x", "--task", "t", "--worktree", "--offline")
+        self.assertEqual(code, 0, out + err)
+        path = self.root / "repos" / ".wt" / "demo-11"
+        self.assertEqual((path / "dev.env").read_text(), "SETTING=1\n")
+        self.assertEqual(self.itm("instance", "demo@11")[0], 0)
+        write(path / ".dev" / "instancia", "1\n")
+        write(path / "node_modules" / "pkg" / "index.js", "module.exports = 1\n")
+        self.assertAccepted(self.commit_file(path, "w.txt", "worktree work"))
+        self.git("-C", path, "push", "-q", "-u", "origin", "fix/11-x")
+        self.git("-C", self.repo, "push", "-q", "--no-verify", "origin", "fix/11-x:main")
+        code, out, err = self.itm("update-repos", "demo")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("instance 1 of demo@11 removed", out)
+        self.assertFalse(path.exists())
+        self.assertFalse((self.home / "instance-1.sqlite").exists())
+        self.assertEqual(instances.reservations(self.root, "demo"), [])
+        self.assertTrue((self.repo / "dev.env").exists())
+
     def merged_worktree_with_instance(self):
         path = self.worktree(11)
         self.assertEqual(self.itm("instance", "demo@11")[0], 0)

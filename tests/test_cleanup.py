@@ -162,6 +162,73 @@ class CleanupTest(GitCase):
         self.assertEqual(self.clean(), [])
         self.assertTrue((path / "local.env").exists())
 
+    def ignore(self, *patterns):
+        exclude = self.git("-C", self.repo, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+        write(exclude.stdout.strip(), "".join(p + "\n" for p in patterns))
+
+    def worktree_with_copies(self, n):
+        """A merged worktree with what itm branch and a repo with instances
+        leave in it: the clone's dev.env copied, an instance's state and
+        installed packages."""
+        self.ignore("*.env", ".dev/", "node_modules/", "build/")
+        write(self.repo / "dev.env", "SETTING=1\n")
+        path = self.worktree(n, "fix/%d-done" % n)
+        write(path / "dev.env", "SETTING=1\n")
+        write(path / ".dev" / "instancia", "3\n")
+        write(path / "node_modules" / "pkg" / "index.js", "module.exports = 1\n")
+        write(path / "node_modules" / "pkg" / "test.env", "SHIPPED=1\n")
+        write(path / "build" / "out.js", "built\n")
+        return path
+
+    def test_a_worktree_whose_ignored_files_are_copies_and_regenerable_is_removed(self):
+        path = self.worktree_with_copies(9)
+        self.assertEqual(self.clean(only_worktrees=True), ["fix/9-done"])
+        self.assertFalse(path.exists())
+        self.assertTrue((self.repo / "dev.env").exists())
+
+    def test_a_worktree_whose_copy_differs_from_the_clone_is_kept(self):
+        path = self.worktree_with_copies(10)
+        write(path / "dev.env", "SETTING=2\n")
+        self.assertEqual(self.clean(), [])
+        self.assertEqual((path / "dev.env").read_text(), "SETTING=2\n")
+
+    def test_a_worktree_with_a_configuration_file_the_clone_lacks_is_kept(self):
+        path = self.worktree_with_copies(11)
+        write(path / "own.env", "MINE=1\n")
+        self.assertEqual(self.clean(), [])
+        self.assertTrue((path / "own.env").exists())
+
+    def test_a_configuration_file_inside_an_ignored_folder_counts_too(self):
+        path = self.worktree_with_copies(12)
+        write(path / "build" / "settings.local", "MINE=1\n")
+        self.assertEqual(self.clean(), [])
+        self.assertTrue((path / "build" / "settings.local").exists())
+
+    def test_a_worktree_with_untracked_files_is_kept_even_with_only_copies(self):
+        path = self.worktree_with_copies(13)
+        write(path / "notes.txt", "untracked notes\n")
+        self.assertEqual(self.clean(), [])
+        self.assertTrue(path.exists())
+
+    def test_if_the_ignored_files_cannot_be_listed_the_worktree_is_kept(self):
+        path = self.worktree_with_copies(14)
+        real = cleanup.git.run
+
+        def failing(args, **kwargs):
+            if "ls-files" in args:
+                return real(["-C", str(path), "ls-files", "--no-such-option"], **kwargs)
+            return real(args, **kwargs)
+
+        with mock.patch.object(cleanup.git, "run", side_effect=failing):
+            self.assertEqual(self.clean(), [])
+        self.assertTrue(path.exists())
+
+    def test_if_an_ignored_folder_cannot_be_read_the_worktree_is_kept(self):
+        path = self.worktree_with_copies(15)
+        with mock.patch.object(cleanup.os, "walk", side_effect=PermissionError("denied")):
+            self.assertEqual(self.clean(), [])
+        self.assertTrue(path.exists())
+
     def test_without_origin_main_nothing_happens(self):
         self.assertEqual(cleanup.clean_merged(self.root, self.repo, self.cfg, "trunk"), [])
 
