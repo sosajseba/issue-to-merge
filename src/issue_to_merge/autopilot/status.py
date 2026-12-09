@@ -16,6 +16,8 @@ is not on origin: the sessions read their rules and controls from there.
 The sessions that run come first. With the command launcher and its read
 template (ITM_AUTOPILOT_COMMAND_READ), each one also says what its screen
 shows it waits for: a permission, the person, or nothing (working).
+The sessions closed as needs-person whose window is kept open for the
+person are listed apart: they do not count in the sessions.
 
 The configuration, one row per repo in catalog/autopilot.tsv, fields
 separated by TAB:
@@ -96,10 +98,20 @@ def show_repo(gh, root, repo, free):
 
 
 def show_sessions(root, cfg):
-    """The sessions that run, with what their screen says when it can be read."""
-    from .rounds import agent_of, records
+    """The sessions that run, with what their screen says when it can be read;
+    then, apart, the ones closed as needs-person whose window is kept open
+    for the person."""
+    from .rounds import agent_of, kept_records, records
     running = [(name, launchers.load(root, name)) for name in sorted(records(root))]
     running = [(name, session) for name, session in running if launchers.alive(session)]
+    kept = kept_records(root)
+    if kept:
+        info("")
+        info("Kept open for the person (needs-person; not counted in the sessions):")
+        for name, record in sorted(kept.items()):
+            state = ("its window is being closed: %s" % record["release"]) if record.get("release") else \
+                ("waits for the person" if launchers.alive(launchers.load(root, name)) else "its agent ended")
+            info("  %s: %s" % (name, state))
     if not running:
         return
     adapter = None

@@ -30,6 +30,18 @@ A pass, in order, holding the lock of the autopilot (two passes never overlap):
    time it is needs-person. Two sessions in a row that die in under two
    minutes pause the autopilot: something is broken (the agent, its login).
    After `itm autopilot resume`, only the deaths that come later count.
+   A session that becomes needs-person with its process alive (it ran
+   `finish --needs-person`, the merge it claimed is not one, or it stayed
+   quiet) is not cut when it has a window (tmux, command): its agent waits
+   at the end of its turn and its window stays open, so the person can read
+   it and write to it. It does not count in ITM_AUTOPILOT_SESSIONS nor in
+   ITM_AUTOPILOT_HOURS, and the quiet check does not apply to it. One cut by
+   the hours cap or by `itm autopilot stop` is cut and closed, as before.
+   Each pass looks at the kept ones again: once the issue is closed or loses
+   needs-person, the session is cut (Ctrl+C first) and its window closed; a
+   close that fails (the terminal does not answer) is tried again by the
+   next pass, and the issue is not launched meanwhile. One whose window the
+   person closed is forgotten. `itm autopilot stop` does not cut them.
 2. An in-progress label without a session recorded becomes needs-person
    (an issue already closed only loses the label): nobody would release it.
 3. It does not launch when paused, with ITM_AUTOPILOT_SESSIONS running, with
@@ -160,10 +172,7 @@ def _rows(path):
     return rows
 
 
-def records(root):
-    """The records of the sessions that are not closed, by name. One that
-    cannot be read stops the pass: a session it cannot see could be
-    launched twice."""
+def _all_records(root):
     found = {}
     folder = launchers.sessions_dir(root)
     if not folder.is_dir():
@@ -172,9 +181,28 @@ def records(root):
         data = launchers._read_json(path, "The record of a session")
         if not data or not isinstance(data.get("name"), str) or not isinstance(data.get("number"), int):
             raise ItmError("The record %s is not understood: the autopilot does not run on a guess." % path)
-        if not data.get("closed"):
-            found[data["name"]] = data
+        found[data["name"]] = data
     return found
+
+
+def records(root):
+    """The records of the sessions that are not closed, by name. One that
+    cannot be read stops the pass: a session it cannot see could be
+    launched twice."""
+    return {name: data for name, data in _all_records(root).items() if not data.get("closed")}
+
+
+def kept_records(root):
+    """The records of the sessions closed as needs-person whose window is
+    kept open for the person, by name, until a pass releases them."""
+    return {name: data for name, data in _all_records(root).items()
+            if data.get("closed") and data.get("kept") and not data.get("released")}
+
+
+def keeps_window(session):
+    """A session closed as needs-person keeps its window for the person when
+    it has one (tmux, command); a headless one nobody can write to."""
+    return bool(session) and session.get("launcher") in ("tmux", "command")
 
 
 def paused(root):
@@ -304,6 +332,9 @@ class Pass:
         self.root, self.gh, self.current, self.adapter = Path(root), gh, current, adapter
         self.dry_run, self.launcher = dry_run, launcher
         self.launched, self.closed, self.resumed, self.running = [], [], [], {}
+        # Closed as needs-person with their window open for the person; and
+        # the ones whose release failed, which still hold their issue.
+        self.kept, self.releasing = {}, {}
 
     # -- the records
 
@@ -334,15 +365,17 @@ class Pass:
     # -- 1. the sessions
 
     def decide(self, record):
-        """("running",), ("resume", reason) or ("close", end, reason, pr, fast)
-        for a session that is not closed. A session that must be cut is cut
-        here (not in a dry run)."""
+        """("running",), ("resume", reason) or ("close", end, reason, pr, fast,
+        keep) for a session that is not closed. A session that must be cut is
+        cut here (not in a dry run). With `keep`, a needs-person whose process
+        lives is not cut: its window stays open for the person."""
         name = record["name"]
         if record.get("end"):
             # A close that failed midway: it goes on with what it decided.
-            return "close", record["end"], record.get("reason"), record.get("pr"), record.get("fast_death")
+            return ("close", record["end"], record.get("reason"), record.get("pr"), record.get("fast_death"),
+                    bool(record.get("keep")))
         if record.get("launch_error"):
-            return "close", finish.NEEDS_PERSON, record["launch_error"], None, False
+            return "close", finish.NEEDS_PERSON, record["launch_error"], None, False, False
         session = launchers.load(self.root, name)
         alive = launchers.alive(session)
         ended = finish.read_record(self.root, record["name"].split("@")[0], record["number"])
@@ -360,35 +393,39 @@ class Pass:
                 record["verify_again"] = True
                 self.save(record)
                 return ("running",)
-            if alive:
+            keep = alive and end == finish.NEEDS_PERSON and keeps_window(session)
+            if alive and not keep:
                 self.cut(session)
-            return "close", end, reason, pr, False
+            return "close", end, reason, pr, False, keep
         hours = self.current.hours
         if alive:
             if now() - record["started"] > hours * 3600:
                 self.cut(session)
-                return "close", finish.NEEDS_PERSON, "it ran more than %g hours and was cut" % hours, None, False
+                return ("close", finish.NEEDS_PERSON, "it ran more than %g hours and was cut" % hours, None, False,
+                        False)
             activity = self.activity(record)
             if activity is not None:
                 turn_ended, last = activity
                 quiet = (now() - last) / 60.0
                 if turn_ended and quiet >= self.current.quiet:
-                    self.cut(session)
+                    keep = keeps_window(session)
+                    if not keep:
+                        self.cut(session)
                     return ("close", finish.NEEDS_PERSON, "it ended its turn without `itm autopilot finish` and "
-                            "stayed quiet %d minutes" % quiet, None, False)
+                            "stayed quiet %d minutes" % quiet, None, False, keep)
             return ("running",)
         # Dead without finish.
         since = record.get("resumed") or record["started"]
         fast = now() - since < FAST_DEATH
         if session is None:
-            return "close", finish.NEEDS_PERSON, "the session did not start", None, fast
+            return "close", finish.NEEDS_PERSON, "the session did not start", None, fast, False
         if record.get("stopped"):
-            return "close", finish.NEEDS_PERSON, "it was cut by itm autopilot stop", None, False
+            return "close", finish.NEEDS_PERSON, "it was cut by itm autopilot stop", None, False, False
         if record.get("resumed"):
-            return "close", finish.NEEDS_PERSON, "its process died twice without finishing", None, fast
+            return "close", finish.NEEDS_PERSON, "its process died twice without finishing", None, fast, False
         why = self.not_resumable(record)
         if why:
-            return "close", finish.NEEDS_PERSON, "its process died without finishing, and %s" % why, None, fast
+            return "close", finish.NEEDS_PERSON, "its process died without finishing, and %s" % why, None, fast, False
         return "resume", "its process died without finishing", fast
 
     def activity(self, record):
@@ -427,16 +464,19 @@ class Pass:
             return "the issue is closed"
         return None
 
-    def close(self, record, end, reason, pr, fast):
+    def close(self, record, end, reason, pr, fast, keep=False):
         """Labels first, the comment after, each step written to the record:
-        if one fails, the next pass goes on from there without repeating."""
+        if one fails, the next pass goes on from there without repeating.
+        With `keep`, the session goes on with its window open for the person
+        (kept), out of the caps, until `release_kept` cuts it."""
         repo = self.repo_of(record)
         name, number = record["name"], record["number"]
         if self.dry_run:
-            info("would close %s#%d: %s" % (repo.repo, number, reason))
+            info("would close %s#%d: %s%s" % (repo.repo, number, reason,
+                                               "; its window stays open for the person" if keep else ""))
             return
         if not record.get("end"):
-            record.update(end=end, reason=reason, pr=pr, fast_death=bool(fast))
+            record.update(end=end, reason=reason, pr=pr, fast_death=bool(fast), keep=bool(keep))
             self.save(record)
         end, reason = record["end"], record["reason"]
         if end == finish.MERGED and record.get("pr") and "hours_to_merge" not in record:
@@ -457,9 +497,69 @@ class Pass:
             self.save(record)
         self.history(record, end, reason, record.get("fast_death"))
         record["closed"] = True
+        if record.get("keep"):
+            record["kept"] = int(now())
+            self.kept[name] = record
         self.save(record)
         self.closed.append(name)
-        info("closed: %s#%d, %s: %s" % (repo.repo, number, end, reason))
+        info("closed: %s#%d, %s: %s%s" % (repo.repo, number, end, reason,
+                                          "; its window stays open for the person" if record.get("kept") else ""))
+
+    # -- 1b. the windows kept open for the person
+
+    def still_waits(self, record):
+        """None while the person may still want the window (the issue open,
+        with needs-person); if not, why it is released. A revert is a pull
+        request already closed: only the label counts."""
+        repo = self.repo_of(record)
+        item = self.gh.get("%s/issues/%d" % (repo.base, record["number"])) or {}
+        if record.get("kind") != "revert" and item.get("state") != "open":
+            return "the issue was closed"
+        if repo.label("needs-person").lower() not in candidates.labels_of(item):
+            return "the label %s was removed" % repo.label("needs-person")
+        return None
+
+    def release_kept(self):
+        """Each session kept open for the person: cut (Ctrl+C first) and its
+        window closed once its issue is closed or loses needs-person. One the
+        person already closed is forgotten. What fails is tried again by the
+        next pass, and its issue is not launched again meanwhile."""
+        for name, record in sorted(kept_records(self.root).items()):
+            if name in self.kept and not record.get("release"):
+                continue  # closed in this same pass
+            try:
+                session = launchers.load(self.root, name)
+                if not record.get("release"):
+                    why = self.still_waits(record)
+                    if why is None:
+                        if launchers.alive(session) or launchers.window_open(session) is not False:
+                            self.kept[name] = record
+                            continue
+                        why = "its window was closed"
+                        if not self.dry_run:
+                            record["released"] = int(now())
+                            self.save(record)
+                        info("%s: %s, it is forgotten" % (name, why))
+                        continue
+                    if self.dry_run:
+                        info("would close the window of %s: %s" % (name, why))
+                        continue
+                    record["release"] = why
+                    self.save(record)  # decided: tried again until it is done
+                if self.dry_run:
+                    info("would close the window of %s: %s" % (name, record["release"]))
+                    continue
+                left = launchers.release(session) if session else None
+                if left:
+                    raise ItmError(left)
+                record["released"] = int(now())
+                self.save(record)
+                info("window closed: %s (%s)" % (name, record["release"]))
+            except (ItmError, OSError) as error:
+                warn("the window of %s could not be closed; the next pass tries again: %s" % (name, error))
+                # Its issue is held either way: GitHub may already show it
+                # without needs-person, and a launch would take its record.
+                self.releasing[name] = record
 
     def resume(self, record, reason, fast):
         repo = self.repo_of(record)
@@ -658,7 +758,9 @@ class Pass:
                        self.current.daily - launched_today(self.root) - (len(self.launched) if self.dry_run else 0))
             if free <= 0:
                 break
-            mine = {r["number"]: list(r.get("zone") or []) for r in self.running.values()
+            # A session whose release failed still holds its issue.
+            mine = {r["number"]: list(r.get("zone") or []) for r in
+                    list(self.running.values()) + list(self.releasing.values())
                     if r["repo"].lower() == repo.full_name.lower()}
             slots = min(free, repo.sessions - len(mine))
             if slots <= 0:
@@ -704,6 +806,7 @@ class Pass:
         code = 0
         try:
             self.watch()
+            self.release_kept()
             for repo in self.current.repos:
                 try:
                     self.orphans(repo)
@@ -718,6 +821,7 @@ class Pass:
         if not self.dry_run:
             _write_json(last_pass_file(self.root), {
                 "at": int(now()), "running": sorted(self.running), "launched": self.launched,
+                "kept": sorted(set(self.kept) | set(self.releasing)),
                 "closed": self.closed, "resumed": self.resumed, "blocked": blocked,
                 "needs_person": self.needs_person()})
         else:
@@ -926,6 +1030,9 @@ def doctor_line(root):
         return "autopilot: %s" % "; ".join(parts), True
     running = last.get("running") if isinstance(last.get("running"), list) else []
     parts.append("%d session%s running" % (len(running), "" if len(running) == 1 else "s"))
+    kept = last.get("kept") if isinstance(last.get("kept"), list) else []
+    if kept:
+        parts.append("%d kept open for the person (%s)" % (len(kept), ", ".join(str(item) for item in kept)))
     waiting = last.get("needs_person")
     if isinstance(waiting, list) and waiting:
         waiting = [str(item) for item in waiting]

@@ -159,7 +159,10 @@ If nothing was, `Verified: none` and why.
 ## When to stop
 
 End with `itm autopilot finish <n> --needs-person "<reason, one line>"`, and
-the script leaves the issue `needs-person` with the reason. Stop when:
+the script leaves the issue `needs-person` with the reason. With a window
+(tmux, the command launcher) the session is not cut: it stays open for the
+person, who may write to you there, until the issue is closed or loses
+`needs-person`. Stop when:
 
 - something of step 2 of an issue applies;
 - the same test or the CI went red three times in a row;
