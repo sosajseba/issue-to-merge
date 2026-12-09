@@ -55,6 +55,13 @@ class DeclarationTest(GitCase):
         self.assertIsNone(table["other"].url_variable)
         self.assertIsNone(table["demo"].seed_input)
 
+    def test_several_apps_separated_by_commas_the_first_one_the_default(self):
+        self.declare("demo\tdev.sh\tAPP_URL, CONSOLE_URL\none\tdev.sh\tAPP_URL\n")
+        table = instances.load(self.root)
+        self.assertEqual(table["demo"].url_variables, ("APP_URL", "CONSOLE_URL"))
+        self.assertEqual(table["demo"].url_variable, "APP_URL")
+        self.assertEqual(table["one"].url_variables, ("APP_URL",))
+
     def test_the_seed_input_is_an_optional_fourth_column(self):
         self.declare("a\tdev.sh\t-\tpsql\nb\tdev.py\t-\tother\nc\tdev.py\t-\n")
         table = instances.load(self.root)
@@ -74,6 +81,10 @@ class DeclarationTest(GitCase):
             ("demo\tscripts\\dev.sh\t-\n", "relative path"),
             ("demo\t-x.sh\t-\n", "relative path"),
             ("demo\tdev.sh\tAPP-URL\n", "not a variable name"),
+            ("demo\tdev.sh\tAPP,\n", "not a variable name"),
+            ("demo\tdev.sh\t,APP\n", "not a variable name"),
+            ("demo\tdev.sh\tAPP,-\n", "not a variable name"),
+            ("demo\tdev.sh\tAPP,CONSOLE,APP\n", "repeated"),
             ("demo\tdev.sh\t-\ndemo\tdev.py\t-\n", "already declared"),
             ("demo\tdev.sh\t-\tsqlite\n", "psql or other"),
             ("demo\tdev.sh\t-\tPSQL\n", "psql or other"),
@@ -498,6 +509,11 @@ class EndToEndTest(GitCase):
             doctor.check_instances(report, self.root)
         self.assertEqual(report.attention, 2)
         write(self.root / "catalog" / "instances.tsv", "demo\n")
+        report = doctor.Report(False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            doctor.check_instances(report, self.root)
+        self.assertEqual(report.attention, 3)
+        write(self.root / "catalog" / "instances.tsv", "demo\tdev.py\tDEMO_URL,DEMO_URL\n")
         report = doctor.Report(False)
         with contextlib.redirect_stdout(io.StringIO()):
             doctor.check_instances(report, self.root)

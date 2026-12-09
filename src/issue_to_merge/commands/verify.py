@@ -4,18 +4,28 @@ and save what was seen.
 
   itm verify <repo>[@<n>] <path> [--widths a,b] [--themes a,b] [--wait-for <selector>]
              [--expected <text> ...] [--steps <file.json>] [--accessibility]
-             [--timeout S] [--keep-up] [--instance N] [--playwright <folder>]
+             [--timeout S] [--keep-up] [--instance N] [--playwright <folder>] [--app <VARIABLE>]
 
 Examples:
   itm verify my-app@12 /notes --widths desktop,390 --themes light,dark
   itm verify my-app@12 / --steps steps.json --accessibility
+  itm verify my-app@12 /settings --app CONSOLE
 
 The repo must be declared in catalog/instances.tsv with the variable of the
 URL of its app, and its script must have the optional verbs --up, --down and
 --status (docs/instances.md). <path> goes after that URL (from --env of the
 copy's instance; in the clone, of the default environment, instance 0); a
 whole address is accepted only if it is that same app (scheme, host and
-port). The browser makes no request outside this machine (they count as
+port).
+
+A repo with more than one app (an app and a console, each on its port)
+declares their variables separated by commas (APP,CONSOLE). --app <VARIABLE>
+picks one of them, and without it the first one is captured; a variable that
+is not in the row stops before anything is brought up. A whole address is
+accepted if it is any of the row's apps (with --app, only that one), and it
+is captured as that app. The URLs of the apps are shown as they are (local,
+no user); every other value of --env stays hidden. --up, --down and --status
+are per instance, not per app: they bring the whole environment up or down. The browser makes no request outside this machine (they count as
 failed requests), and a page that ends up elsewhere (a redirect, a link) is
 not captured: exit 2.
 
@@ -123,6 +133,9 @@ def configure(parser):
     parser.add_argument("--instance", type=instances.number,
                         help="the instance (1 to 9; without it, the copy's own, or the default one in the clone)")
     parser.add_argument("--playwright", metavar="FOLDER", help="the folder of the playwright package")
+    parser.add_argument("--app", metavar="VARIABLE",
+                        help="the app to capture, by the variable of its URL in catalog/instances.tsv "
+                             "(default: the first one of the row)")
 
 
 # --- what is asked ----------------------------------------------------------
@@ -201,11 +214,58 @@ def address(path, base):
         return base.rstrip("/") + path
     whole = urlsplit(local(path, "the address"))
     mine = urlsplit(base)
-    if (whole.scheme, (whole.hostname or "").lower(), whole.port) != (mine.scheme, (mine.hostname or "").lower(),
-                                                                     mine.port):
+    if _origin(whole) != _origin(mine):
         raise ItmError("%s is not the app of this copy (%s://%s): capturing it would be looking at other code."
                        % (path, mine.scheme, mine.netloc))
     return path
+
+
+def _origin(parts):
+    return parts.scheme, (parts.hostname or "").lower(), parts.port
+
+
+def hidden_values(values, declaration):
+    """The values of --env to hide: all but the URLs of the row's apps that
+    are local and without a user (no secret: they are shown)."""
+    def shown(key, value):
+        if key not in declaration.url_variables:
+            return False
+        try:
+            local(value, key)
+        except ItmError:
+            return False
+        return True
+    return [v for k, v in values.items() if not shown(k, v)]
+
+
+def pick_app(declaration, app):
+    """The apps that may be captured: [app] if it is one of the row's, all of
+    them without --app. ItmError if it is not in the row."""
+    if app is None:
+        return list(declaration.url_variables)
+    if app not in declaration.url_variables:
+        raise ItmError("--app %s is not an app of %s: %s declares %s." % (
+            app, declaration.repo, instances.DECLARATIONS, ", ".join(declaration.url_variables)))
+    return [app]
+
+
+def target(path, apps, values):
+    """(variable, address) to capture. A path goes after the URL of the first
+    of apps; a whole address has to be one of apps (scheme, host and port),
+    and is captured as that app."""
+    if path.startswith("/") or len(apps) == 1:
+        return apps[0], address(path, values.get(apps[0]))
+    for app in apps:
+        base = values.get(app)
+        if not base:
+            raise ItmError("--env did not say the URL of the app %s." % app)
+        local(base, "the URL of the app %s from --env" % app)
+    whole = urlsplit(local(path, "the address"))
+    for app in apps:
+        if _origin(whole) == _origin(urlsplit(values[app])):
+            return app, path
+    raise ItmError("%s is not an app of this copy (%s): capturing it would be looking at other code."
+                   % (path, ", ".join("%s %s" % (a, values[a]) for a in apps)))
 
 
 # --- the environment --------------------------------------------------------
@@ -423,6 +483,7 @@ def execute(args):
     if not declaration.url_variable:
         raise ItmError("%s is declared without the variable of the URL of its app (third column of %s): itm verify "
                        "does not know where to look." % (repo, instances.DECLARATIONS))
+    apps = pick_app(declaration, args.app)
     chosen_widths, chosen_themes = widths(args.widths), themes(args.themes)
     steps = read_steps(args.steps)
     if not 5 <= args.timeout <= 300:
@@ -433,7 +494,7 @@ def execute(args):
                        "of the error, the request or the rule." % (short[0], MIN_EXPECTED))
     n = instances.choose(root, name, args.instance)
     values = instances.env(copy, name, declaration, n)
-    url = address(args.path, values.get(declaration.url_variable))
+    _, url = target(args.path, apps, values)
     playwright = find_playwright(copy, args.playwright)
     check_packages(copy)
     node = shutil.which("node")
@@ -442,8 +503,7 @@ def execute(args):
     lock_name = repo if not n else "%s@instance%d" % (repo, n)
     with locks.take(root, lock_name, "environment", what="another itm verify"):
         return _verify(root, copy, name, declaration, n, url, playwright, node, chosen_widths, chosen_themes, steps,
-                       # the URL of the app is no secret (local, without a user): it is shown
-                       [v for k, v in values.items() if k != declaration.url_variable], args)
+                       hidden_values(values, declaration), args)
 
 
 def _bring_down(copy, declaration, n, where):

@@ -69,6 +69,31 @@ class AskedTest(unittest.TestCase):
             with self.assertRaises(ItmError, msg=(path, base)):
                 verify.address(path, base)
 
+    def test_the_app_of_a_whole_address_and_of_a_path(self):
+        values = {"APP": "http://127.0.0.1:8800", "CONSOLE": "http://127.0.0.1:8900/", "DB": "postgres://u" + ":" + "p@x/db"}
+        both = ["APP", "CONSOLE"]
+        self.assertEqual(verify.target("/s", both, values), ("APP", "http://127.0.0.1:8800/s"))
+        self.assertEqual(verify.target("/s", ["CONSOLE"], values), ("CONSOLE", "http://127.0.0.1:8900/s"))
+        self.assertEqual(verify.target("http://127.0.0.1:8900/x", both, values), ("CONSOLE", "http://127.0.0.1:8900/x"))
+        self.assertEqual(verify.target("http://127.0.0.1:8800/x", both, values), ("APP", "http://127.0.0.1:8800/x"))
+        for path, apps in (("http://127.0.0.1:8901/", both), ("http://127.0.0.1:8800/", ["CONSOLE"]),
+                           ("https://example.invalid/", both)):
+            with self.assertRaises(ItmError, msg=(path, apps)):
+                verify.target(path, apps, values)
+        with self.assertRaises(ItmError):
+            verify.target("http://127.0.0.1:8800/", ["APP", "MISSING"], values)
+
+    def test_pick_app_and_what_is_hidden(self):
+        declaration = instances.Declaration("demo", "dev.py", ["APP", "CONSOLE"])
+        self.assertEqual(verify.pick_app(declaration, None), ["APP", "CONSOLE"])
+        self.assertEqual(verify.pick_app(declaration, "CONSOLE"), ["CONSOLE"])
+        with self.assertRaises(ItmError) as caught:
+            verify.pick_app(declaration, "OTHER")
+        self.assertIn("APP, CONSOLE", str(caught.exception))
+        secret = "http://user" + ":" + "pw" + "@127.0.0.1:8900"
+        values = {"APP": "http://127.0.0.1:8800", "CONSOLE": secret, "DB": "/data/db.sqlite"}
+        self.assertEqual(sorted(verify.hidden_values(values, declaration)), sorted([secret, "/data/db.sqlite"]))
+
     def test_decide(self):
         self.assertEqual(verify.decide(0), "use")
         self.assertEqual(verify.decide(3), "up")
@@ -259,6 +284,55 @@ class EnvironmentTest(ExampleCase):
         with self.assertRaises(ItmError) as caught:
             self.verify()
         self.assertIn("has no instance", str(caught.exception))
+
+    def with_console(self):
+        """The example declared with a second app, its console, which --env
+        says on another port."""
+        write(self.root / "catalog" / "instances.tsv", "demo\tdev.py\tDEMO_URL,DEMO_CONSOLE_URL\n")
+        real = instances.env
+        self.console = "http://127.0.0.1:%d" % (self.port + 50)
+
+        def env(*args, **kwargs):
+            return dict(real(*args, **kwargs), DEMO_CONSOLE_URL=self.console)
+
+        patcher = mock.patch.object(instances, "env", side_effect=env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_app_captures_the_console(self):
+        self.with_console()
+        code, said = self.verify("--app", "DEMO_CONSOLE_URL")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.captured, [(self.console + "/", 0)])
+
+    def test_without_app_the_first_one_is_captured(self):
+        self.with_console()
+        code, said = self.verify()
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.captured, [("http://127.0.0.1:%d/" % self.port, 0)])
+
+    def test_an_app_not_in_the_row_stops_before_anything_is_brought_up(self):
+        self.with_console()
+        with self.assertRaises(ItmError) as caught:
+            self.verify("--app", "OTHER_URL")
+        self.assertIn("DEMO_URL, DEMO_CONSOLE_URL", str(caught.exception))
+        self.assertEqual((self.status(), self.captured), (3, []))
+
+    def test_a_whole_address_of_the_console_is_captured_as_it(self):
+        self.with_console()
+        parser = argparse.ArgumentParser()
+        verify.configure(parser)
+        args = parser.parse_args(["demo@11", self.console + "/settings"])
+        with mock.patch.object(config, "require_root", return_value=self.root), \
+                mock.patch.object(measure, "_run", side_effect=self.fake_capture), \
+                mock.patch.object(verify.shutil, "which", return_value="node"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(verify.execute(args), 0)
+        self.assertEqual(self.captured, [(self.console + "/settings", 0)])
+        args = parser.parse_args(["demo@11", "http://127.0.0.1:%d/" % (self.port + 51)])
+        with mock.patch.object(config, "require_root", return_value=self.root), self.assertRaises(ItmError) as caught:
+            verify.execute(args)
+        self.assertIn("not an app of this copy", str(caught.exception))
 
     def test_a_declaration_without_the_url_variable_is_refused(self):
         write(self.root / "catalog" / "instances.tsv", "demo\tdev.py\t-\n")
