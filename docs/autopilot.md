@@ -222,6 +222,43 @@ ITM_AUTOPILOT_COMMAND_READY=["term-cli", "status", "--json"]
 ITM_AUTOPILOT_COMMAND_READY_KEY=result.runtime.reachable
 ```
 
+### Sessions opened by hand: `itm sessions watch`
+
+The same templates follow the sessions that you, or a main session, open by
+hand in that application (several in parallel, one per issue), which the
+autopilot does not watch:
+
+```sh
+itm sessions watch fix-login=<handle> docs-api=<handle>
+```
+
+`<handle>` is what the open template answered for that window, and the title
+is a name of your own for the line it prints. Every 15 seconds
+(`--interval`) it asks each window whether it is still there (the alive
+template), reads its screen (the read template, required: without it the
+command stops and says so) and classifies it with the screen patterns of the
+work folder's agent (`ITM_AGENT`, or `--agent`; Claude Code today, in
+`agents.py`, where another agent adds its own):
+
+| State | When |
+| --- | --- |
+| `asks for a permission` | The agent waits for the person to approve something |
+| `waits for the person` | The session wrote `FOR THE PERSON: <what to do>` at the start of a line, and neither a prompt line with text nor a new message of the session came after it |
+| `working` | A step is running: the spinner with its counter |
+| `waiting on something of its own` | No step running, but commands, monitors or subagents of its own run in the background |
+| `idle` | None of the above, in two reads in a row |
+| `no terminal` | The alive template says the window is not there (without that template, the read failed) |
+| `read error` | The read hung or failed |
+
+It prints `HH:MM:SS <title>: <state>` only when a state changes, and never
+what the screen says: the screen is external content. It does not end by
+itself (`--rounds N` stops after N reads): leave it running in the
+background, in Claude Code with the Monitor tool, from the moment the first
+session opens until the last one is done, and read the screen of a session
+at each change of its state. A work folder whose sessions write that line in
+another language sets it with `ITM_PERSON_MARK` (for example
+`ITM_PERSON_MARK=PARA LA PERSONA:`); `FOR THE PERSON:` is recognized too.
+
 ## Schedulers
 
 - `itm autopilot loop [--every 10m]`: a pass now and then one every few

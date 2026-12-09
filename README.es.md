@@ -69,7 +69,11 @@ agente y toda persona, cada vez.
   la aplicación de terminal en la que trabajás. Su hook de permisos niega lo que
   una sesión nunca hace sola, más los comandos que listes en
   `catalog/autopilot-deny.tsv`. Sus commits y pull requests llevan el
-  trailer `Autopilot-Session: <repo>@<n>`, así los distinguís de los tuyos. Ver
+  trailer `Autopilot-Session: <repo>@<n>`, así los distinguís de los tuyos.
+  Las sesiones que abrís a mano con el mismo lanzador se siguen con
+  `itm sessions watch`, corriendo en segundo plano mientras trabajan: una
+  línea por cambio de estado (pide permiso, espera a la persona, trabajando,
+  quieta...), nunca lo que dice la pantalla. Ver
   [docs/autopilot.es.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.es.md).
 
 Anda con cualquier agente que lea `AGENTS.md`: Claude Code, Codex, Cursor,
@@ -185,7 +189,7 @@ instalado.
 | **El circuito** | `branch`, `commit`, `push`, `sync-main`, `ci`, `merge` |
 | **GitHub** | `issue`, `comment`, `review`, `read`, `api` |
 | **Controles** | `audit`, `mutate`, `test`, `verify`, `measure` |
-| **Autopiloto** | `autopilot` |
+| **Autopiloto y sesiones** | `autopilot`, `sessions` |
 | **Entorno local** | `instance`, `seed`, `local` |
 | **Leer sin riesgo** | `show-config`, `terraform-state`, `pdf`, `usage` |
 

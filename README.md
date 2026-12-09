@@ -68,7 +68,11 @@ time.
   the terminal application you work in. Its permission hook denies what a
   session must never do on its own, plus the commands you list in
   `catalog/autopilot-deny.tsv`. Its commits and pull requests carry the
-  trailer `Autopilot-Session: <repo>@<n>`, so you can tell them from yours. See
+  trailer `Autopilot-Session: <repo>@<n>`, so you can tell them from yours.
+  The sessions you open by hand through the same launcher are followed with
+  `itm sessions watch`, left running in the background while they work: one
+  line per change of state (asks for a permission, waits for the person,
+  working, idle...), never what the screen says. See
   [docs/autopilot.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.md).
 
 It works with any agent that reads `AGENTS.md`: Claude Code, Codex, Cursor,
@@ -182,7 +186,7 @@ verified by the main session before it states it. A helper you edit is kept;
 | **The circuit** | `branch`, `commit`, `push`, `sync-main`, `ci`, `merge` |
 | **GitHub** | `issue`, `comment`, `review`, `read`, `api` |
 | **Checks** | `audit`, `mutate`, `test`, `verify`, `measure` |
-| **Autopilot** | `autopilot` |
+| **Autopilot and sessions** | `autopilot`, `sessions` |
 | **Local environment** | `instance`, `seed`, `local` |
 | **Reading safely** | `show-config`, `terraform-state`, `pdf`, `usage` |
 

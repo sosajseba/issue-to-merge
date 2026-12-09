@@ -225,6 +225,43 @@ ITM_AUTOPILOT_COMMAND_READY=["term-cli", "status", "--json"]
 ITM_AUTOPILOT_COMMAND_READY_KEY=result.runtime.reachable
 ```
 
+### Las sesiones abiertas a mano: `itm sessions watch`
+
+Las mismas plantillas siguen las sesiones que vos, o una sesión principal,
+abren a mano en esa aplicación (varias en paralelo, una por issue), que el
+autopiloto no vigila:
+
+```sh
+itm sessions watch fix-login=<handle> docs-api=<handle>
+```
+
+`<handle>` es lo que contestó la plantilla de apertura para esa ventana, y el
+título es un nombre tuyo para la línea que imprime. Cada 15 segundos
+(`--interval`) le pregunta a cada ventana si sigue (la plantilla alive), lee
+su pantalla (la plantilla read, obligatoria: sin ella el comando frena y lo
+dice) y la clasifica con los patrones de pantalla del agente de la carpeta de
+trabajo (`ITM_AGENT`, o `--agent`; hoy Claude Code, en `agents.py`, donde otro
+agente suma los suyos):
+
+| Estado | Cuándo |
+| --- | --- |
+| `asks for a permission` | El agente espera que la persona apruebe algo |
+| `waits for the person` | La sesión escribió `FOR THE PERSON: <qué hacer>` al empezar un renglón, y después no vino ni un renglón del prompt con texto ni un mensaje nuevo de la sesión |
+| `working` | Corre un paso: el spinner con su contador |
+| `waiting on something of its own` | Sin correr un paso, pero con comandos, monitores o subagentes suyos en segundo plano |
+| `idle` | Nada de lo anterior, en dos lecturas seguidas |
+| `no terminal` | La plantilla alive dice que la ventana no está (sin esa plantilla, falló la lectura) |
+| `read error` | La lectura se colgó o falló |
+
+Imprime `HH:MM:SS <título>: <estado>` solo cuando un estado cambia, y nunca lo
+que dice la pantalla: la pantalla es contenido externo. No termina solo
+(`--rounds N` corta después de N lecturas): se deja corriendo en segundo
+plano, en Claude Code con la herramienta Monitor, desde que se abre la primera
+sesión hasta que termina la última, y en cada cambio de estado de una sesión
+se lee su pantalla. Una carpeta de trabajo cuyas sesiones escriben esa línea
+en otro idioma la configura con `ITM_PERSON_MARK` (por ejemplo
+`ITM_PERSON_MARK=PARA LA PERSONA:`); `FOR THE PERSON:` se reconoce igual.
+
 ## Programadores
 
 - `itm autopilot loop [--every 10m]`: una pasada ahora y después una cada pocos
