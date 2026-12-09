@@ -197,6 +197,17 @@ class DoctorTest(GitCase):
         self.assertEqual(code, 0, out)
         self.assertIn("catalog/leak-phrases.tsv: 1 extra leak phrase(s)", out)
 
+    def test_a_malformed_config_names_list_is_flagged_with_its_line(self):
+        write(self.root / "catalog" / "config-names.tsv", "# extra\ncredencial\tSpanish\nabc\tshort\n")
+        code, out = self.doctor(summary=True)
+        self.assertEqual(code, 1, out)
+        self.assertIn("catalog/config-names.tsv:3:", out)
+        self.assertIn("itm read refuses", out)
+        write(self.root / "catalog" / "config-names.tsv", "credencial\tSpanish\n")
+        code, out = self.doctor()
+        self.assertEqual(code, 0, out)
+        self.assertIn("catalog/config-names.tsv: 1 extra configuration name(s)", out)
+
     def test_pending_improvements_are_mentioned(self):
         write(self.root / "journal" / "improvements" / "2026-01-01-a.md", "# A\n\n- Status: proposed\n")
         write(self.root / "journal" / "improvements" / "2026-01-02-b.md", "# B\n\n- Status: discarded (no)\n")

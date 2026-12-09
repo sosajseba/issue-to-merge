@@ -26,6 +26,7 @@ from ..github import is_github_remote, repo_slug
 from ..hooks import hooks_written, write_hooks
 from ..repos import (REPO_NAME_RE, apply_identity, apply_ssh, display_name, hooks_state, identity_state,
                      install_hooks, list_repos, same_path, ssh_state, worktree_of, worktrees, worktrees_dir)
+from . import read
 from .pdf import find_pdftotext
 
 AGENT_CMD = "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent"
@@ -232,6 +233,18 @@ def check_policy_lists(report, root):
         report.ok("no extra leak phrases: only the base ones")
 
 
+def check_config_names(report, root):
+    """catalog/config-names.tsv: a malformed row is flagged with its line
+    (itm read refuses until it is fixed)."""
+    try:
+        names = read.load_config_names(root)
+    except ItmError as error:
+        report.flag("%s (itm read refuses until it is fixed)" % error)
+        return
+    if names:
+        report.ok("%s: %d extra configuration name(s)" % (read.CONFIG_NAMES, len(names)))
+
+
 def check_instances(report, root):
     """The declarations of catalog/instances.tsv and the reservations: a
     malformed declaration, a reservation that does not make sense or one
@@ -414,6 +427,7 @@ def execute(args):
 
     report.section("Content policy (%s)" % policy.LEAK_PHRASES)
     check_policy_lists(report, root)
+    check_config_names(report, root)
     report.section_end()
 
     report.section("Models of the autopilot (%s)" % agents.MODELS_CATALOG)

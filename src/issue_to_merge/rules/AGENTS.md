@@ -26,6 +26,7 @@ and it stops to ask about anything outside that.
 | `catalog/reserved.tsv` | Optional: paths of a repo whose pull requests the person merges: repo, path pattern, reason |
 | `catalog/autopilot-deny.tsv` | Optional: commands the permission hook of the autopilot denies on top of its own: pattern (a regular expression), reason |
 | `catalog/leak-phrases.tsv` | Optional: phrases that name the work folder as the parent repo, on top of the base ones (another language, its own name): phrase, reason. A malformed row stops every commit until it is fixed |
+| `catalog/config-names.tsv` | Optional: name fragments that mark a file as configuration for `itm read`, on top of the base ones (`credencial`, in another language): fragment, reason. A malformed row stops `itm read` until it is fixed |
 | `catalog/mutations.tsv` | Optional: repos whose pull requests need an `itm mutate` run, every mutation red, on the head before `itm merge`: repo, reason |
 | `catalog/models.tsv` | Optional: the model of each level and the level and effort of each type of request of an autopilot session ([models](flows/models.md)) |
 | `knowledge/` | Verified facts: the domain, the repos, the traps of the environment; `issue-template.md`, the template of an issue the autopilot can take |

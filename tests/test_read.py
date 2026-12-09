@@ -224,3 +224,77 @@ class ReadPullRequestTest(ReadCase):
         code, _, err = self.itm("read", "demo", "--pr", "99")
         self.assertEqual(code, 1)
         self.assertIn("could not be read", err)
+
+
+class ConfigNamesTest(ReadCase):
+    """catalog/config-names.tsv adds name fragments that mark a file as
+    configuration, in the repo's own words; it only adds, and fails closed."""
+
+    def setUp(self):
+        super().setUp()
+        from issue_to_merge.commands import read
+        self.addCleanup(read.use_config_names, ())
+        self.files["credenciales.json"] = '{"password": "%s"}\n' % SECRET_VALUE
+        self.files["config/credencial-servicio.yaml"] = "token: %s\n" % SECRET_VALUE
+        self.files["credencial.py"] = "def leer():\n    return 1\n"
+        self.files["credentials.json"] = '{"password": "%s"}\n' % SECRET_VALUE
+        self.files["client_secret.json"] = '{"password": "%s"}\n' % SECRET_VALUE
+        for path in self.files:
+            self.routes[("GET", BASE + "/contents/" + path)] = self.routes[("GET", BASE + "/contents/src/app.py")]
+
+    def catalog(self, text):
+        path = self.root / "catalog" / "config-names.tsv"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def test_a_local_fragment_masks_by_path(self):
+        self.catalog("# fragment\treason\ncredencial\tcredentials in Spanish\n")
+        for path in ("credenciales.json", "config/credencial-servicio.yaml"):
+            code, out, err = self.itm("read", "demo", path)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(SECRET_VALUE, out, path)
+            self.assertIn("(configuration, masked)", out, path)
+
+    def test_without_the_file_the_base_names_still_mask(self):
+        code, out, err = self.itm("read", "demo", "credentials.json", "client_secret.json")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(SECRET_VALUE, out)
+        code, out, err = self.itm("read", "demo", "credenciales.json")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("(configuration, masked)", out)
+
+    def test_a_name_with_a_code_extension_is_still_code(self):
+        self.catalog("credencial\tcredentials in Spanish\n")
+        code, out, err = self.itm("read", "demo", "credencial.py")
+        self.assertEqual(code, 0, err)
+        self.assertIn("def leer():", out)
+        self.assertNotIn("(configuration, masked)", out)
+
+    def test_a_malformed_row_stops_before_showing_anything(self):
+        for text, line in (("credencial\n", 1), ("# c\nabc\tshort\n", 2), ("credencial\tr\nCredencial\tr\n", 2)):
+            self.catalog(text)
+            code, out, err = self.itm("read", "demo", "credenciales.json")
+            self.assertNotEqual(code, 0, text)
+            self.assertIn("catalog/config-names.tsv:%d" % line, err, text)
+            self.assertNotIn(SECRET_VALUE, out + err)
+
+    def test_a_local_fragment_masks_in_a_pull_request(self):
+        self.catalog("credencial\tcredentials in Spanish\n")
+        self.routes[("GET", BASE + "/pulls/5")] = (200, {
+            "number": 5, "title": "Creds", "state": "open", "user": {"login": "someone"},
+            "head": {"sha": HEAD, "ref": "feature/y"}, "base": {"sha": MAIN_SHA, "ref": "main"},
+            "body": "", "changed_files": 1})
+        self.routes[("GET", BASE + "/pulls/5/commits")] = (200, [])
+        self.routes[("GET", BASE + "/commits/%s/check-runs" % HEAD)] = (200, {"total_count": 0, "check_runs": []})
+        self.routes[("GET", BASE + "/commits/%s/status" % HEAD)] = (200, {"statuses": []})
+        self.routes[("GET", BASE + "/compare/main...%s" % HEAD)] = (200, {"behind_by": 0})
+        self.routes[("GET", BASE + "/pulls/5/reviews")] = (200, [])
+        self.routes[("GET", BASE + "/issues/5/comments")] = (200, [])
+        self.routes[("GET", BASE + "/pulls/5/comments")] = (200, [])
+        self.routes[("GET", BASE + "/pulls/5/files")] = (200, [
+            {"status": "modified", "filename": "config/credencial-servicio.yaml", "additions": 1, "deletions": 1,
+             "patch": "-token: %s\n+token: %s" % (SECRET_VALUE, SECRET_VALUE[::-1])}])
+        code, out, err = self.itm("read", "demo", "--pr", "5")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(SECRET_VALUE, out)
+        self.assertNotIn(SECRET_VALUE[::-1], out)
