@@ -498,12 +498,14 @@ def alive(session):
     return bool(session) and processes.alive(session.get("pid"), session.get("fingerprint"))
 
 
-def close(session, grace=GRACE):
+def close(session, grace=GRACE, window=True):
     """Cut the session: Ctrl+C, up to `grace` seconds to end, then the
     process tree. True if it ended with the Ctrl+C, False if it had to be
-    cut (or had already ended: then None)."""
+    cut (or had already ended: then None). With `window`, its window is
+    closed too (a failure only warns: `release` says it)."""
+    forget = _tmux_forget if window else (lambda session: None)
     if not alive(session):
-        _tmux_forget(session)
+        forget(session)
         return None
     pid = session["pid"]
     if session.get("launcher") == "tmux" and session.get("target"):
@@ -522,7 +524,7 @@ def close(session, grace=GRACE):
     deadline = time.monotonic() + (grace if sent else 0)
     while time.monotonic() < deadline:
         if not alive(session):
-            _tmux_forget(session)
+            forget(session)
             return True
         time.sleep(0.2)
     # Checked again just before: the pid could have been given to another
@@ -535,10 +537,31 @@ def close(session, grace=GRACE):
         deadline = time.monotonic() + 10
         while alive(session) and time.monotonic() < deadline:
             time.sleep(0.1)
-    _tmux_forget(session)
+    forget(session)
     if alive(session):
         raise ItmError("%s (pid %d) could not be cut." % (session.get("name"), pid))
     return False
+
+
+def window_open(session):
+    """True if the window of the session is still there, False if not, None
+    if it cannot be told (the alive template did not run). A headless
+    session has no window."""
+    if not session:
+        return False
+    if session.get("launcher") == "command":
+        return _command_window(session)
+    if session.get("launcher") == "tmux" and session.get("target"):
+        return _tmux_is_session(session)
+    return False
+
+
+def release(session, grace=GRACE):
+    """Cut a session that was kept open for the person (Ctrl+C first) and
+    close its window: None when both are done, or why its window is left,
+    for the next pass to try again. ItmError if it could not be cut."""
+    close(session, grace, window=False)
+    return _tmux_forget(session)
 
 
 # --- headless
@@ -608,24 +631,31 @@ def _tmux_is_session(session):
 def _tmux_forget(session):
     """Close the window of a session that ended (with remain-on-exit, it would
     stay), only if it is still its window. With the command launcher, the
-    close template, if the alive template says the window is there."""
+    close template, if the alive template says the window is there. None if
+    the window is closed (or was not there), or why it is left."""
     if session and session.get("launcher") == "command":
         there = _command_window(session)
+        failure = None
         if there is None:
+            failure = "%s could not say whether it is still there" % template_variable("alive")
             sys.stderr.write("warning: %s could not say whether the window of %s is still there: it is not "
                              "closed\n" % (template_variable("alive"), session.get("name")))
         if there:
             try:
                 closed = _run_template(session, "close")
-                failure = None if closed.returncode == 0 else "exited with %d: %s" % (closed.returncode,
-                                                                                    _said(closed))
+                failure = None if closed.returncode == 0 else "%s exited with %d: %s" % (
+                    template_variable("close"), closed.returncode, _said(closed))
             except ItmError as error:
                 failure = str(error)
             if failure:
                 sys.stderr.write("warning: the window of %s was not closed: %s\n" % (session.get("name"), failure))
-        return
+        return failure
     if session and session.get("launcher") == "tmux" and session.get("target") and _tmux_is_session(session):
-        _tmux(["kill-window", "-t", session["target"]])
+        killed = _tmux(["kill-window", "-t", session["target"]])
+        if killed.returncode != 0:
+            return "tmux did not close its window: %s" % (killed.stderr.decode("utf-8", "replace").strip()
+                                                          or "exit %d" % killed.returncode)
+    return None
 
 
 def read_screen(session):

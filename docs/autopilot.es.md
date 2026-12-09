@@ -153,7 +153,7 @@ contestar.
 | --- | --- | --- | --- |
 | `ITM_AUTOPILOT_COMMAND_OPEN` | sí | Abre una ventana que corre la sesión | 0: abrió; otro: el lanzamiento falla |
 | `ITM_AUTOPILOT_COMMAND_ALIVE` | sí | Dice si la ventana sigue ahí | 0: sigue; otro: no |
-| `ITM_AUTOPILOT_COMMAND_CLOSE` | sí | Cierra la ventana | 0: cerró; otro: un aviso |
+| `ITM_AUTOPILOT_COMMAND_CLOSE` | sí | Cierra la ventana | 0: cerró; otro: un aviso (la de una ventana que quedó para la persona se reintenta en la pasada siguiente) |
 | `ITM_AUTOPILOT_COMMAND_READ` | no | Escribe en su salida el texto de la pantalla de la ventana | 0: la leyó; otro: no |
 | `ITM_AUTOPILOT_COMMAND_HANDLE` | no | Dónde está el handle en el JSON que contesta la plantilla de abrir: claves separadas por puntos (`result.terminal.handle`) | |
 | `ITM_AUTOPILOT_COMMAND_READY` | no | Dice si la aplicación puede abrir ventanas ahora (está abierta), con hasta 20 segundos para contestar | 0: lista; otro, o sin respuesta a tiempo: no está lista |
@@ -259,6 +259,18 @@ Dos pasadas nunca se superponen: una toma el candado del autopiloto o termina.
   plantilla de lista del lanzador por comandos fallando (y entonces tampoco
   retoma). Una sesión que pasa `ITM_AUTOPILOT_HOURS` se corta y su issue queda
   `needs-person`.
+- Una sesión que termina como `needs-person` con su proceso vivo (corrió
+  `finish --needs-person`, el merge que dijo no es tal, o terminó su turno y
+  quedó quieta) no se corta, con los lanzadores tmux y por comandos: su
+  agente espera al final de su turno y su ventana queda abierta, para que
+  leas qué intentó y le escribas. No cuenta para `ITM_AUTOPILOT_SESSIONS` ni
+  para `ITM_AUTOPILOT_HOURS`, y no se le aplica el control de quieta: en su
+  lugar se lanza otro issue. Cada pasada la vuelve a mirar, y cuando el issue
+  se cierra o pierde `needs-person` la corta (Ctrl+C primero) y cierra su
+  ventana; si cerrarla falla (la terminal no contesta), la pasada siguiente
+  lo reintenta. Si cerrás su ventana vos, se olvida. `itm autopilot stop` no
+  las corta; la que corta el tope de horas o `stop` se cierra como siempre.
+  `itm autopilot status` las lista aparte de las que corren.
 - `itm autopilot status` (qué se tomaría), `itm autopilot summary [--days N]
   [--quality]` (qué hizo, qué lo frenó, el costo y si lo mergeado acertó) y la
   línea del autopiloto de `itm doctor`, que lee la última pasada sin red.

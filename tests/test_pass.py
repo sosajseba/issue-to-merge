@@ -7,10 +7,13 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from issue_to_merge import agents, finish, launchers, processes
@@ -573,6 +576,215 @@ class CommandLauncherPassTest(PassCase):
         with contextlib.redirect_stdout(out):
             autopilot_status.show_sessions(self.root, None)
         self.assertIn("demo@7: its screen could not be read", out.getvalue())
+
+
+class KeptWindowCases:
+    """A session that ends as needs-person with its process alive keeps its
+    window for the person, out of the caps, until its issue is closed or
+    loses needs-person; a close that fails is tried again. The same cases
+    for each launcher with a window."""
+
+    def window_there(self, session):
+        raise NotImplementedError
+
+    def break_close(self):
+        """Make closing the window fail; returns the function that heals it."""
+        raise NotImplementedError
+
+    def kept_one(self):
+        with open(str(self.root / "itm.env"), "a", encoding="utf-8") as handle:
+            handle.write("ITM_AUTOPILOT_SESSIONS=1\n")
+        self.issue(7)
+        self.agent_does(7, "needs:the schema needs a decision")
+        self.run_pass()
+        self.finished(7)
+        self.issue(8)
+        self.agent_does(8, "work")
+        self.run_pass()
+        return self.session(7)
+
+    def test_needs_person_keeps_its_process_and_window(self):
+        session = self.kept_one()
+        self.assertEqual(self.labels(7), ["needs-person"])
+        self.assertIn("the schema needs a decision", self.comments[-1][1])
+        self.assertTrue(launchers.alive(session), "the agent is not cut")
+        self.assertFalse((self.out / "7.interrupted").exists())
+        self.assertTrue(self.window_there(session), "its window stays open")
+        record = self.record(7)
+        self.assertTrue(record["closed"] and record["kept"])
+        self.started(8)  # its slot is free: the cap is one session
+        self.run_pass()
+        self.assertTrue(launchers.alive(session), "the next pass keeps it while the issue waits")
+        last = json.loads(rounds.last_pass_file(self.root).read_text(encoding="utf-8"))
+        self.assertEqual((last["running"], last["kept"]), (["demo@8"], ["demo@7"]))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            autopilot_status.show_sessions(self.root, None)
+        self.assertIn("Kept open for the person", out.getvalue())
+        self.assertIn("demo@7: waits for the person", out.getvalue())
+
+    def released(self, session):
+        self.assertTrue(wait_for(lambda: not launchers.alive(session)))
+        self.assertTrue((self.out / "7.interrupted").exists(), "it is cut with Ctrl+C first")
+        self.assertFalse(self.window_there(session), "its window is closed")
+        self.assertTrue(self.record(7)["released"])
+        self.assertNotIn("demo@7", rounds.kept_records(self.root))
+
+    def test_closing_the_issue_releases_it(self):
+        session = self.kept_one()
+        self.fake.items[7]["state"] = "closed"
+        self.run_pass()
+        self.released(session)
+
+    def test_removing_needs_person_releases_it(self):
+        session = self.kept_one()
+        self.fake.items[7]["labels"] = []
+        self.run_pass()
+        self.released(session)
+        self.assertEqual(self.record(7)["release"], "the label needs-person was removed")
+
+    def test_a_close_that_fails_is_tried_again(self):
+        session = self.kept_one()
+        self.fake.items[7]["labels"] = []
+        heal = self.break_close()
+        self.run_pass()
+        self.assertTrue(self.window_there(session), "its window is still there")
+        record = self.record(7)
+        self.assertFalse(record.get("released"))
+        self.assertEqual(record["release"], "the label needs-person was removed")
+        self.assertIn("demo@7", json.loads(rounds.last_pass_file(self.root).read_text(encoding="utf-8"))["kept"])
+        heal()
+        self.run_pass()
+        self.released(session)
+
+    def test_its_issue_is_not_launched_while_the_close_is_pending(self):
+        self.issue(7)
+        self.agent_does(7, "needs:a decision", "work")
+        self.run_pass()
+        self.finished(7)
+        self.run_pass()
+        session = self.session(7)
+        self.assertTrue(self.record(7)["kept"])
+        self.fake.items[7]["labels"] = []
+        heal = self.break_close()
+        self.run_pass()
+        self.assertEqual((self.out / "7.count").read_text(), "1", "not launched over the session kept")
+        self.assertTrue(self.window_there(session))
+        self.assertTrue(self.record(7)["release"])
+        heal()
+        self.run_pass()
+        # Released, the same pass takes the issue again (a new record).
+        self.assertTrue(wait_for(lambda: not launchers.alive(session)))
+        self.assertTrue((self.out / "7.interrupted").exists(), "it is cut with Ctrl+C first")
+        self.started(7, 1)
+        self.assertNotEqual(self.session(7)["pid"], session["pid"])
+
+    def test_a_dry_run_neither_keeps_nor_releases(self):
+        self.issue(7)
+        self.agent_does(7, "needs:a decision")
+        self.run_pass()
+        self.finished(7)
+        self.run_pass(dry_run=True)
+        self.assertFalse(self.record(7).get("closed"))
+        self.run_pass()
+        session = self.session(7)
+        self.fake.items[7]["state"] = "closed"
+        before = self.writes()
+        self.run_pass(dry_run=True)
+        self.assertEqual(self.writes(), before)
+        self.assertTrue(launchers.alive(session))
+        self.assertTrue(self.window_there(session))
+        self.assertFalse(self.record(7).get("release"))
+
+    def test_quiet_after_its_turn_it_is_kept(self):
+        self.issue(7)
+        self.agent_does(7, "idle")
+        self.run_pass()
+        turn = self.out / (self.record(7)["session_id"] + ".turn")
+        self.assertTrue(wait_for(turn.is_file))
+        old = time.time() - 21 * 60
+        os.utime(str(turn), (old, old))
+        self.run_pass()
+        session = self.session(7)
+        self.assertEqual(self.labels(7), ["needs-person"])
+        self.assertIn("stayed quiet", self.comments[-1][1])
+        self.assertTrue(launchers.alive(session))
+        self.assertTrue(self.window_there(session))
+        self.assertTrue(self.record(7)["kept"])
+
+    def test_cut_by_the_hours_it_is_still_closed(self):
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.started(7)
+        session = self.session(7)
+        self.edit_record(7, started=int(time.time()) - 3 * 3600)
+        self.run_pass()
+        self.assertTrue((self.out / "7.interrupted").exists())
+        self.assertFalse(self.window_there(session))
+        self.assertFalse(self.record(7).get("kept"))
+
+
+class CommandKeptWindowTest(KeptWindowCases, PassCase):
+    launcher = "command"
+
+    def setUp(self):
+        super().setUp()
+        text, self.state = command_launcher(self.tmp)
+        with open(str(self.root / "itm.env"), "a", encoding="utf-8") as handle:
+            handle.write("\n" + text)
+
+    def window_there(self, session):
+        return (self.state / session["target"]).exists()
+
+    def break_close(self):
+        flag = self.state / "fail-close"
+        flag.touch()
+        return flag.unlink
+
+    def test_a_window_the_person_closed_is_forgotten(self):
+        session = self.kept_one()
+        processes.kill_tree(session["pid"])
+        self.assertTrue(wait_for(lambda: not launchers.alive(session)))
+        (self.state / session["target"]).unlink()
+        self.run_pass()
+        self.assertTrue(self.record(7)["released"])
+        self.assertNotIn(["close", session["target"]], calls(self.state))
+
+
+@unittest.skipIf(os.name == "nt", "tmux does not run on Windows")
+class TmuxKeptWindowTest(KeptWindowCases, PassCase):
+    launcher = "tmux"
+
+    def setUp(self):
+        if not shutil.which("tmux"):
+            if os.environ.get("ITM_TEST_TMUX"):
+                self.fail("ITM_TEST_TMUX is set and tmux is not installed")
+            self.skipTest("tmux is not installed")
+        super().setUp()
+        # A tmux server of its own, never the one of the person.
+        socket_dir = Path(tempfile.mkdtemp(prefix="itm-tmux-", dir="/tmp"))
+        patcher = mock.patch.dict(os.environ, {"TMUX_TMPDIR": str(socket_dir)})
+        patcher.start()
+        os.environ.pop("TMUX", None)
+        self.addCleanup(shutil.rmtree, str(socket_dir), True)
+        self.addCleanup(patcher.stop)
+        self.addCleanup(subprocess.run, ["tmux", "kill-server"], stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL)
+
+    def window_there(self, session):
+        windows = subprocess.run(["tmux", "list-windows", "-a", "-F", "#{window_id}"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL).stdout.decode().split()
+        return session["target"] in windows
+
+    def break_close(self):
+        """tmux does not answer: neither the Ctrl+C nor the close go."""
+        def broken(arguments):
+            raise ItmError("tmux could not run: it does not answer.")
+        patcher = mock.patch.object(launchers, "_tmux", broken)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return patcher.stop
 
 
 class ReadyTemplatePassTest(PassCase):

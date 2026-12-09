@@ -151,7 +151,7 @@ through a shell, from the work folder, with up to 60 seconds to answer.
 | --- | --- | --- | --- |
 | `ITM_AUTOPILOT_COMMAND_OPEN` | yes | Opens a window that runs the session | 0: opened; anything else: the launch fails |
 | `ITM_AUTOPILOT_COMMAND_ALIVE` | yes | Says whether the window is still there | 0: it is; anything else: it is not |
-| `ITM_AUTOPILOT_COMMAND_CLOSE` | yes | Closes the window | 0: closed; anything else: a warning |
+| `ITM_AUTOPILOT_COMMAND_CLOSE` | yes | Closes the window | 0: closed; anything else: a warning (a window kept for the person is tried again by the next pass) |
 | `ITM_AUTOPILOT_COMMAND_READ` | no | Writes the text on the screen of the window to its output | 0: read; anything else: not read |
 | `ITM_AUTOPILOT_COMMAND_HANDLE` | no | Where the handle is in the JSON that the open template answers: keys separated by dots (`result.terminal.handle`) | |
 | `ITM_AUTOPILOT_COMMAND_READY` | no | Says whether the application can open windows now (it is open), with up to 20 seconds to answer | 0: ready; anything else, or no answer in time: not ready |
@@ -256,6 +256,19 @@ Two passes never overlap: a pass takes the lock of the autopilot or ends.
   reached, or with the ready template of the command launcher failing (nor
   does it resume then). A session that passes `ITM_AUTOPILOT_HOURS` is cut and its
   issue becomes `needs-person`.
+- A session that ends as `needs-person` with its process alive (it ran
+  `finish --needs-person`, the merge it claimed is not one, or it ended its
+  turn and stayed quiet) is not cut, with the tmux and the command
+  launchers: its agent waits at the end of its turn and its window stays
+  open, so you can read what it tried and write to it. It does not count in
+  `ITM_AUTOPILOT_SESSIONS` nor in `ITM_AUTOPILOT_HOURS`, and the quiet check
+  does not apply to it: another issue is launched in its slot. Each pass
+  looks at it again, and once the issue is closed or loses `needs-person`
+  it cuts it (Ctrl+C first) and closes its window; if the close fails (the
+  terminal does not answer), the next pass tries again. If you close its
+  window yourself, it is forgotten. `itm autopilot stop` does not cut these;
+  one cut by the hours cap or by `stop` is closed as before.
+  `itm autopilot status` lists them apart from the running ones.
 - `itm autopilot status` (what would be taken), `itm autopilot summary
   [--days N] [--quality]` (what it did, what stopped it, the cost, and
   whether what was merged got it right) and the autopilot line of
