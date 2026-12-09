@@ -30,7 +30,8 @@ adds it, on GitHub.
 In a repo of catalog/autopilot.tsv, an issue the autopilot would take (the
 logged-in account is an approver of the repo, and it carries none of manual,
 on-hold, in-progress or needs-person) stops if its body has no
-"## Acceptance criteria" with at least one line: write them, or add manual.
+"## Acceptance criteria" (or a heading of the row's criteria= option) with at
+least one line: write them, or add manual.
 Outside a session, one that passes says so in a line. The label names are the
 ones of the repo's row.
 """
@@ -43,7 +44,7 @@ from ..published import check_policy, plain, repo_name
 # merged pull request is a person's approval to revert it.
 MANUAL = "manual"
 REVERT = "revert"
-CRITERIA = ("Acceptance criteria",)
+CRITERIA = (autopilot.CRITERIA_HEADING,)
 
 
 def configure(parser):
@@ -75,8 +76,9 @@ def takes(gh, row, labels):
     return row.is_approver(login)
 
 
-def has_criteria(body):
-    text = candidates.section(body, CRITERIA)
+def has_criteria(body, headings=CRITERIA):
+    """True if the body has one of headings with at least one line under it."""
+    text = candidates.section(body, headings)
     return bool(text and text.strip())
 
 
@@ -100,9 +102,11 @@ def create(gh, root, owner, repo, title, body, labels, dry_run=False):
         labels.append(manual)
     # An issue the autopilot would take needs criteria it can be checked by.
     autopilot_takes = bool(row) and takes(gh, row, labels)
-    if autopilot_takes and not has_criteria(body):
-        raise ItmError("The autopilot would take this issue and its body has no \"## Acceptance criteria\" with "
-                       "at least one line: write them, or add the %s label." % manual)
+    if autopilot_takes and not has_criteria(body, row.criteria_headings):
+        # The repo's own name for the heading, if its row gives one.
+        expected = row.criteria_headings[1] if len(row.criteria_headings) > 1 else row.criteria_headings[0]
+        raise ItmError("The autopilot would take this issue and its body has no \"## %s\" with "
+                       "at least one line: write them, or add the %s label." % (expected, manual))
 
     # 1. The same policy a pull request gets.
     check_policy(root, [(title, "issue title"), (body, "issue body")], "The title or the body of the issue")

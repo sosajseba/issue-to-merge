@@ -168,10 +168,12 @@ class SettingsTest(AutopilotCase):
 
     def test_options(self):
         repo = self.load("other-org/tool\tocto-dev\tmerge\t3\tdepends-on=Depende de|Needs\t"
-                         "zone=Zona\tlabel-on-hold=waiting\n").repos[0]
+                         "zone=Zona\tcriteria=Criterios de aceptacion\tlabel-on-hold=waiting\n").repos[0]
         self.assertEqual((repo.owner, repo.repo, repo.mode, repo.sessions), ("other-org", "tool", "merge", 3))
         self.assertEqual(repo.depends_headings, ["Depends on", "Depende de", "Needs"])
         self.assertEqual(repo.zone_headings, ["Zone", "Zona"])
+        self.assertEqual(repo.criteria_headings, ["Acceptance criteria", "Criterios de aceptacion"])
+        self.assertEqual(self.load("demo\tocto-dev\n").repos[0].criteria_headings, ["Acceptance criteria"])
         self.assertEqual(repo.label("on-hold"), "waiting")
 
     def test_global_settings(self):
@@ -198,6 +200,9 @@ class SettingsTest(AutopilotCase):
             "demo\tocto-dev\tpr\t0\n",                 # sessions not positive
             "demo\tocto-dev\tpr\tmany\n",
             "demo\tocto-dev\tpr\t1\tcolor=red\n",      # unknown option
+            "demo\tocto-dev\tpr\t1\tcriteria=\n",       # an empty heading
+            "demo\tocto-dev\tpr\t1\tcriteria=A|\n",     # an empty heading after |
+            "demo\tocto-dev\tpr\t1\tcriteria=## A\n",   # with #
             "demo\tocto-dev\tpr\t1\tjust-text\n",
             "demo\t*\n",                              # no wildcard for anybody
             "demo\tocto-dev\tpr\t1\tzone=## Zone\n",
