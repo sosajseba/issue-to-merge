@@ -34,8 +34,9 @@ jobs:
           - os: ubuntu-latest
             python: "3.8"
     runs-on: ${{ matrix.os }}
-    # macOS and Windows take 10 to 14 minutes and a slow runner more:
-    # the limit stops a hung run, not a slow one (#74, #83).
+    # The tests run in parallel, one module per process (tests/parallel.py):
+    # one after another, macOS and Windows took 15 to 20 minutes (#83). The
+    # limit stops a hung run, not a slow one (#74, #83).
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,7 +68,7 @@ jobs:
         env:
           PYTHONPATH: src
           ITM_TEST_TMUX: "1"
-        run: python -m unittest discover -s tests -t . -v
+        run: python tests/parallel.py
 
       - name: install and run
         shell: bash
@@ -108,7 +109,7 @@ jobs:
         env:
           PYTHONPATH: src
           ITM_TEST_TMUX: "1"
-        run: python -m unittest discover -s tests -t . -v
+        run: python tests/parallel.py
 
       - name: install and run
         run: |

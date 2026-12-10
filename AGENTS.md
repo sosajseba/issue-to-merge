@@ -45,7 +45,7 @@ as one issue and one pull request.
 | `docs/` | Documentation of contracts a repo can meet (`instances.md`), the autopilot (`autopilot.md`: configuration, approval, modes, launchers, schedulers, the adapter interface) and the guide to try it on a Mac (`macos.md`), in English and Spanish |
 | `docs/demo/` | The demo of the README: `demo.py` runs the real circuit against a local remote and the fake GitHub of the tests and draws `circuit.svg`; `tests/test_demo.py` checks it is up to date |
 | `examples/` | Minimal repos that meet those contracts, used by the tests |
-| `tests/` | Unit and end-to-end tests (`unittest`) |
+| `tests/` | Unit and end-to-end tests (`unittest`), and `parallel.py`, which runs them one module per process |
 | `.github/workflows/test.yml` | CI: Linux, macOS and Windows, Python 3.8 and the newest (3.8 on Linux, in a container), and the package (sdist and wheel) installed in a clean environment |
 | `.github/workflows/publish.yml` | Publishes the package on PyPI when a release `v<version>` is published, with trusted publishing (environment `pypi`) |
 
@@ -79,6 +79,11 @@ PYTHONPATH=src python -m unittest discover -s tests -t . -v
 ```
 
 (On Windows PowerShell: `$env:PYTHONPATH="src"; python -m unittest discover -s tests -t . -v`.)
+
+The CI runs them with `python tests/parallel.py` (same environment): each
+module in its own process, as many at once as CPUs, the output of each one
+whole when it ends and the slowest modules at the end. It is faster on a
+machine of your own too.
 
 - Every change comes with its tests, and a test that is meant to catch a bug
   must fail without the fix.

@@ -17,7 +17,7 @@ You need git and Python 3.8 or newer. There is nothing else to install.
 ```sh
 git clone https://github.com/<you>/issue-to-merge
 cd issue-to-merge
-PYTHONPATH=src python -m unittest discover -s tests -t . -v
+PYTHONPATH=src python -m unittest discover -s tests -t . -v   # or, in parallel: python tests/parallel.py
 PYTHONPATH=src python -m issue_to_merge --help
 ```
 
