@@ -58,7 +58,7 @@ the same confirmations.
 | `itm clone` | Clone a repo into `repos/` with identity and hooks | available |
 | `itm branch` | Work branch from the up-to-date default branch; `--worktree` for its own worktree; `work-folder` is the work folder's own repo | available |
 | `itm commit` | Commit with a diffstat first | available |
-| `itm push` | Push the work branch and, with `--pr`, open the pull request; `--dry-run` runs every check without publishing | available |
+| `itm push` | Push the work branch and, with `--pr`, open the pull request (or update the title and body of the open one); `--dry-run` runs every check without publishing | available |
 | `itm sync-main` | Bring the current default branch into the work branch | available |
 | `itm update` | Bring the work folder (its rules) and the journal up to date, fast-forward only, asking the remote at most every 30 minutes (`--force` asks now), and clean up the merged branches of the work folder | available |
 | `itm update-repos` | Safe fast-forward of the clones and cleanup of merged branches | available |
@@ -183,7 +183,9 @@ read: what cannot be read or asked stays as pending.
   the default branch, with `itm push --dry-run` first. Afterwards the person
   gets the link and what changes, in a few lines;
 - the pushes that follow to the same branch while the pull request is open: a
-  red CI, a correction the person asked for;
+  red CI, a correction the person asked for; and the update of its title and
+  body with `itm push --pr` when what it does changed, as long as the new
+  text tells what the pull request does;
 - rerunning the failed or cancelled jobs of the pull request's CI (`itm ci --rerun`), once; a job that never got a runner (GitHub had no capacity) is rerun up to 5 attempts, while no other job of its runner label is queued or running;
 - **the merge of the own pull request with `itm merge`**, once the CI
   finished green. The command checks, failing closed, that the pull request is

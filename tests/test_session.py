@@ -5,6 +5,7 @@ import json
 import os
 import unittest
 from unittest import mock
+from urllib.parse import urlencode
 
 from issue_to_merge import session
 
@@ -146,6 +147,10 @@ class AttributionTest(CircuitCase):
         self.committed_branch()
         api = FakeServer()
         self.addCleanup(api.close)
+        # No pull request open yet for the branch: the push opens it.
+        api.routes["/repos/octo-org/demo/pulls?" + urlencode(
+            {"head": "octo-org:feature/change", "base": "main", "state": "open"})] = (
+            200, {"Content-Type": "application/json"}, b"[]")
         api.routes["/repos/octo-org/demo/pulls"] = (
             201, {"Content-Type": "application/json"},
             json.dumps({"number": 5, "html_url": "https://github.com/octo-org/demo/pull/5"}).encode())
