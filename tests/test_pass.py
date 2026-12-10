@@ -99,6 +99,11 @@ class FakeAdapter(agents.Adapter):
     def cost(self, session_id):
         return {"cost_usd": 0.25, "tokens": 1000}
 
+    CATCH_UP = {"sync_main": 2, "minutes": 12.0, "tokens": 300, "session_minutes": 40.0, "session_tokens": 1000}
+
+    def catch_up(self, session_id):
+        return dict(self.CATCH_UP)
+
     def budget(self, state_dir=None):
         return self.allowed
 
@@ -408,6 +413,7 @@ class EndTest(PassCase):
         self.assertTrue((self.out / "7.interrupted").exists(), "the session that finished is cut")
         row = self.history()[-1]
         self.assertEqual((row["end"], row["pr"], row["cost_usd"]), ("merged", 12, 0.25))
+        self.assertEqual(row["catch_up"], FakeAdapter.CATCH_UP)
         self.assertTrue(self.record(7)["closed"])
 
     def test_a_claimed_merge_that_is_not_one(self):
@@ -894,6 +900,7 @@ class ResumeTest(PassCase):
         self.run_pass()
         self.assertEqual(self.labels(7), ["in-progress"])
         self.assertEqual([row["end"] for row in self.history()], ["resumed"])
+        self.assertIsNone(self.history()[0]["catch_up"], "read once, when the session is closed")
 
     def test_not_resumed_with_manual(self):
         self.issue(7)
@@ -1136,6 +1143,26 @@ class CommandsTest(PassCase):
         self.assertIn("2 sessions ended, 1 merged, 1 needing a person, 0 resumed; cost reported USD 2.00", lines[0])
         self.assertTrue(any("1x a decision" in line for line in lines))
         self.assertFalse(any("#3" in line for line in lines))
+
+    def test_summary_of_catching_up(self):
+        now = int(time.time())
+        for number, caught in ((7, {"sync_main": 2, "minutes": 12.0, "tokens": 300, "session_minutes": 40.0,
+                                    "session_tokens": 1000}),
+                               (8, {"sync_main": 0, "minutes": None, "tokens": None, "session_minutes": 10.0,
+                                    "session_tokens": 1000}),
+                               (9, None), (10, {"sync_main": "two", "session_minutes": 1.0, "session_tokens": 1})):
+            rounds._append(rounds.history_file(self.root), {
+                "at": now, "repo": "%s/demo" % OWNER, "number": number, "end": "merged", "minutes": 40,
+                "catch_up": caught})
+        lines = []
+        autopilot_summary.summary(self.root, 7, out=lines.append)
+        line = dict((number, next(line for line in lines if "demo#%d " % number in line)) for number in (7, 8, 9, 10))
+        self.assertIn("[2 sync-main; after ready 12.0 min (30%), 300 tokens (30%)]", line[7])
+        self.assertIn("[0 sync-main; never ready]", line[8])
+        self.assertNotIn("sync-main", line[9])
+        self.assertNotIn("sync-main", line[10], "a value it does not understand is left out")
+        self.assertIn("Catching up with the default branch, 2 sessions read: 2 sync-main in 1 of them; after the "
+                      "pull request was ready, 12.0 min (24%) and 300 tokens (15%).", lines)
 
     def test_the_line_of_doctor(self):
         text, attention = rounds.doctor_line(self.root)

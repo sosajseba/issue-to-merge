@@ -232,6 +232,11 @@ class Adapter:
         """What a finished session consumed: a dict, or None if it cannot be read."""
         raise NotImplementedError
 
+    def catch_up(self, session_id):
+        """What catching up with the default branch cost a finished session
+        (see catch_up_of), or None if the agent cannot tell."""
+        return None
+
     def budget(self, state_dir=None):
         """None if there is no budget, or (allowed, reason). Without the figure
         nothing launches. state_dir: where a call may leave its files."""
@@ -542,6 +547,67 @@ def weekly_usage(text):
         if isinstance(week, dict) and isinstance(week.get("utilization"), (int, float)):
             last = (float(week["utilization"]), week.get("resetsAt"))
     return last
+
+
+# A command line that runs `itm sync-main` or `itm merge`: at the start of one
+# of its commands (also chained after a cd, by its path or with the long name
+# of the command), never as the argument of another (echo itm merge).
+_ITM_RUN = r"(?:^|[;&|(\n])\s*(?:\S*/)?(?:itm|issue-to-merge)\s+%s(?=\s|$|[;&|)])"
+SYNC_MAIN_RE = re.compile(_ITM_RUN % "sync-main")
+MERGE_RE = re.compile(_ITM_RUN % "merge")
+
+
+def _bash_commands(entry):
+    """(id, command) of each Bash call of a transcript line."""
+    message = entry.get("message") if entry.get("type") == "assistant" else None
+    content = message.get("content") if isinstance(message, dict) else None
+    for block in content if isinstance(content, list) else ():
+        if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "Bash":
+            data = block.get("input") if isinstance(block.get("input"), dict) else {}
+            if isinstance(data.get("command"), str):
+                yield block.get("id"), data["command"]
+
+
+def catch_up_of(main_lines, responses):
+    """What catching up with the default branch cost, from the lines of the
+    session's own transcript and its model responses (those of its subagents
+    too): how many times it ran `itm sync-main`, and the minutes and tokens
+    spent after its pull request was ready (its first `itm merge`), with the
+    minutes and tokens of the whole session to give their share. Without a
+    merge attempt, the minutes and tokens after it are None."""
+    from .commands.usage import _local
+    stamps, seen, sync_main, ready = [], set(), 0, None
+    for raw in main_lines:
+        try:
+            entry = json.loads(raw)
+        except ValueError:
+            continue  # a line half written
+        if not isinstance(entry, dict):
+            continue
+        when = _local(entry.get("timestamp")) if isinstance(entry.get("timestamp"), str) else None
+        if when is not None:
+            stamps.append(when)
+        for key, command in _bash_commands(entry):
+            if key in seen:
+                continue  # the same call, copied when the session is resumed
+            seen.add(key)
+            if SYNC_MAIN_RE.search(command):
+                sync_main += 1
+            if ready is None and when is not None and MERGE_RE.search(command):
+                ready = when
+    total_tokens, after_tokens = 0, 0
+    for response in responses:
+        tokens = sum(response.tokens)
+        total_tokens += tokens
+        when = _local(response.stamp) if response.stamp else None
+        if ready is not None and when is not None and when >= ready:
+            after_tokens += tokens
+    span = (max(stamps) - min(stamps)).total_seconds() / 60.0 if stamps else 0.0
+    after = (max(stamps) - ready).total_seconds() / 60.0 if ready is not None else None
+    return {"sync_main": sync_main,
+            "minutes": round(after, 1) if after is not None else None,
+            "tokens": after_tokens if ready is not None else None,
+            "session_minutes": round(span, 1), "session_tokens": total_tokens}
 
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -870,6 +936,30 @@ class ClaudeCode(Adapter):
                 counts[field] += value
         total = sum(sum(counts.values()) for counts in models.values())
         return {"models": models, "tokens": total, "cost_usd": cost}
+
+    def catch_up(self, session_id):
+        """From the transcript (catch_up_of); None without one, or if the
+        session's own transcript cannot be read."""
+        from .commands.usage import Transcripts
+        files = self.transcripts(session_id)
+        if not files:
+            return None
+        transcripts = Transcripts()
+        main_lines = []
+        for path in files:
+            subagent = path.parent.name == "subagents"
+            try:
+                with open(str(path), "rb") as handle:
+                    for raw in handle:
+                        if not subagent:
+                            main_lines.append(raw)
+                        if b'"usage"' in raw:
+                            transcripts._line(raw, path.parent.name, session_id, subagent=subagent)
+            except OSError as error:
+                warn("%s could not be read: %s" % (path, error.strerror or error))
+                if not subagent:
+                    return None
+        return catch_up_of(main_lines, transcripts.responses.values())
 
     def activity(self, session_id):
         """From its transcript: the turn ended when the last message of the

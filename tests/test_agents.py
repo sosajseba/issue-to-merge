@@ -333,6 +333,57 @@ class CostTest(Folder):
         self.assertEqual(cost["models"]["haiku"]["input_tokens"], 1)
 
 
+def bash_call(call_id, command, at):
+    return json.dumps({"type": "assistant", "timestamp": "2026-12-01T%s.000Z" % at, "sessionId": "s-1",
+                       "message": {"id": "b-" + call_id, "content": [
+                           {"type": "tool_use", "id": call_id, "name": "Bash", "input": {"command": command}}]}})
+
+
+def assistant(message_id, at, tokens):
+    return transcript_line(message_id, "opus", tokens, timestamp="2026-12-01T%s.000Z" % at)
+
+
+class CatchUpTest(Folder):
+    def catch_up(self, lines, subagent=()):
+        projects = self.tmp / "claude" / "projects" / "-work"
+        write(projects / "s-1.jsonl", "\n".join(lines) + "\n")
+        if subagent:
+            write(projects / "s-1" / "subagents" / "agent-a.jsonl", "\n".join(subagent) + "\n")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.tmp / "claude")}):
+            return agents.ClaudeCode().catch_up("s-1")
+
+    def test_two_sync_main_after_the_first_merge(self):
+        merge = bash_call("t3", "itm merge demo@4", "10:30:00")
+        sync = bash_call("t4", "cd repos/demo && issue-to-merge sync-main demo@4", "10:40:00")
+        found = self.catch_up([
+            json.dumps({"type": "user", "timestamp": "2026-12-01T10:00:00.000Z", "message": {"content": "go"}}),
+            assistant("m1", "10:10:00", (100, 0, 0, 0)),
+            bash_call("t1", "itm sync-main demo@4", "10:20:00"),  # before it was ready: no catching up yet
+            bash_call("t2", "echo itm merge is next; itm ci demo@4 --wait", "10:25:00"),
+            merge,
+            sync,
+            sync,  # copied when the session was resumed: once
+            assistant("m2", "10:45:00", (200, 0, 0, 0)),
+            bash_call("t5", "itm sync-main demo@4 --with-changes", "10:50:00"),
+            merge,  # the same call, copied when the session was resumed
+            bash_call("t6", "~/.local/bin/itm merge demo@4", "11:00:00"),
+            bash_call("t7", "itm merges --help; itm sync-mainly", "11:05:00"),  # neither command
+            json.dumps({"type": "user", "timestamp": "2026-12-01T11:10:00.000Z", "message": {"content": "ok"}}),
+        ], subagent=[assistant("m3", "10:35:00", (0, 0, 0, 100)), assistant("m4", "10:05:00", (0, 0, 0, 100))])
+        self.assertEqual(found, {"sync_main": 3, "minutes": 40.0, "tokens": 300,
+                                 "session_minutes": 70.0, "session_tokens": 500})
+
+    def test_never_ready(self):
+        found = self.catch_up([bash_call("t1", "itm sync-main demo@4", "10:20:00"),
+                               assistant("m1", "10:30:00", (5, 0, 0, 0))])
+        self.assertEqual(found, {"sync_main": 1, "minutes": None, "tokens": None,
+                                 "session_minutes": 10.0, "session_tokens": 5})
+
+    def test_without_a_transcript(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.tmp / "claude")}):
+            self.assertIsNone(agents.ClaudeCode().catch_up("s-9"))
+
+
 def stream(utilization, resets=1767225600):
     return (json.dumps({"type": "system"}) + "\n" + json.dumps({
         "type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"seven_day": {

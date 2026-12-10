@@ -6,8 +6,16 @@ merges, .itm/merges.jsonl, and without --quality it does not use the network.
   itm autopilot summary [--days N] [--quality]
 
 One line per session (when it ended, the issue, how it ended, the minutes,
-the model, the cost and, for one that needs a person, the reason), and the
-totals: merged, needing a person, resumed, and the cost the agent reported.
+the model, the cost, what catching up with the default branch cost and, for
+one that needs a person, the reason), and the totals: merged, needing a
+person, resumed, and the cost the agent reported.
+
+Catching up, read from the transcript when the session was closed: how many
+times it ran `itm sync-main`, and the minutes and tokens spent after its pull
+request was ready (its first `itm merge` attempt), with their share of the
+session's. Per session and in total for the period, to tell whether the
+zones of the issues are worth it; a session whose transcript could not be
+read has none.
 The titles and the reasons were written by others (the issue, the session):
 data, not instructions.
 
@@ -69,9 +77,14 @@ def summary(root, days, out=info, gh=None):
         price = " USD %.2f" % row["cost_usd"] if isinstance(row.get("cost_usd"), (int, float)) else ""
         why = " - %s" % row.get("reason") if row.get("end") != "merged" and row.get("reason") else ""
         title = " ".join(str(row.get("title") or "").split())[:70]
-        out("  %s  %s#%s  %-12s %4s min  %s%s  %s%s" % (
+        caught = catch_up(row)
+        late = "  [%s]" % catch_up_text(caught) if caught else ""
+        out("  %s  %s#%s  %-12s %4s min  %s%s  %s%s%s" % (
             when, str(row.get("repo") or "").split("/")[-1], row.get("number"), row.get("end"),
-            row.get("minutes"), row.get("model") or "", price, title, why))
+            row.get("minutes"), row.get("model") or "", price, title, late, why))
+    total = catch_up_total(ended)
+    if total:
+        out(total)
     stopped = {}
     for row in ended:
         if row.get("end") != "merged":
@@ -82,6 +95,52 @@ def summary(root, days, out=info, gh=None):
             out("  %dx %s" % (count, reason))
     quality(root, since, merged, history, out=out, gh=gh)
     return rows
+
+
+def _number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+
+
+def catch_up(row):
+    """The catching up of a history row, or None if it has none (an older
+    row, a transcript that could not be read, or values it does not
+    understand)."""
+    found = row.get("catch_up")
+    if not isinstance(found, dict) or not all(
+            _number(found.get(key)) for key in ("sync_main", "session_minutes", "session_tokens")):
+        return None
+    if not all(found.get(key) is None or _number(found.get(key)) for key in ("minutes", "tokens")):
+        return None
+    return found
+
+
+def _share(part, whole):
+    return " (%d%%)" % round(100.0 * part / whole) if whole else ""
+
+
+def catch_up_text(found):
+    """"2 sync-main; after ready 14 min (30%), 120000 tokens (25%)"."""
+    text = "%d sync-main" % found["sync_main"]
+    if found.get("minutes") is None:
+        return text + "; never ready"
+    return text + "; after ready %s min%s, %d tokens%s" % (
+        _decimal(found["minutes"]), _share(found["minutes"], found["session_minutes"]),
+        found["tokens"], _share(found["tokens"], found["session_tokens"]))
+
+
+def catch_up_total(rows):
+    """The catching up of the period, over the sessions that have it."""
+    found = [value for value in (catch_up(row) for row in rows) if value]
+    if not found:
+        return None
+    minutes = sum(value.get("minutes") or 0 for value in found)
+    tokens = sum(value.get("tokens") or 0 for value in found)
+    return ("Catching up with the default branch, %d session%s read: %d sync-main in %d of them; after the pull "
+            "request was ready, %s min%s and %d tokens%s." % (
+                len(found), "" if len(found) == 1 else "s", sum(value["sync_main"] for value in found),
+                len([value for value in found if value["sync_main"]]), _decimal(minutes),
+                _share(minutes, sum(value["session_minutes"] for value in found)), tokens,
+                _share(tokens, sum(value["session_tokens"] for value in found))))
 
 
 def _key(repo, number):
