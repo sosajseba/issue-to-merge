@@ -165,15 +165,19 @@ class WatcherTest(unittest.TestCase):
 
 
 # The fake terminal application: `alive <state> <handle>` exits 1 for the
-# handle "gone"; `read <state> <handle>` exits 3 for "broken", sleeps for
+# handle "gone"; `show <state> <handle>` exits 0 and answers JSON with
+# "connected": false for it (as Orca does); `read <state> <handle>` exits 3 for "broken", sleeps for
 # "hangs" (then writes an idle screen, so a read that is not cut is not a
 # read error), and otherwise writes the next screen of <handle> (the last one
 # again once they run out), counting the reads in <state>/<handle>.n.
 FAKE_TERMINAL = r'''
-import os, sys, time
+import json, os, sys, time
 action, state, handle = sys.argv[1:4]
 if action == "alive":
     sys.exit(1 if handle == "gone" else 0)
+if action == "show":
+    print(json.dumps({"result": {"terminal": {"connected": handle != "gone"}}}))
+    sys.exit(0)
 if handle == "broken":
     sys.exit(3)
 if handle == "hangs":
@@ -213,7 +217,8 @@ class WatchCommandTest(unittest.TestCase):
         base = [sys.executable, str(self.tmp / "terminal.py")]
         lines = ["ITM_AGENT=claude"]
         if alive:
-            lines.append("ITM_AUTOPILOT_COMMAND_ALIVE=%s" % json.dumps(base + ["alive", str(self.state), "{handle}"]))
+            action = alive if isinstance(alive, str) else "alive"
+            lines.append("ITM_AUTOPILOT_COMMAND_ALIVE=%s" % json.dumps(base + [action, str(self.state), "{handle}"]))
         if read:
             lines.append("ITM_AUTOPILOT_COMMAND_READ=%s" % json.dumps(base + ["read", str(self.state), "{handle}"]))
         write(self.tmp / "itm.env", "\n".join(lines) + "\n" + extra)
@@ -234,6 +239,13 @@ class WatchCommandTest(unittest.TestCase):
             self.assertRegex(line.split(" ", 1)[0], r"^\d\d:\d\d:\d\d$")
         self.assertNotIn(MARK, out)
         self.assertNotIn(MARK, err)
+
+    def test_the_alive_key_of_a_json_answer(self):
+        self.configure(alive="show", extra="ITM_AUTOPILOT_COMMAND_ALIVE_KEY=result.terminal.connected\n")
+        code, out, err = self.watch("one=h1", "three=gone", "--rounds", "1")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([line.split(" ", 1)[1] for line in out.splitlines() if line.strip()],
+                         ["one: working", "three: no terminal"])
 
     def test_without_alive_a_failed_read_is_no_terminal(self):
         self.configure(alive=False)

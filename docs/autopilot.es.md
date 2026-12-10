@@ -153,6 +153,7 @@ contestar.
 | --- | --- | --- | --- |
 | `ITM_AUTOPILOT_COMMAND_OPEN` | sí | Abre una ventana que corre la sesión | 0: abrió; otro: el lanzamiento falla |
 | `ITM_AUTOPILOT_COMMAND_ALIVE` | sí | Dice si la ventana sigue ahí | 0: sigue; otro: no |
+| `ITM_AUTOPILOT_COMMAND_ALIVE_KEY` | no | Para una aplicación cuya plantilla de mirar sale con 0 también para una ventana ya cerrada y dice dentro de su respuesta JSON si sigue: dónde, con claves separadas por puntos (`result.terminal.connected`); la ventana sigue solo si el valor ahí es `true`. Una respuesta que no es JSON, o sin esa clave, es una ventana que no está | |
 | `ITM_AUTOPILOT_COMMAND_CLOSE` | sí | Cierra la ventana | 0: cerró; otro: un aviso (la de una ventana que quedó para la persona se reintenta en la pasada siguiente) |
 | `ITM_AUTOPILOT_COMMAND_READ` | no | Escribe en su salida el texto de la pantalla de la ventana | 0: la leyó; otro: no |
 | `ITM_AUTOPILOT_COMMAND_HANDLE` | no | Dónde está el handle en el JSON que contesta la plantilla de abrir: claves separadas por puntos (`result.terminal.handle`) | |
@@ -211,17 +212,21 @@ y desde cuándo. Sin la plantilla, una aplicación cerrada hace fallar cada
 lanzamiento, y su issue queda `needs-person`. El único marcador que toma es
 `{folder}`.
 
-Un ejemplo para una aplicación cuya línea de comandos abre una pestaña con un
-comando (los nombres son ilustrativos; usá los de la tuya):
+Un ejemplo, para Orca (`orca-ide`): su `terminal show` sale con 0 también para
+una pestaña que ya se cerró, con `"connected": false` en la respuesta, así que
+la plantilla de mirar va con su clave; su `status` dice adentro si la
+aplicación está corriendo. Para otra aplicación, la misma forma con sus
+comandos:
 
 ```sh
 ITM_AUTOPILOT_LAUNCHER=command
-ITM_AUTOPILOT_COMMAND_OPEN=["term-cli", "tab", "create", "--title", "itm {title}", "--cwd", "{folder}", "--command", "{command}", "--json"]
-ITM_AUTOPILOT_COMMAND_HANDLE=result.tab.id
-ITM_AUTOPILOT_COMMAND_ALIVE=["term-cli", "tab", "show", "--tab", "{handle}"]
-ITM_AUTOPILOT_COMMAND_CLOSE=["term-cli", "tab", "close", "--tab", "{handle}"]
-ITM_AUTOPILOT_COMMAND_READ=["term-cli", "tab", "read", "--tab", "{handle}", "--screen"]
-ITM_AUTOPILOT_COMMAND_READY=["term-cli", "status", "--json"]
+ITM_AUTOPILOT_COMMAND_OPEN=["orca-ide", "terminal", "create", "--worktree", "path:{folder}", "--title", "itm {title}", "--command", "{command}", "--json"]
+ITM_AUTOPILOT_COMMAND_HANDLE=result.terminal.handle
+ITM_AUTOPILOT_COMMAND_ALIVE=["orca-ide", "terminal", "show", "--terminal", "{handle}", "--json"]
+ITM_AUTOPILOT_COMMAND_ALIVE_KEY=result.terminal.connected
+ITM_AUTOPILOT_COMMAND_CLOSE=["orca-ide", "terminal", "close", "--terminal", "{handle}", "--tab", "--json"]
+ITM_AUTOPILOT_COMMAND_READ=["orca-ide", "terminal", "read", "--terminal", "{handle}", "--screen"]
+ITM_AUTOPILOT_COMMAND_READY=["orca-ide", "status", "--json"]
 ITM_AUTOPILOT_COMMAND_READY_KEY=result.runtime.reachable
 ```
 

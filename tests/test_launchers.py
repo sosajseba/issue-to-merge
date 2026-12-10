@@ -52,8 +52,10 @@ ODD = ["plain", 'with "double" quotes', "with 'single' quotes", "with  spaces", 
 # <title> <folder> <argv...>` starts the command apart and answers JSON with
 # the handle of its window (a file in <state>); `alive`, `close` and `read`
 # take the handle; `ready` answers JSON with whether its runtime is reachable
-# (not while a file unreachable is in <state>). Every call is written down as
-# it arrived. A file fail-<action> in <state> makes that action exit with 3.
+# (not while a file unreachable is in <state>); `show` takes the handle and,
+# like Orca, exits with 0 for a window already closed and answers JSON with
+# whether it is connected (text, not JSON, while a file not-json is in
+# <state>). Every call is written down as it arrived. A file fail-<action> in <state> makes that action exit with 3.
 FAKE_TERMINAL = r"""
 import json, os, subprocess, sys
 action, state = sys.argv[1], sys.argv[2]
@@ -75,6 +77,12 @@ if action == "open":
     print(json.dumps({"ok": True, "result": {"terminal": {"handle": handle, "title": title}}}))
 elif action == "alive":
     sys.exit(0 if os.path.exists(os.path.join(state, rest[0])) else 1)
+elif action == "show":
+    if os.path.exists(os.path.join(state, "not-json")):
+        print("connected")
+    else:
+        print(json.dumps({"ok": True, "result": {"terminal": {
+            "connected": os.path.exists(os.path.join(state, rest[0]))}}}))
 elif action == "close":
     os.remove(os.path.join(state, rest[0]))
 elif action == "ready":
@@ -357,6 +365,19 @@ class CommandLauncherTest(Folder):
         self.assertTrue(alive_calls)
         self.assertEqual(alive_calls[0], ["alive", session["target"]] + odd)
 
+    def test_the_alive_key_goes_with_the_session(self):
+        text, _ = command_launcher(self.tmp, {"ALIVE": [sys.executable, str(self.tmp / "terminal.py"), "show",
+                                                        str(self.state), "{handle}"]})
+        write(self.root / "itm.env", text + "ITM_AUTOPILOT_COMMAND_ALIVE_KEY=result.terminal.connected\n")
+        session = self.launch("demo@7", [], "command")
+        self.seen()
+        kept = launchers.load(self.root, "demo@7")
+        self.assertEqual(kept["alive_key"], "result.terminal.connected")
+        self.assertIs(launchers.window_open(kept), True)
+        launchers.close(kept, grace=20)
+        self.assertIn(["close", session["target"]], calls(self.state))
+        self.assertIs(launchers.window_open(kept), False)
+
     def test_the_screen_is_read_through_its_template(self):
         session = self.launch("demo@7", [], "command")
         write(self.state / "screen", "Do you want to proceed?\n")
@@ -433,6 +454,74 @@ class CommandTemplatesTest(unittest.TestCase):
         filled = launchers._fill(["term", "--title", "itm {title}", "--run", "{command}", "{argv}"],
                                  {"title": "demo@7", "command": line, "argv": argv})
         self.assertEqual(filled, ["term", "--title", "itm demo@7", "--run", line] + argv)
+
+
+class AliveKeyTest(unittest.TestCase):
+    """ITM_AUTOPILOT_COMMAND_ALIVE_KEY: for an application whose alive
+    template exits with 0 for a window already closed and says inside its
+    JSON answer whether it is there."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="itm-alive-key-"))
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+        self.state = self.tmp / "terminal-state"
+        self.show = [sys.executable, str(self.tmp / "terminal.py"), "show", str(self.state), "{handle}"]
+
+    def session(self, key="result.terminal.connected", there=True):
+        """A session of the command launcher whose agent already ended, with
+        its window kept (or closed by the person, without `there`)."""
+        text, _ = command_launcher(self.tmp, {"ALIVE": self.show})
+        write(self.tmp / "itm.env", text)
+        if there:
+            write(self.state / "w1", "")
+        return {"name": "demo@7", "launcher": "command", "pid": None, "fingerprint": None, "target": "w1",
+                "title": "demo@7", "folder": str(self.tmp), "argv": [], "templates": launchers.templates(self.tmp),
+                "alive_key": key}
+
+    def closes(self):
+        return [c for c in calls(self.state) if c[0] == "close"]
+
+    def test_false_is_a_closed_window_and_no_close_runs(self):
+        session = self.session(there=False)
+        self.assertIs(launchers.window_open(session), False)
+        self.assertIsNone(launchers.release(session), "a window already closed is done")
+        self.assertEqual(self.closes(), [])
+
+    def test_true_is_an_open_window_and_it_is_closed(self):
+        session = self.session()
+        self.assertIs(launchers.window_open(session), True)
+        self.assertIsNone(launchers.release(session))
+        self.assertEqual(self.closes(), [["close", "w1"]])
+        self.assertIs(launchers.window_open(session), False)
+
+    def test_a_missing_key_or_an_answer_that_is_not_json_is_a_closed_window(self):
+        self.assertIs(launchers.window_open(self.session(key="result.terminal.missing")), False)
+        session = self.session()
+        write(self.state / "not-json", "")
+        self.assertIs(launchers.window_open(session), False)
+        self.assertIsNone(launchers.release(session))
+        self.assertEqual(self.closes(), [])
+
+    def test_a_template_that_fails_is_a_closed_window_too(self):
+        session = self.session()
+        write(self.state / "fail-show", "")
+        self.assertIs(launchers.window_open(session), False)
+        answer = json.dumps({"result": {"terminal": {"connected": True}}})
+        session["templates"] = {"alive": [sys.executable, "-c", "print(%r); raise SystemExit(1)" % answer]}
+        self.assertIs(launchers.window_open(session), False, "true, but with an exit code that is not 0")
+
+    def test_without_the_key_the_exit_code_decides(self):
+        session = self.session(key="", there=False)
+        self.assertIs(launchers.window_open(session), True, "the exit code alone, as before")
+        del session["alive_key"]
+        self.assertIs(launchers.window_open(session), True, "a session launched before the key")
+
+    def test_the_key_comes_from_the_configuration(self):
+        self.session()
+        self.assertEqual(launchers.alive_key(self.tmp), "")
+        with open(str(self.tmp / "itm.env"), "a", encoding="utf-8") as env:
+            env.write("ITM_AUTOPILOT_COMMAND_ALIVE_KEY= result.terminal.connected \n")
+        self.assertEqual(launchers.alive_key(self.tmp), "result.terminal.connected")
 
 
 class ReadyTemplateTest(unittest.TestCase):

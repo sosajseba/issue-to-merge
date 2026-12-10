@@ -8,7 +8,8 @@ same launcher the autopilot uses, the command launcher: <handle> is what its
 open template answered (ITM_AUTOPILOT_COMMAND_OPEN, ITM_AUTOPILOT_COMMAND_HANDLE)
 and <title> is a name of your own for the line it prints. Every --interval
 seconds it asks each one whether its terminal is still there
-(ITM_AUTOPILOT_COMMAND_ALIVE, when it is set), reads its screen
+(ITM_AUTOPILOT_COMMAND_ALIVE, when it is set, with ITM_AUTOPILOT_COMMAND_ALIVE_KEY
+if the application says it inside its JSON answer), reads its screen
 (ITM_AUTOPILOT_COMMAND_READ, required) and classifies it with the screen
 patterns of the work folder's agent (ITM_AGENT, or --agent):
 
@@ -86,11 +87,13 @@ def parse(pairs):
 def reader(root, found, adapter, marks):
     """read(title, handle) -> the state of the terminal with that handle, through the
     launcher's templates."""
+    key = launchers.alive_key(root)
+
     def read(title, handle):
-        session = {"title": title, "folder": str(root), "templates": found, "target": handle}
+        session = {"title": title, "folder": str(root), "templates": found, "target": handle, "alive_key": key}
         if "alive" in found:
             try:
-                there = launchers.run_template(session, "alive", timeout=launchers.READ_TIMEOUT).returncode == 0
+                there = launchers.window_there(session, timeout=launchers.READ_TIMEOUT)
             except ItmError:
                 return READ_ERROR
             if not there:
