@@ -25,7 +25,10 @@ before running it without --dry-run.
 From an autopilot session (ITM_AUTOPILOT_SESSION) the issue always carries
 manual: it is created with the person's account, and without the label the
 autopilot would feed itself. No issue is created with revert: only a person
-adds it, on GitHub.
+adds it, on GitHub. Nor with in-progress or needs-person: they are the
+autopilot's own state (a session holds the issue, or one stopped and waits
+for a person), added by the autopilot or by a person on GitHub. The three are
+refused by the names of the repo's row, or the defaults, in any case.
 
 In a repo of catalog/autopilot.tsv, an issue the autopilot would take (the
 logged-in account is an approver of the repo, and it carries none of manual,
@@ -44,6 +47,8 @@ from ..published import check_policy, plain, repo_name
 # merged pull request is a person's approval to revert it.
 MANUAL = "manual"
 REVERT = "revert"
+# in-progress and needs-person are the autopilot's state of an issue.
+STATE = ("in-progress", "needs-person")
 CRITERIA = (autopilot.CRITERIA_HEADING,)
 
 
@@ -96,6 +101,11 @@ def create(gh, root, owner, repo, title, body, labels, dry_run=False):
     manual, revert = (row.label("manual"), row.label("revert")) if row else (MANUAL, REVERT)
     if any(label.lower() in (REVERT, revert.lower()) for label in labels):
         raise ItmError("itm issue does not add the %s label: it is a person's approval, added on GitHub." % revert)
+    for role in STATE:
+        name = row.label(role) if row else role
+        if any(label.lower() in (role, name.lower()) for label in labels):
+            raise ItmError("itm issue does not add the %s label: it is the autopilot's state of an issue, "
+                           "added by the autopilot or by a person on GitHub." % name)
     # A session creates the issue with the person's account: without manual,
     # the autopilot would feed itself.
     if session.current() and not any(label.lower() == manual.lower() for label in labels):

@@ -319,6 +319,30 @@ class IssueCriteriaTest(GitHubCase):
         self.assertEqual(code, 1)
         self.assertIn("does not add the undo label", err)
 
+    def test_the_autopilot_state_labels_are_refused(self):
+        # in-progress and needs-person are the autopilot's own state: by the
+        # defaults and by the names of the row, in any case and with spaces,
+        # with or without --dry-run, before creating anything.
+        for options, names in (("", ("in-progress", "Needs-Person", " needs-person ", "IN-PROGRESS")),
+                               ("label-in-progress=working\tlabel-needs-person=stuck",
+                                ("working", " Stuck ", "in-progress", "Needs-Person"))):
+            self.catalog(options)
+            for name in names:
+                for extra in ((), ("--dry-run",)):
+                    code, _, err = self.issue(self.GOOD, "--label", name, *extra)
+                    self.assertEqual(code, 1, (options, name, extra))
+                    own = {"in-progress": "working", "needs-person": "stuck"} if options else {}
+                    shown = own.get(name.strip().lower(), name.strip().lower())
+                    self.assertIn("itm issue does not add the %s label" % shown, err.lower())
+                    self.assertIn("autopilot", err)
+        self.assertEqual(self.created, [])
+
+    def test_the_other_labels_still_pass(self):
+        self.catalog("label-in-progress=working\tlabel-needs-person=stuck")
+        for label in ("manual", "on-hold", "bug", "tracked"):
+            code, out, err = self.issue(self.GOOD, "--label", label)
+            self.assertEqual(code, 0, (label, out + err))
+
 
 class ApiSessionTest(GitHubCase):
     def refused(self, fragment, *args):
