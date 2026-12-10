@@ -151,6 +151,7 @@ through a shell, from the work folder, with up to 60 seconds to answer.
 | --- | --- | --- | --- |
 | `ITM_AUTOPILOT_COMMAND_OPEN` | yes | Opens a window that runs the session | 0: opened; anything else: the launch fails |
 | `ITM_AUTOPILOT_COMMAND_ALIVE` | yes | Says whether the window is still there | 0: it is; anything else: it is not |
+| `ITM_AUTOPILOT_COMMAND_ALIVE_KEY` | no | For an application whose alive template exits with 0 also for a window already closed and says inside its JSON answer whether it is there: where, with keys separated by dots (`result.terminal.connected`); the window is there only if the value there is `true`. An answer that is not JSON, or without that key, is a window that is not there | |
 | `ITM_AUTOPILOT_COMMAND_CLOSE` | yes | Closes the window | 0: closed; anything else: a warning (a window kept for the person is tried again by the next pass) |
 | `ITM_AUTOPILOT_COMMAND_READ` | no | Writes the text on the screen of the window to its output | 0: read; anything else: not read |
 | `ITM_AUTOPILOT_COMMAND_HANDLE` | no | Where the handle is in the JSON that the open template answers: keys separated by dots (`result.terminal.handle`) | |
@@ -208,17 +209,21 @@ when. Without the template, an application that is closed makes each launch
 fail, and its issue becomes `needs-person`. The only placeholder it takes is
 `{folder}`.
 
-An example for an application whose command line opens a tab with a
-command (the names are illustrative; use those of yours):
+An example, for Orca (`orca-ide`): its `terminal show` exits with 0 also for a
+tab that was already closed, with `"connected": false` in its answer, so the
+alive template goes with its key; its `status` says inside whether the
+application is running. For another application, the same shape with its own
+commands:
 
 ```sh
 ITM_AUTOPILOT_LAUNCHER=command
-ITM_AUTOPILOT_COMMAND_OPEN=["term-cli", "tab", "create", "--title", "itm {title}", "--cwd", "{folder}", "--command", "{command}", "--json"]
-ITM_AUTOPILOT_COMMAND_HANDLE=result.tab.id
-ITM_AUTOPILOT_COMMAND_ALIVE=["term-cli", "tab", "show", "--tab", "{handle}"]
-ITM_AUTOPILOT_COMMAND_CLOSE=["term-cli", "tab", "close", "--tab", "{handle}"]
-ITM_AUTOPILOT_COMMAND_READ=["term-cli", "tab", "read", "--tab", "{handle}", "--screen"]
-ITM_AUTOPILOT_COMMAND_READY=["term-cli", "status", "--json"]
+ITM_AUTOPILOT_COMMAND_OPEN=["orca-ide", "terminal", "create", "--worktree", "path:{folder}", "--title", "itm {title}", "--command", "{command}", "--json"]
+ITM_AUTOPILOT_COMMAND_HANDLE=result.terminal.handle
+ITM_AUTOPILOT_COMMAND_ALIVE=["orca-ide", "terminal", "show", "--terminal", "{handle}", "--json"]
+ITM_AUTOPILOT_COMMAND_ALIVE_KEY=result.terminal.connected
+ITM_AUTOPILOT_COMMAND_CLOSE=["orca-ide", "terminal", "close", "--terminal", "{handle}", "--tab", "--json"]
+ITM_AUTOPILOT_COMMAND_READ=["orca-ide", "terminal", "read", "--terminal", "{handle}", "--screen"]
+ITM_AUTOPILOT_COMMAND_READY=["orca-ide", "status", "--json"]
 ITM_AUTOPILOT_COMMAND_READY_KEY=result.runtime.reachable
 ```
 

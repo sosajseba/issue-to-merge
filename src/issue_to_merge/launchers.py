@@ -15,8 +15,10 @@ the command launcher can also read its screen. There are three:
             terminal tabs, another multiplexer), defined in the configuration
             by templates: ITM_AUTOPILOT_COMMAND_OPEN, _ALIVE, _CLOSE and,
             optionally, _READ (the screen) and _READY (whether the
-            application can open windows now). Each one is a JSON list of
-            arguments, run without a shell; a template that is missing or
+            application can open windows now); _READY_KEY and _ALIVE_KEY,
+            for an application that exits with 0 and says inside its JSON
+            answer whether it is ready or the window is there. Each one is
+            a JSON list of arguments, run without a shell; a template that is missing or
             fails makes the launch fail closed. A ready template that fails
             is not a failed launch: the pass neither launches nor resumes
             until it succeeds again (not_ready).
@@ -161,6 +163,7 @@ TEMPLATE_VARIABLES = {"open": "ITM_AUTOPILOT_COMMAND_OPEN", "alive": "ITM_AUTOPI
                       "close": "ITM_AUTOPILOT_COMMAND_CLOSE", "read": "ITM_AUTOPILOT_COMMAND_READ",
                       "ready": "ITM_AUTOPILOT_COMMAND_READY"}
 READY_KEY = "ITM_AUTOPILOT_COMMAND_READY_KEY"
+ALIVE_KEY = "ITM_AUTOPILOT_COMMAND_ALIVE_KEY"
 
 
 def template_variable(which):
@@ -257,15 +260,44 @@ def not_ready(root, launcher=None):
     path = cfg.get(READY_KEY).strip()
     if not path:
         return None
-    try:
-        value = json.loads(completed.stdout.decode("utf-8", "replace"))
-    except ValueError:
+    answered, value = _json_at(completed.stdout, path)
+    if not answered:
         return "%s is %s and %s did not answer JSON" % (READY_KEY, path, variable)
-    for key in path.split("."):
-        value = value.get(key) if isinstance(value, dict) else None
     if value is not True:
         return "%s answered %s at %s, not true" % (variable, json.dumps(value)[:100], path)
     return None
+
+
+def _json_at(output, path):
+    """(answered, value): whether `output` is JSON, and its value at `path`
+    (keys separated by dots), None if a key is missing."""
+    try:
+        value = json.loads(output.decode("utf-8", "replace"))
+    except ValueError:
+        return False, None
+    for key in path.split("."):
+        value = value.get(key) if isinstance(value, dict) else None
+    return True, value
+
+
+def alive_key(root):
+    """ITM_AUTOPILOT_COMMAND_ALIVE_KEY, or "": where, in the JSON answer of
+    the alive template, the application says whether the window is there."""
+    return config.load(root).get(ALIVE_KEY).strip()
+
+
+def window_there(session, timeout=TEMPLATE_TIMEOUT):
+    """True if the alive template says the window of the session is there:
+    it exits with 0 and, with the session's alive_key, answers JSON whose
+    value there is true (some applications answer 0 for a window already
+    closed and say so inside). An answer that is not JSON, or a missing
+    key, is a window that is not there. ItmError if the template could not
+    run."""
+    completed = _run_template(session, "alive", timeout=timeout)
+    if completed.returncode != 0:
+        return False
+    path = session.get("alive_key") or ""
+    return not path or _json_at(completed.stdout, path)[1] is True
 
 
 def _fill(words, values):
@@ -417,7 +449,7 @@ def _command_open(root, name, token, start_limit=None):
     folder = session_dir(root, name)
     session = {"name": name, "launcher": "command", "pid": None, "fingerprint": None, "target": None,
                "title": name, "folder": str(root), "argv": _run_argv(name), "templates": templates(root),
-               "launch": token, "started": int(time.time())}
+               "alive_key": alive_key(root), "launch": token, "started": int(time.time())}
     try:
         opened = _run_template(session, "open")
         if opened.returncode != 0:
@@ -494,9 +526,10 @@ def _run_record(session):
 
 def _command_window(session):
     """True if the window of the session is still there (the alive template
-    exits with 0), False if not, None if the template could not run."""
+    says so: window_there), False if not, None if the template could not
+    run."""
     try:
-        return _run_template(session, "alive").returncode == 0
+        return window_there(session)
     except ItmError:
         return None
 
