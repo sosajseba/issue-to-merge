@@ -190,8 +190,10 @@ class LocksTest(unittest.TestCase):
         # Several processes take and release the same lock while the others
         # wait reading it: on Windows a release used to fail on a reader and
         # leave the lock with a dead process (#60), and a taker found the lock
-        # being deleted and took it for a folder it could not write.
-        script = ("import sys\nfrom issue_to_merge import locks\nlocks.WAIT_STEP = 0.01\n"
+        # being deleted and took it for a folder it could not write. held()
+        # on its own lock looks again for PROBE seconds: at 0.5 s, the 150
+        # turns took more than a minute (#83).
+        script = ("import sys\nfrom issue_to_merge import locks\nlocks.WAIT_STEP = 0.01\nlocks.PROBE = 0.05\n"
                   "for _ in range(25):\n"
                   "    with locks.take(sys.argv[1], 'demo', 'instance', wait=120):\n"
                   "        locks.held(sys.argv[1], 'demo', 'instance')\n")
