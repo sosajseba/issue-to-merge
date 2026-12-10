@@ -139,6 +139,14 @@ If none of that happens, the same without `--dry-run`.
 - The pushes that follow to the same branch while the pull request is open
   (a red CI, a correction the person asked for) are covered by the go-ahead
   too, with the same stops.
+- If what the pull request does changed (a later commit, a diagnosis that
+  turned out wrong), its title and body are corrected with the same
+  `itm push <repo> --pr --title ... --body-file ...`: on a branch with an
+  open pull request against the same target, it updates them instead of
+  opening another one, with the same policy and checks, shows what changes
+  (`--dry-run` first) and reads the pull request back. It is covered by the
+  go-ahead as long as the new text tells what the pull request does. Never
+  by hand with `itm api -X PATCH`, which skips those checks.
 - If the push fails with `Permission denied (publickey)`, the key is not in
   the SSH agent: `itm credentials` diagnoses it and the person loads it.
 

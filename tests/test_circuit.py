@@ -18,9 +18,9 @@ from issue_to_merge.commands.mutate import lock_place
 from issue_to_merge.commands.sync_main import clean_message
 from issue_to_merge.github import GitHub
 
+from .fakegithub import FakeGitHub
 from .gitfixtures import EMAIL, GitCase, needs_git
 from .helpers import write
-from .test_github import FakeServer
 
 
 class CircuitCase(GitCase):
@@ -398,6 +398,18 @@ class CommitTest(CircuitCase):
 
 @needs_git
 class PushTest(CircuitCase):
+    PULLS = "/repos/octo-org/demo/pulls"
+
+    def setUp(self):
+        super().setUp()
+        # The pull requests go to a fake GitHub, never to the credential store nor to the network.
+        self.api = FakeGitHub()
+        self.addCleanup(self.api.close)
+        self.api.routes[("GET", self.PULLS)] = (200, [])
+        patcher = mock.patch("issue_to_merge.github.client", side_effect=lambda cfg: self.api.client())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def committed_branch(self):
         self.work_branch("feature/change")
         self.assertAccepted(self.commit_file(self.repo, "a.txt", "a", "feat: a"))
@@ -476,25 +488,160 @@ class PushTest(CircuitCase):
                          "is not GitHub")
         self.assertEqual(self.git("ls-remote", "--heads", self.remote, "feature/change").stdout, "")
 
+    def own_account(self):
+        write(self.root / ".itm" / "config.env", "ITM_GIT_EMAIL=%s\nITM_GIT_NAME=Dev Example\n"
+              "ITM_GIT_PROTOCOL=https\nITM_GITHUB_OWNER=octo-org\n" % EMAIL)
+        self.api.routes[("GET", "/repos/octo-org/demo")] = (200, {"delete_branch_on_merge": True})
+
+    def open_pr(self, number=5, title="Add a", body="Closes #3", state="open", merged_at=None):
+        """GitHub keeps this pull request of feature/change: listed while it
+        is open, and the PATCH changes it."""
+        pr = {"number": number, "state": state, "merged_at": merged_at, "title": title, "body": body,
+              "html_url": "https://github.com/octo-org/demo/pull/%d" % number,
+              "head": {"ref": "feature/change"}, "base": {"ref": "main"}}
+        self.api.routes[("GET", self.PULLS)] = lambda request: (200, [pr] if pr["state"] == "open" else [])
+        path = "%s/%d" % (self.PULLS, number)
+
+        def patch(request):
+            pr.update(request.json())
+            return 200, pr
+        self.api.routes[("PATCH", path)] = patch
+        self.api.routes[("GET", path)] = lambda request: (200, pr)
+        self.api.routes[("POST", self.PULLS)] = (201, {"number": number + 1, "html_url": "https://github.com/x/y"})
+        return pr
+
     def test_the_pull_request_is_opened_against_the_recorded_target(self):
         self.committed_branch()
         self.github_origin()
-        write(self.root / ".itm" / "config.env", "ITM_GIT_EMAIL=%s\nITM_GIT_NAME=Dev Example\n"
-              "ITM_GIT_PROTOCOL=https\nITM_GITHUB_OWNER=octo-org\n" % EMAIL)
-        api = FakeServer()
-        self.addCleanup(api.close)
-        api.routes["/repos/octo-org/demo/pulls"] = (
-            201, {"Content-Type": "application/json"},
-            json.dumps({"number": 5, "html_url": "https://github.com/octo-org/demo/pull/5"}).encode())
-        api.routes["/repos/octo-org/demo"] = (200, {"Content-Type": "application/json"},
-                                              b'{"delete_branch_on_merge": true}')
-        with mock.patch("issue_to_merge.github.client", return_value=GitHub("dummy-token", api=api.url(""))):
-            out = self.assertOk(self.itm("push", "demo", "--pr", "--title", "Add a", "--body", "Closes #3"))
+        self.own_account()
+        self.api.routes[("POST", self.PULLS)] = (201, {"number": 5, "html_url": "https://github.com/octo-org/demo/pull/5"})
+        out = self.assertOk(self.itm("push", "demo", "--pr", "--title", "Add a", "--body", "Closes #3"))
         self.assertIn("Pull request #5 opened against main", out)
-        sent = [json.loads(body) for method, path, _, body in api.requests if method == "POST"]
-        self.assertEqual(sent, [{"title": "Add a", "head": "feature/change", "base": "main", "body": "Closes #3",
-                                 "draft": False}])
+        lookup = self.api.sent("GET", self.PULLS)
+        self.assertEqual(len(lookup), 1)
+        self.assertEqual(lookup[0].query, {"head": ["octo-org:feature/change"], "base": ["main"], "state": ["open"]})
+        self.assertEqual([r.json() for r in self.api.sent("POST")],
+                         [{"title": "Add a", "head": "feature/change", "base": "main", "body": "Closes #3",
+                           "draft": False}])
+        self.assertEqual(self.api.sent("PATCH"), [])
         self.assertEqual(self.git("-C", self.repo, "config", "itm.deleteBranchOnMerge").stdout.strip(), "true")
+
+    def test_a_second_push_updates_the_open_pull_request(self):
+        self.committed_branch()
+        self.github_origin()
+        self.own_account()
+        pr = self.open_pr(body="First line.\n\nCloses #3")
+        self.assertAccepted(self.commit_file(self.repo, "b.txt", "b", "feat: b"))
+        out = self.assertOk(self.itm("push", "demo", "--pr", "--title", "Add a and b", "--body",
+                                     "First line.\nNow b too.\n\nRefs #3"))
+        self.assertIn("Pull request #5 is open against main", out)
+        self.assertIn("title: 'Add a' -> 'Add a and b'", out)
+        self.assertIn("-Closes #3", out)
+        self.assertIn("+Refs #3", out)
+        self.assertIn("Pull request #5 updated (title and body)", out)
+        self.assertEqual(self.api.sent("POST"), [])
+        self.assertEqual([r.json() for r in self.api.sent("PATCH")],
+                         [{"title": "Add a and b", "body": "First line.\nNow b too.\n\nRefs #3"}])
+        self.assertEqual(pr["title"], "Add a and b")
+        # Read back after the PATCH.
+        self.assertEqual(len(self.api.sent("GET", self.PULLS + "/5")), 1)
+        remote = self.git("ls-remote", "--heads", self.remote, "feature/change").stdout.split()[0]
+        self.assertEqual(remote, self.head(self.repo))
+        self.assertEqual(self.git("-C", self.repo, "config", "branch.feature/change.itmpushed").stdout.strip(),
+                         remote)
+
+    def test_an_update_github_does_not_show_fails(self):
+        self.committed_branch()
+        self.github_origin()
+        pr = self.open_pr()
+        self.api.routes[("PATCH", self.PULLS + "/5")] = (200, pr)
+        self.assertFails(self.itm("push", "demo", "--pr", "--title", "New", "--body", "Closes #3"),
+                         "GitHub shows a title or a body different")
+
+    def test_a_refused_body_stops_the_update_before_anything_leaves(self):
+        self.committed_branch()
+        self.github_origin()
+        self.open_pr()
+        token = "ghp_" + "Ab3d" * 9
+        for body in ("Built in %s\n\nCloses #3" % (self.root / "repos" / "demo"), "token = '%s'" % token,
+                     "Cierra #3"):
+            for extra in ([], ["--dry-run"]):
+                code, out, err = self.itm("push", "demo", "--pr", "--title", "t", "--body", body, *extra)
+                self.assertNotEqual(code, 0, out + err)
+                self.assertNotIn(token, out + err)
+                self.assertIn("Nothing was pushed", out + err)
+        self.assertEqual(self.git("ls-remote", "--heads", self.remote, "feature/change").stdout, "")
+        self.assertEqual([r for r in self.api.requests if r.method != "GET"], [])
+
+    def test_dry_run_shows_the_update_and_changes_nothing(self):
+        self.committed_branch()
+        self.github_origin()
+        pr = self.open_pr(body="Old body.")
+        out = self.assertOk(self.itm("push", "demo", "--pr", "--title", "New title", "--body", "New body.",
+                                     "--dry-run"))
+        self.assertIn("#5 is open against main; the push would update", out)
+        self.assertIn("title: 'Add a' -> 'New title'", out)
+        self.assertIn("-Old body.", out)
+        self.assertIn("+New body.", out)
+        self.assertEqual([r for r in self.api.requests if r.method != "GET"], [])
+        self.assertEqual(pr["title"], "Add a")
+        self.assertEqual(self.git("ls-remote", "--heads", self.remote, "feature/change").stdout, "")
+
+    def test_dry_run_without_an_open_one_says_it_would_open_it(self):
+        self.committed_branch()
+        self.github_origin()
+        out = self.assertOk(self.itm("push", "demo", "--pr", "--title", "t", "--body", "b", "--dry-run"))
+        self.assertIn("none open against main; the push would open one", out)
+        self.api.routes.pop(("GET", self.PULLS))
+        out = self.assertOk(self.itm("push", "demo", "--pr", "--title", "t", "--body", "b", "--dry-run"))
+        self.assertIn("could not be read whether one is already open", out)
+
+    def test_a_closed_or_merged_pull_request_is_not_edited(self):
+        for merged_at in (None, "2026-01-01T00:00:00Z"):
+            with self.subTest(merged=bool(merged_at)):
+                self.api.requests.clear()
+                pr = self.open_pr(state="closed", merged_at=merged_at)
+                if not (self.repo / "a.txt").exists():
+                    self.committed_branch()
+                    self.github_origin()
+                out = self.assertOk(self.itm("push", "demo", "--pr", "--title", "Again", "--body", "b"))
+                self.assertIn("Pull request #6 opened against main", out)
+                self.assertEqual(self.api.sent("PATCH"), [])
+                self.assertEqual(pr["title"], "Add a")
+
+    def test_a_listed_pull_request_that_is_not_open_is_not_edited(self):
+        """Whatever the filter of the API answers, only an open one of this
+        head and base is updated."""
+        self.committed_branch()
+        self.github_origin()
+        pr = self.open_pr()
+        for change in ({"state": "closed"}, {"merged_at": "2026-01-01T00:00:00Z"}, {"base": {"ref": "release"}},
+                       {"head": {"ref": "feature/other"}}):
+            with self.subTest(change=change):
+                self.api.requests.clear()
+                listed = dict(pr, **change)
+                self.api.routes[("GET", self.PULLS)] = (200, [listed])
+                self.assertOk(self.itm("push", "demo", "--pr", "--title", "Again", "--body", "b"))
+                self.assertEqual(self.api.sent("PATCH"), [])
+                self.assertEqual(len(self.api.sent("POST", self.PULLS)), 1)
+
+    def test_a_look_up_that_fails_pushes_nothing(self):
+        self.committed_branch()
+        self.github_origin()
+        self.api.routes[("GET", self.PULLS)] = (500, {"message": "boom"})
+        self.assertFails(self.itm("push", "demo", "--pr", "--title", "t", "--body", "b"),
+                         "could not be read whether feature/change already has an open pull request")
+        self.assertEqual(self.git("ls-remote", "--heads", self.remote, "feature/change").stdout, "")
+        self.assertEqual(self.api.sent("POST"), [])
+
+    def test_draft_does_not_change_an_open_pull_request(self):
+        self.committed_branch()
+        self.github_origin()
+        self.open_pr()
+        out = self.assertOk(self.itm("push", "demo", "--pr", "--draft", "--title", "Add a", "--body", "Closes #3"))
+        self.assertIn("--draft does not change", out)
+        self.assertIn("already say that", out)
+        self.assertEqual([r.json() for r in self.api.sent("PATCH")], [{"title": "Add a", "body": "Closes #3"}])
 
 
 # --- sync-main --------------------------------------------------------------

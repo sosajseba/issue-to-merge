@@ -8,6 +8,7 @@ import os
 import subprocess
 import unittest
 from unittest import mock
+from urllib.parse import urlencode
 
 from issue_to_merge import config
 from issue_to_merge.base import ItmError
@@ -91,6 +92,10 @@ class WorkFolderCircuitTest(VersionedWorkFolder, CircuitCase):
               "ITM_GIT_PROTOCOL=https\nITM_GITHUB_OWNER=octo-org\n" % EMAIL)
         api = FakeServer()
         self.addCleanup(api.close)
+        # No pull request open yet for the branch: the push opens it.
+        api.routes["/repos/octo-org/work/pulls?" + urlencode(
+            {"head": "octo-org:feature/rules", "base": "main", "state": "open"})] = (
+            200, {"Content-Type": "application/json"}, b"[]")
         api.routes["/repos/octo-org/work/pulls"] = (
             201, {"Content-Type": "application/json"},
             json.dumps({"number": 9, "html_url": "https://github.com/octo-org/work/pull/9"}).encode())

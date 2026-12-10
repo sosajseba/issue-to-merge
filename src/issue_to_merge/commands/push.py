@@ -5,6 +5,15 @@ the pull request.
   itm push <repo> --pr --title "<title>" (--body-file <file> | --body "<text>") [--draft] [--base <branch>]
   itm push <repo> [--pr] [--title "<title>"] [--body-file <file>] --dry-run
 
+With --pr on a branch whose pull request against the same target is already
+open, the push updates its title and body instead of opening another one:
+the same policy and the same checks as when opening it, the change shown
+first (the title and the diff of the body), and the pull request read back
+afterwards to confirm that GitHub shows what was sent. --draft does not
+change an open pull request. A closed or merged pull request is not edited
+nor reopened: a new one is opened. The look-up comes before the push: if it
+cannot be made, nothing is pushed.
+
 The target of the pull request is the one itm branch recorded; without one,
 the default branch of the remote (flows/branches.md). --base changes it for
 this pull request.
@@ -15,11 +24,14 @@ the title and the body of the pull request are checked here with the same
 policy, because they stay in the repo too. The pull request is opened through
 the GitHub API with the stored token; the push uses git's credential.
 
---dry-run runs the checks without pushing or calling the API: it passes the
+--dry-run runs the checks without pushing or writing on GitHub: it passes the
 title and the body through the policy and shows the branch, the target and
 the commits it would push (against what the last fetch saw). Run it before
 showing the pull request to the person, so that a refused text shows up
-before their confirmation. Without --pr it checks a loose title and body.
+before their confirmation. Without --pr it checks a loose title and body. With
+--pr it also reads (only reads) whether the pull request is already open, and
+if it is, shows the title and the diff of the body it would update; if that
+cannot be read (no token, no network), it says so and the real push decides.
 
 GitHub closes an issue on merge only with its English keywords (Closes,
 Fixes, Resolves #N). A body that says "Cierra #N", "Resuelve #N" or "Arregla
@@ -46,6 +58,7 @@ gets at its foot who opened it (the session <repo>@<n>) and the trailer
 Autopilot-Session, as its commits do; the dry run says so. The policy checks
 the body with the footer. Outside those sessions, the body goes as it came.
 """
+import difflib
 import re
 import sys
 
@@ -62,12 +75,14 @@ PUSHED_KEY = "itmpushed"
 
 def configure(parser):
     parser.add_argument("repo")
-    parser.add_argument("--pr", action="store_true", help="open the pull request after the push")
+    parser.add_argument("--pr", action="store_true",
+                        help="open the pull request after the push, or update the title and body of the open one")
     parser.add_argument("--title", help="the title of the pull request")
     body = parser.add_mutually_exclusive_group()
     body.add_argument("--body", help="the body of the pull request")
     body.add_argument("--body-file", help='a file with the body; "-" reads the standard input')
-    parser.add_argument("--draft", action="store_true", help="open the pull request as a draft")
+    parser.add_argument("--draft", action="store_true",
+                        help="open the pull request as a draft (an open one is not changed)")
     parser.add_argument("--base", help="the target branch of the pull request, if it is not the recorded one")
     parser.add_argument("--dry-run", action="store_true", help="check everything without pushing or opening it")
 
@@ -187,7 +202,65 @@ def check_commits(repo, branch, base, suffix):
         raise ItmError(NO_COMMITS % (branch, base) + " " + suffix)
 
 
-def dry_run(root, repo, branch, base, args, name):
+def open_pull_request(gh, owner, name, branch, base):
+    """The open pull request of branch against base in owner/name, or None.
+    Only one that GitHub answers as open, with that head and that base,
+    counts: whatever the filter of the API, a closed or merged one is never
+    edited."""
+    pulls = gh.get("repos/%s/%s/pulls" % (owner, name),
+                   params={"head": "%s:%s" % (owner, branch), "base": base, "state": "open"})
+    if not isinstance(pulls, list):
+        raise ItmError("GitHub did not answer the list of pull requests of %s/%s. Nothing was pushed." % (owner, name))
+    for pr in pulls:
+        if (isinstance(pr, dict) and pr.get("state") == "open" and not pr.get("merged_at")
+                and (pr.get("head") or {}).get("ref") == branch and (pr.get("base") or {}).get("ref") == base):
+            return pr
+    return None
+
+
+def _lines(text):
+    """The lines of a text, without the difference of \r\n and \n (a body
+    edited on GitHub comes back with \r\n)."""
+    return (text or "").replace("\r\n", "\n").split("\n")
+
+
+def same_text(a, b):
+    return _lines(a) == _lines(b)
+
+
+def show_changes(pr, title, body):
+    """What the update changes on the open pull request: the title and the
+    diff of the body. False if it changes nothing."""
+    changed = False
+    if pr.get("title") != title:
+        info("title: %r -> %r" % (pr.get("title"), title))
+        changed = True
+    else:
+        info("title: unchanged")
+    if same_text(pr.get("body"), body):
+        info("body: unchanged")
+    else:
+        info("body:")
+        for line in difflib.unified_diff(_lines(pr.get("body")), _lines(body), "on GitHub", "new", lineterm=""):
+            info("  " + line)
+        changed = True
+    return changed
+
+
+def update_pull_request(gh, owner, name, pr, title, body):
+    """Change the title and the body of the open pull request and read it
+    back: ItmError if GitHub does not show what was sent."""
+    number = pr.get("number")
+    path = "repos/%s/%s/pulls/%s" % (owner, name, number)
+    gh.request("PATCH", path, body={"title": title, "body": body})
+    published = gh.get(path) or {}
+    if published.get("title") != title or not same_text(published.get("body"), body):
+        raise ItmError("The pull request #%s was updated, but GitHub shows a title or a body different from the one "
+                       "sent: check it at %s." % (number, pr.get("html_url")))
+    info("Pull request #%s updated (title and body): %s" % (number, published.get("html_url") or pr.get("html_url")))
+
+
+def dry_run(root, cfg, repo, branch, base, args, name):
     """The checks of the push and the pull request, without network: nothing
     leaves the machine."""
     if args.pr:
@@ -201,7 +274,8 @@ def dry_run(root, repo, branch, base, args, name):
         if args.pr and session.current():
             info("attribution: the body carries at its foot the autopilot session %s" % session.current())
     if args.pr:
-        check_github_remote(repo, name)
+        owner, repo_name = check_github_remote(repo, name)
+        dry_run_lookup(cfg, owner, repo_name, branch, base, title, body)
     remote = "refs/remotes/origin/" + branch
     if git.ok(["-C", repo, "show-ref", "--verify", "--quiet", remote]):
         since, where = remote, "origin/%s" % branch
@@ -213,8 +287,24 @@ def dry_run(root, repo, branch, base, args, name):
     for line in commits:
         info("  " + line)
     check_commits(repo, branch, base, "(dry run: nothing was pushed)")
-    info("dry run: nothing was pushed and no pull request was opened.")
+    info("dry run: nothing was pushed and no pull request was opened or changed.")
     return 0
+
+
+def dry_run_lookup(cfg, owner, repo_name, branch, base, title, body):
+    """Whether the push would open the pull request or update the open one,
+    and what it would change. Only reads: if it cannot, it says so."""
+    try:
+        pr = open_pull_request(github.client(cfg), owner, repo_name, branch, base)
+    except ItmError as error:
+        info("pull request: it could not be read whether one is already open (%s); the real push checks it before "
+             "pushing." % error)
+        return
+    if pr is None:
+        info("pull request: none open against %s; the push would open one." % base)
+        return
+    info("pull request: #%s is open against %s; the push would update its title and body:" % (pr.get("number"), base))
+    show_changes(pr, title, body)
 
 
 def execute(args):
@@ -233,7 +323,7 @@ def execute(args):
         raise ItmError("%r is not a branch name." % base)
 
     if args.dry_run:
-        return dry_run(root, repo, branch, base, args, name)
+        return dry_run(root, cfg, repo, branch, base, args, name)
     # Before anything else, also before reading the token: without commits there is nothing to push.
     check_commits(repo, branch, base, "Nothing was pushed.")
 
@@ -244,6 +334,18 @@ def execute(args):
         # Before the push: without a token, or with a remote that is not GitHub, stop now.
         owner, repo_name = check_github_remote(repo, name)
         gh = github.client(cfg)
+        try:
+            existing = open_pull_request(gh, owner, repo_name, branch, base)
+        except GitHubError as error:
+            raise ItmError("It could not be read whether %s already has an open pull request (%s). Nothing was "
+                           "pushed." % (branch, error))
+        if existing is not None:
+            info("Pull request #%s is open against %s: its title and body are updated." % (existing.get("number"),
+                                                                                         base))
+            if not show_changes(existing, title, body):
+                info("(the title and the body already say that)")
+            if args.draft:
+                warn("--draft does not change a pull request that is already open.")
     elif args.title or args.body or args.body_file or args.draft:
         raise ItmError("--title, --body, --body-file and --draft go with --pr.")
 
@@ -262,7 +364,9 @@ def execute(args):
     git.must(["-C", repo, "config", "--local", "branch.%s.%s" % (branch, PUSHED_KEY),
               git.must(["-C", repo, "rev-parse", "HEAD"])])
 
-    if args.pr:
+    if args.pr and existing is not None:
+        update_pull_request(gh, owner, repo_name, existing, title, body)
+    elif args.pr:
         pr = gh.post("repos/%s/%s/pulls" % (owner, repo_name),
                      {"title": title, "head": branch, "base": base, "body": body, "draft": args.draft})
         info("Pull request #%s opened against %s: %s" % (pr.get("number"), base, pr.get("html_url")))

@@ -135,6 +135,7 @@ class Demo:
         r[("GET", BASE)] = (200, {"default_branch": "main", "full_name": "%s/%s" % (OWNER, REPO),
                                   "allow_merge_commit": True, "delete_branch_on_merge": True})
         r[("GET", "/user")] = (200, {"login": ME})
+        r[("GET", BASE + "/pulls")] = (200, [])
         r[("POST", BASE + "/pulls")] = self.open_pr
         r[("GET", BASE + "/pulls/%d" % PR)] = lambda q: (200, self.pr)
         r[("GET", BASE + "/pulls/%d/files" % PR)] = (200, [{"filename": "src/app.py", "status": "modified"}])
