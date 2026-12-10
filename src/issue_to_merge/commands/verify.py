@@ -74,7 +74,9 @@ one is met before it changes. Logging in is done with steps too.
 --accessibility checks each image with axe (WCAG 2.1 AA), which needs
 @axe-core/playwright in the repo next to playwright: a serious or critical
 violation makes it fail, unless --expected names its rule or a piece of its
-selector.
+selector. With it and without --playwright, the Playwright is the first one
+with @axe-core/playwright in the same node_modules/ (in the same order: the
+copy's own, then its folders alphabetically); if none has it, the first one.
 
 On screen goes one line: how many images, how many runs with something
 unexpected and the folder; below it, what was unexpected in each run. It
@@ -286,7 +288,11 @@ def decide(code):
                    "other code. Check it with the repo's script." % code)
 
 
-def find_playwright(copy, given=None):
+def find_playwright(copy, given=None, accessibility=False):
+    """The playwright package of the copy: --playwright as given; if not, the
+    first node_modules/playwright, the copy's own and then its folders in
+    order. With accessibility, the first one with @axe-core/playwright in the
+    same node_modules/ wins, and if none has it, the same first one."""
     if given:
         folder = Path(given).resolve()
         if not (folder / "package.json").is_file():
@@ -299,9 +305,12 @@ def find_playwright(copy, given=None):
         raise ItmError("%s cannot be read: %s" % (copy, error))
     candidates += [sub / "node_modules" / "playwright" for sub in children
                    if sub.is_dir() and not sub.name.startswith(".") and sub.name != "node_modules"]
-    for candidate in candidates:
-        if (candidate / "package.json").is_file():
-            return candidate
+    found = [c for c in candidates if (c / "package.json").is_file()]
+    if accessibility:
+        with_axe = [c for c in found if (c.parent / "@axe-core" / "playwright" / "package.json").is_file()]
+        found = with_axe + found
+    if found:
+        return found[0]
     raise ItmError("%s has no Playwright (node_modules/playwright in the copy or in one of its folders): install "
                    "the repo's dependencies in this copy, or give --playwright <folder>." % copy.name)
 
@@ -495,7 +504,7 @@ def execute(args):
     n = instances.choose(root, name, args.instance)
     values = instances.env(copy, name, declaration, n)
     _, url = target(args.path, apps, values)
-    playwright = find_playwright(copy, args.playwright)
+    playwright = find_playwright(copy, args.playwright, args.accessibility)
     check_packages(copy)
     node = shutil.which("node")
     if not node:

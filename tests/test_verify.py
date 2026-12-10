@@ -137,6 +137,48 @@ def free_port():
 
 
 @needs_git
+class FindPlaywrightTest(unittest.TestCase):
+    """Which node_modules/playwright is used, with and without --accessibility."""
+
+    def copy(self, *folders, axe=()):
+        import tempfile
+        copy = Path(tempfile.mkdtemp(prefix="itm-verify-")).resolve()
+        self.addCleanup(shutil.rmtree, str(copy), True)
+        for folder in folders:
+            write(copy / folder / "node_modules" / "playwright" / "package.json", "{}\n")
+        for folder in axe:
+            write(copy / folder / "node_modules" / "@axe-core" / "playwright" / "package.json", "{}\n")
+        return copy
+
+    def test_accessibility_prefers_the_one_with_axe_next_to_it(self):
+        copy = self.copy("a", "b", axe=["b"])
+        self.assertEqual(verify.find_playwright(copy, accessibility=True), copy / "b" / "node_modules" / "playwright")
+        self.assertEqual(verify.find_playwright(copy), copy / "a" / "node_modules" / "playwright")
+
+    def test_axe_without_playwright_next_to_it_does_not_count(self):
+        copy = self.copy("b", "c", axe=["a", "c"])
+        self.assertEqual(verify.find_playwright(copy, accessibility=True), copy / "c" / "node_modules" / "playwright")
+
+    def test_the_copy_s_own_comes_first_among_those_with_axe(self):
+        copy = self.copy(".", "a", axe=[".", "a"])
+        self.assertEqual(verify.find_playwright(copy, accessibility=True), copy / "node_modules" / "playwright")
+
+    def test_without_axe_anywhere_the_choice_is_today_s(self):
+        copy = self.copy("a", "b")
+        self.assertEqual(verify.find_playwright(copy, accessibility=True), copy / "a" / "node_modules" / "playwright")
+
+    def test_the_given_folder_wins(self):
+        copy = self.copy("a", "b", axe=["b"])
+        given = copy / "a" / "node_modules" / "playwright"
+        for accessibility in (True, False):
+            self.assertEqual(verify.find_playwright(copy, str(given), accessibility), given)
+
+    def test_no_playwright_is_still_an_error(self):
+        copy = self.copy(axe=["a"])
+        with self.assertRaises(ItmError):
+            verify.find_playwright(copy, accessibility=True)
+
+
 class ExampleCase(GitCase):
     """A work folder with the example repo, a worktree demo@11 and its
     instance, on a free port."""
@@ -177,6 +219,7 @@ class ExampleCase(GitCase):
     def fake_capture(self, command, log, limit):
         cfg = json.loads(Path(command[2]).read_text(encoding="utf-8"))
         self.captured.append((cfg["url"], self.status()))
+        self.playwright_seen = cfg["playwright"]
         self.config_seen = Path(command[2])
         write(Path(cfg["folder"]) / "summary.json", json.dumps({"url": cfg["url"], "runs": [
             {"width": "desktop", "theme": "light", "images": ["desktop-light.png"],
@@ -248,6 +291,15 @@ class EnvironmentTest(ExampleCase):
         self.assertNotIn("typed-password", everything)
         self.assertNotIn(self.database(), everything)
         self.assertIn("<hidden>", (folder / "summary.json").read_text(encoding="utf-8"))
+
+    def test_accessibility_takes_the_playwright_with_axe(self):
+        web = self.path / "web" / "node_modules"
+        write(web / "playwright" / "package.json", "{}\n")
+        write(web / "@axe-core" / "playwright" / "package.json", "{}\n")
+        self.assertEqual(self.verify()[0], 0)
+        self.assertEqual(self.playwright_seen, str(self.playwright))
+        self.assertEqual(self.verify("--accessibility")[0], 0)
+        self.assertEqual(self.playwright_seen, str(web / "playwright"))
 
     def test_a_short_expected_text_is_refused(self):
         with self.assertRaises(ItmError) as caught:
