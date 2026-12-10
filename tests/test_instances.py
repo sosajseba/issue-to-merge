@@ -227,6 +227,29 @@ class ReservationTest(GitCase):
         self.assertNotIn("pw-secret", str(caught.exception))
         self.assertIn("the server is down", str(caught.exception))
 
+    def test_a_script_that_does_not_answer_env_says_so_with_its_first_lines(self):
+        """A copy branched before its repo adopted the contract: its script
+        prints its own usage text and exits 1."""
+        path = self.worktree(11)
+        write(path / "dev.py", "import sys\nprint('usage: dev.py [--banco] [--reset]')\nprint('APP_URL=%s')\n"
+                               "print('  --banco   start the bench')\nsys.exit(1)\n" % db_url("pw-secret"))
+        with self.assertRaises(ItmError) as caught:
+            instances.env(path, "demo@11", instances.Declaration("demo", "dev.py", None), 1)
+        message = str(caught.exception)
+        self.assertIn("dev.py --instance 1 --env failed in demo@11 (exit 1)", message)
+        self.assertIn("did not answer the instance contract (docs/instances.md)", message)
+        self.assertIn("Its first lines:\n  usage: dev.py [--banco] [--reset]\n    --banco   start the bench", message)
+        self.assertNotIn("APP_URL", message)
+        self.assertNotIn("pw-secret", message)
+
+    def test_a_script_that_fails_on_env_without_a_word_says_it_printed_nothing(self):
+        path = self.worktree(11)
+        write(path / "dev.py", "import sys\nsys.exit(2)\n")
+        with self.assertRaises(ItmError) as caught:
+            instances.env(path, "demo@11", instances.Declaration("demo", "dev.py", None), 1)
+        self.assertIn("did not answer the instance contract", str(caught.exception))
+        self.assertIn("It printed nothing.", str(caught.exception))
+
     def test_reservations_at_the_same_time_never_share_a_number(self):
         write(self.root / "catalog" / "instances.tsv", "demo\tdev.py\t-\n")
         numbers = list(range(31, 37))
@@ -411,6 +434,25 @@ class EndToEndTest(GitCase):
         code, out, err = self.itm("instance", "demo@11")
         self.assertEqual(code, 0, out + err)
         self.assertEqual(instances.of_copy(self.root, "demo@11"), (1, "prepared"))
+
+    def test_a_script_that_does_not_answer_prepare_says_so_with_its_first_lines(self):
+        """An older script that knows --remove but not --prepare: it prints a
+        long usage text and exits 1."""
+        path = self.worktree(11)
+        write(path / "dev.py", "import sys\nif '--remove' in sys.argv:\n    sys.exit(0)\n"
+                               "print('usage: dev.py [--banco]')\nprint('connecting to %s')\n"
+                               "for i in range(40):\n    print('option %%d' %% i)\nsys.exit(1)\n"
+                               % db_url("pw-secret"))
+        code, _, err = self.itm("instance", "demo@11")
+        self.assertNotEqual(code, 0)
+        self.assertIn("dev.py --instance 1 --prepare failed in demo@11 (exit 1)", err)
+        self.assertIn("did not answer the instance contract (docs/instances.md)", err)
+        self.assertIn("Its first lines:\n  usage: dev.py [--banco]\n  " + instances.HIDDEN_LINE, err)
+        self.assertIn("option 7\n  ...\nThe end:\n  option 25\n", err)
+        self.assertIn("option 39\nThe whole output: ", err)
+        self.assertNotIn("option 8\n", err)
+        self.assertNotIn("pw-secret", err)
+        self.assertEqual(instances.of_copy(self.root, "demo@11"), (1, "reserved"))
 
     def test_prepare_starts_by_removing_what_an_earlier_copy_left(self):
         self.home.mkdir()
