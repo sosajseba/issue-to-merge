@@ -11,6 +11,7 @@ RUNNER = Path(__file__).resolve().parent / "parallel.py"
 
 PASSES = "import unittest\nclass T(unittest.TestCase):\n    def test_one(self):\n        pass\n"
 FAILS = "import unittest\nclass T(unittest.TestCase):\n    def test_broken(self):\n        self.fail('broken on purpose')\n"
+CRLF = PASSES + "import sys\nsys.stdout.buffer.write(b'from the module\\r\\n')\nsys.stdout.flush()\n"
 EMPTY = "import unittest\n"
 HANGS = "import time, unittest\nclass T(unittest.TestCase):\n    def test_hangs(self):\n        time.sleep(120)\n"
 
@@ -35,13 +36,15 @@ class ParallelTest(unittest.TestCase):
 
     def test_every_module_runs_and_passes(self):
         self.module("test_a", PASSES)
-        self.module("test_b", PASSES)
+        self.module("test_b", CRLF)
         (self.tests / "helpers.py").write_text("raise SystemExit('not a test module')\n", encoding="utf-8")
         code, out = self.run_it("-j", "2")
         self.assertEqual(code, 0, out)
         self.assertIn("===== tests.test_a: ok", out)
         self.assertIn("===== tests.test_b: ok", out)
         self.assertNotIn("helpers", out)
+        self.assertIn("from the module", out)
+        self.assertNotIn("\r\r", out)
         self.assertTrue(out.rstrip().endswith("OK"), out)
 
     def test_a_failing_module_fails_the_run_with_its_output(self):

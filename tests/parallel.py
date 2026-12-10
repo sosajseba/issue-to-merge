@@ -35,11 +35,13 @@ def modules():
 
 def run(module, timeout):
     """(module, return code, seconds, output). The output goes to a file, not
-    a pipe: a process that the module leaves behind does not keep it open."""
+    a pipe: a process that the module leaves behind does not keep it open.
+    stdin is this one's, as with unittest discover: on Windows the NUL device
+    says it is a terminal, and a test without one would find one."""
     start = time.monotonic()
     with tempfile.TemporaryFile() as out:
         proc = subprocess.Popen([sys.executable, "-m", "unittest", module, "-v"], cwd=str(ROOT),
-                                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+                                stdout=out, stderr=subprocess.STDOUT)
         try:
             code = proc.wait(timeout=timeout)
             cut = ""
@@ -49,7 +51,8 @@ def run(module, timeout):
             code = 1
             cut = "\n%s was cut after %d s.\n" % (module, timeout)
         out.seek(0)
-        text = out.read().decode("utf-8", "replace") + cut
+        # print() writes \r\n on Windows: one of the module's would double it.
+        text = out.read().decode("utf-8", "replace").replace("\r\n", "\n") + cut
     ran = RAN_RE.search(text)
     if not cut and (not ran or ran.group(1) == "0"):
         code, text = 1, text + "\n%s ran no test.\n" % module
