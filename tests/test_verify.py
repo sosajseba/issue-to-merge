@@ -142,7 +142,7 @@ class FindPlaywrightTest(unittest.TestCase):
 
     def copy(self, *folders, axe=()):
         import tempfile
-        copy = Path(tempfile.mkdtemp(prefix="itm-verify-"))
+        copy = Path(tempfile.mkdtemp(prefix="itm-verify-")).resolve()
         self.addCleanup(shutil.rmtree, str(copy), True)
         for folder in folders:
             write(copy / folder / "node_modules" / "playwright" / "package.json", "{}\n")
