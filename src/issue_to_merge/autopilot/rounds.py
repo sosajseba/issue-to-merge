@@ -82,8 +82,9 @@ no write request to GitHub, no label, no launch, no local state.
 
 The state is in .itm/autopilot/: sessions/<repo>-<n>/ (the record, the
 command, the output of a headless session), history.jsonl (one row per
-session closed or resumed, with its cost, the version it ran with and, when
-merged, the hours from the issue to the merge), launches.jsonl (the daily cap),
+session closed or resumed, with its cost, the version it ran with, what
+catching up with the default branch cost a closed one and, when merged, the
+hours from the issue to the merge), launches.jsonl (the daily cap),
 pause, not-ready (since when the terminal application cannot open windows)
 and last-pass.json (what `itm doctor` shows without the network).
 """
@@ -385,6 +386,12 @@ class Pass:
                 cost = self.adapter.cost(record["session_id"])
             except (ItmError, OSError, NotImplementedError) as error:
                 warn("the cost of %s could not be read: %s" % (record["name"], error))
+        catch_up = None
+        if end != RESUMED and self.adapter is not None and record.get("session_id"):
+            try:
+                catch_up = self.adapter.catch_up(record["session_id"])
+            except (ItmError, OSError, NotImplementedError) as error:
+                warn("what catching up cost %s could not be read: %s" % (record["name"], error))
         _append(history_file(self.root), {
             "at": round(now(), 3), "repo": record["repo"], "number": record["number"], "kind": record.get("kind"),
             "title": record.get("title"), "end": end, "reason": reason, "pr": record.get("pr"),
@@ -392,7 +399,7 @@ class Pass:
             "agent": record.get("agent"), "model": record.get("model"), "session_id": record.get("session_id"),
             "cost_usd": (cost or {}).get("cost_usd"), "tokens": (cost or {}).get("tokens"),
             "version": record.get("version"), "merged_at": record.get("merged_at"),
-            "hours_to_merge": record.get("hours_to_merge")})
+            "hours_to_merge": record.get("hours_to_merge"), "catch_up": catch_up})
 
     # -- 0. the terminal application
 

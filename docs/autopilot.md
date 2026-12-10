@@ -333,6 +333,23 @@ everything `itm merge` merged:
   "Revert" that names it marks it reverted, and an issue with the `bug`
   label, opened after the merge, that names it counts as a bug it caused.
 
+### What catching up with the default branch cost
+
+Two sessions that touch the same files clash at merge time: the second one
+brings in the default branch (`itm sync-main`), solves the conflict and runs
+tests and CI again. To tell whether the `## Zone` of the issues is worth it,
+when a session is closed its history row keeps, read from its transcript:
+
+- how many times it ran `itm sync-main`;
+- the minutes and the tokens (its subagents' included) spent after its pull
+  request was ready, its first `itm merge` attempt, and those of the whole
+  session, to give their share.
+
+`itm autopilot summary` shows them per session (`[2 sync-main; after ready
+14.0 min (30%), 120000 tokens (25%)]`, or `never ready` without a merge
+attempt) and in total for the period. A session whose transcript could not
+be read has none, and a resumed one is read only when it is closed.
+
 The state is in `.itm/autopilot/`: `sessions/<repo>-<n>/`, `history.jsonl`,
 `launches.jsonl`, `pause` and `last-pass.json`, among other files of its own.
 It is never versioned.

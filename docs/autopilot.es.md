@@ -335,6 +335,23 @@ lo que mergeó `itm merge`:
   etiqueta `bug`, abierto después del merge, que lo nombra cuenta como un bug
   que causó.
 
+### Lo que costó ponerse al día con la rama por defecto
+
+Dos sesiones que tocan los mismos archivos chocan al mergear: la segunda trae
+la rama por defecto (`itm sync-main`), resuelve el conflicto y vuelve a
+correr tests y CI. Para saber si la `## Zone` de los issues vale la pena, al
+cerrar una sesión su fila del historial guarda, leído de su transcript:
+
+- cuántas veces corrió `itm sync-main`;
+- los minutos y los tokens (los de sus subagentes incluidos) que gastó
+  después de tener listo su pull request, su primer intento de `itm merge`,
+  y los de toda la sesión, para dar su proporción.
+
+`itm autopilot summary` los muestra por sesión (`[2 sync-main; after ready
+14.0 min (30%), 120000 tokens (25%)]`, o `never ready` sin intento de merge)
+y en total para el período. Una sesión cuyo transcript no se pudo leer no los
+tiene, y una retomada se lee solo cuando se cierra.
+
 El estado está en `.itm/autopilot/`: `sessions/<repo>-<n>/`, `history.jsonl`,
 `launches.jsonl`, `pause` y `last-pass.json`, entre otros archivos propios.
 No se versiona.
