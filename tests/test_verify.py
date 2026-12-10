@@ -181,7 +181,8 @@ class FindPlaywrightTest(unittest.TestCase):
 
 class ExampleCase(GitCase):
     """A work folder with the example repo, a worktree demo@11 and its
-    instance, on a free port."""
+    instance, on a free port. Every other port the tests derive from it goes
+    down (the free port can be 65535, the top of Windows' ephemeral range)."""
 
     def setUp(self):
         super().setUp()
@@ -309,7 +310,7 @@ class EnvironmentTest(ExampleCase):
     def test_another_port_of_this_machine_is_refused(self):
         parser = argparse.ArgumentParser()
         verify.configure(parser)
-        args = parser.parse_args(["demo@11", "http://127.0.0.1:%d/" % (self.port + 1)])
+        args = parser.parse_args(["demo@11", "http://127.0.0.1:%d/" % (self.port - 1)])
         with mock.patch.object(config, "require_root", return_value=self.root), self.assertRaises(ItmError) as caught:
             verify.execute(args)
         self.assertIn("not the app of this copy", str(caught.exception))
@@ -342,7 +343,7 @@ class EnvironmentTest(ExampleCase):
         says on another port."""
         write(self.root / "catalog" / "instances.tsv", "demo\tdev.py\tDEMO_URL,DEMO_CONSOLE_URL\n")
         real = instances.env
-        self.console = "http://127.0.0.1:%d" % (self.port + 50)
+        self.console = "http://127.0.0.1:%d" % (self.port - 50)
 
         def env(*args, **kwargs):
             return dict(real(*args, **kwargs), DEMO_CONSOLE_URL=self.console)
@@ -381,7 +382,7 @@ class EnvironmentTest(ExampleCase):
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(verify.execute(args), 0)
         self.assertEqual(self.captured, [(self.console + "/settings", 0)])
-        args = parser.parse_args(["demo@11", "http://127.0.0.1:%d/" % (self.port + 51)])
+        args = parser.parse_args(["demo@11", "http://127.0.0.1:%d/" % (self.port - 51)])
         with mock.patch.object(config, "require_root", return_value=self.root), self.assertRaises(ItmError) as caught:
             verify.execute(args)
         self.assertIn("not an app of this copy", str(caught.exception))
@@ -391,6 +392,31 @@ class EnvironmentTest(ExampleCase):
         with self.assertRaises(ItmError) as caught:
             self.verify()
         self.assertIn("variable of the URL", str(caught.exception))
+
+
+class TopPortTest(ExampleCase):
+    """free_port() at 65535, the top of the range: the tests that derive
+    other ports from it still build valid addresses."""
+
+    TOP = 65535
+
+    def setUp(self):
+        with contextlib.closing(socket.socket()) as probe:
+            if os.name != "nt":  # as the example's server, so a closing one still counts as free
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind(("127.0.0.1", self.TOP))
+            except OSError:
+                self.skipTest("port %d is taken on this machine" % self.TOP)
+        with mock.patch("%s.free_port" % __name__, return_value=self.TOP):
+            super().setUp()
+        self.assertEqual(self.port, self.TOP)
+
+    with_console = EnvironmentTest.with_console
+    test_another_port_of_this_machine_is_refused = EnvironmentTest.test_another_port_of_this_machine_is_refused
+    test_app_captures_the_console = EnvironmentTest.test_app_captures_the_console
+    test_a_whole_address_of_the_console_is_captured_as_it = \
+        EnvironmentTest.test_a_whole_address_of_the_console_is_captured_as_it
 
 
 class PackagesTest(ExampleCase):
