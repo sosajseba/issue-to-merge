@@ -75,6 +75,11 @@ MIN_HIDDEN = 8
 TIMEOUTS = {"--env": 120, "--remove": 900, "--prepare": 3600, "--seed": 1800, "--status": 60, "--up": 1800,
             "--down": 300}
 HIDDEN_LINE = "[possible credential, line hidden]"
+# Where the contract is written, named when a script does not answer it.
+CONTRACT = "docs/instances.md"
+# How many lines of a failed call are quoted, and how wide each one.
+FIRST_LINES = 10
+QUOTED_WIDTH = 300
 # user:password@ inside a URL.
 URL_PASSWORD = re.compile(r"://[^/\s:@]+:[^@\s]+@")
 
@@ -240,15 +245,38 @@ def parse_env(text):
     return values
 
 
+def no_contract(declaration, n, verb, name, code):
+    """The first sentence when the script exits with something other than 0:
+    the script of this copy did not answer the contract. A copy branched
+    before its repo adopted the contract prints its own usage text, and
+    without this sentence nothing says why."""
+    return ("%s --instance %d %s failed in %s (exit %d): the script of this copy did not answer the instance "
+            "contract (%s)." % (declaration.script, n, verb, name, code, CONTRACT))
+
+
+def quote(lines):
+    """Lines of the script's output, indented and cut, to go in a message."""
+    return "\n".join("  " + line[:QUOTED_WIDTH] for line in lines)
+
+
+def shown_lines(text, values=()):
+    """The lines of an output fit to show (redact), without the empty ones."""
+    return [line for line in redact(text, values).split("\n") if line.strip()]
+
+
 def env(copy, name, declaration, n):
-    """The variables of instance n, from --env. An error shows what the
-    script wrote to its standard error, never its output: it has the values."""
+    """The variables of instance n, from --env. An error quotes the first
+    lines of what the script printed, redacted, and never a KEY=value line of
+    its output: those are the values."""
     proc = run(copy, declaration, n, "--env")
     if proc.returncode != 0:
-        error = redact(proc.stderr.decode("utf-8", "replace"),
-                       parse_env(proc.stdout.decode("utf-8", "replace")).values()).strip()
-        raise ItmError("%s --instance %d --env failed in %s (exit %d)%s"
-                       % (declaration.script, n, name, proc.returncode, (": " + error[-500:]) if error else "."))
+        out = proc.stdout.decode("utf-8", "replace")
+        values = parse_env(out).values()
+        printed = proc.stderr.decode("utf-8", "replace") + "\n" + "\n".join(
+            line for line in out.splitlines() if not parse_env(line))
+        lines = shown_lines(printed, values)
+        raise ItmError(no_contract(declaration, n, "--env", name, proc.returncode)
+                       + (" Its first lines:\n" + quote(lines[:FIRST_LINES]) if lines else " It printed nothing."))
     values = parse_env(proc.stdout.decode("utf-8", "replace"))
     if not values:
         raise ItmError("%s --instance %d --env in %s printed no KEY=value line." % (declaration.script, n, name))

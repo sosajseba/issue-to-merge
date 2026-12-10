@@ -67,9 +67,13 @@ Rules for the script:
   reads them inside its process and never prints them, nor passes them on a
   command line. What the script prints in other calls is shown with those
   values, and every line that looks like a credential, hidden; the whole
-  output stays in `.itm/outputs/`, on this machine.
+  output stays in `.itm/outputs/`, on this machine. If `--env` fails, its
+  `KEY=value` lines are never shown, only the rest.
 - Exit with something other than 0 when it fails, with the reason on the
-  standard error.
+  standard error. itm then says that the script of the copy did not answer
+  this contract, names the call and quotes the first lines of what it
+  printed: a copy branched before its repo adopted the contract shows its
+  script's own usage text, and that is how it is recognized.
 
 ## What issue-to-merge does
 

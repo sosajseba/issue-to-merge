@@ -68,11 +68,22 @@ def new_output(root, name):
             path, n = place / ("%s-%d.log" % (base, n)), n + 1
 
 
-def _tail(path, lines=15):
-    """The last lines of the output, fit to show: what looks like a
-    credential is hidden (the file keeps it whole, on this machine only)."""
-    text = instances.redact(path.read_text(encoding="utf-8", errors="replace")).rstrip().splitlines()
-    return "\n".join("  " + line for line in text[-lines:])
+def _quoted(path, start, last=15):
+    """What the failed call printed, from `start` in the output file: its
+    first lines and, if there are more, its last ones, fit to show (what
+    looks like a credential is hidden; the file keeps it whole, on this
+    machine only)."""
+    with open(str(path), "rb") as handle:
+        handle.seek(start)
+        text = handle.read().decode("utf-8", "replace")
+    lines = instances.shown_lines(text)
+    if not lines:
+        return " It printed nothing."
+    first = lines[:instances.FIRST_LINES]
+    rest = lines[max(len(first), len(lines) - last):]
+    return (" Its first lines:\n" + instances.quote(first)
+            + ("\n  ..." if len(first) + len(rest) < len(lines) else "")
+            + ("\nThe end:\n" + instances.quote(rest) if rest else ""))
 
 
 def run_logged(root, copy, name, declaration, n, verbs):
@@ -83,6 +94,7 @@ def run_logged(root, copy, name, declaration, n, verbs):
         for verb in verbs:
             handle.write(("$ %s --instance %d %s\n" % (declaration.script, n, verb)).encode("utf-8"))
             handle.flush()
+            start = handle.tell()
             try:
                 proc = instances.run(copy, declaration, n, verb, stdout=handle)
             except ItmError as error:
@@ -90,8 +102,9 @@ def run_logged(root, copy, name, declaration, n, verbs):
                 raise ItmError("%s The output so far: %s" % (error, path))
             if proc.returncode != 0:
                 handle.close()
-                raise ItmError("%s --instance %d %s failed in %s (exit %d). The end:\n%s\nThe whole output: %s"
-                               % (declaration.script, n, verb, name, proc.returncode, _tail(path), path))
+                raise ItmError("%s%s\nThe whole output: %s"
+                               % (instances.no_contract(declaration, n, verb, name, proc.returncode),
+                                  _quoted(path, start), path))
     return path
 
 

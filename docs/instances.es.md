@@ -69,9 +69,13 @@ Reglas para el script:
   los lee dentro de su proceso, nunca los imprime ni los pasa en una línea
   de comandos. Lo que el script imprime en las otras llamadas se muestra
   sin esos valores y sin las líneas que parecen una credencial; la salida
-  entera queda en `.itm/outputs/`, en esta máquina.
+  entera queda en `.itm/outputs/`, en esta máquina. Si `--env` falla, sus
+  líneas `CLAVE=valor` no se muestran nunca, solo el resto.
 - Sale con algo distinto de 0 cuando falla, con el motivo en la salida de
-  errores.
+  errores. itm dice entonces que el script de la copia no respondió a este
+  contrato, nombra la llamada y cita las primeras líneas de lo que imprimió:
+  una copia que salió antes de que su repo adoptara el contrato muestra el
+  texto de uso del propio script, y así se reconoce.
 
 ## Qué hace issue-to-merge
 
