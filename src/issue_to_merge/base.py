@@ -8,7 +8,8 @@ from pathlib import Path
 # On Windows a file that another process has open for a moment (an antivirus
 # that scans what was just written, the reader of another command) cannot be
 # opened or replaced: PermissionError. It is tried again for a short while.
-RETRY_SHARING = os.name == "nt"
+WINDOWS = os.name == "nt"
+RETRY_SHARING = WINDOWS
 SHARING_ATTEMPTS = 20
 SHARING_PAUSE = 0.1
 
@@ -43,10 +44,40 @@ def shared_file(action, *args):
 
 def is_terminal(stream):
     """True if the stream is a terminal where a person can answer: the check
-    that tells a person at a terminal from an automated run."""
+    that tells a person at a terminal from an automated run. On Windows
+    isatty() is also true for the NUL device (stdin from `< NUL`, or
+    subprocess.DEVNULL from a parent process), so there the stream also has to
+    be a console. A stream without a file descriptor (a fake in the tests) is
+    taken at its isatty()."""
     try:
-        return stream.isatty()
+        if not stream.isatty():
+            return False
     except (AttributeError, ValueError):
+        return False
+    if not WINDOWS:
+        return True
+    try:
+        descriptor = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return True
+    return windows_console(descriptor)
+
+
+def windows_console(descriptor):
+    """True if the file descriptor is a Windows console: GetConsoleMode
+    answers only for a console, not for NUL or another character device. If
+    it cannot be asked, it is not one."""
+    try:
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+        handle = msvcrt.get_osfhandle(descriptor)
+        mode = wintypes.DWORD()
+        get_mode = ctypes.WinDLL("kernel32", use_last_error=True).GetConsoleMode
+        get_mode.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        get_mode.restype = wintypes.BOOL
+        return bool(get_mode(handle, ctypes.byref(mode)))
+    except (ImportError, AttributeError, OSError, ValueError):
         return False
 
 

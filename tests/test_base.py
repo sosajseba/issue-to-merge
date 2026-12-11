@@ -131,6 +131,39 @@ class IsTerminalTest(unittest.TestCase):
         self.assertTrue(is_terminal(self.Fake(True)))
         self.assertFalse(is_terminal(self.Fake(False)))
 
+    def test_on_windows_a_stream_that_says_so_has_to_be_a_console(self):
+        asked = []
+
+        def console(answer):
+            def check(descriptor):
+                asked.append(descriptor)
+                return answer
+            return check
+
+        class WithDescriptor(self.Fake):
+            def fileno(self):
+                return 7
+        with mock.patch.object(base, "WINDOWS", True):
+            with mock.patch.object(base, "windows_console", console(False)):
+                self.assertFalse(is_terminal(WithDescriptor(True)))
+            with mock.patch.object(base, "windows_console", console(True)):
+                self.assertTrue(is_terminal(WithDescriptor(True)))
+                self.assertFalse(is_terminal(WithDescriptor(False)))
+                self.assertTrue(is_terminal(self.Fake(True)))
+        self.assertEqual(asked, [7, 7])
+
+    def test_elsewhere_isatty_decides(self):
+        class WithDescriptor(self.Fake):
+            def fileno(self):
+                raise AssertionError("the descriptor is not asked for")
+        with mock.patch.object(base, "WINDOWS", False):
+            self.assertTrue(is_terminal(WithDescriptor(True)))
+
+    def test_without_windows_the_console_check_says_no(self):
+        if os.name == "nt":
+            self.skipTest("on Windows the check can run")
+        self.assertFalse(base.windows_console(0))
+
     def test_no_stream_or_a_closed_one_is_not_a_terminal(self):
         self.assertFalse(is_terminal(None))
         closed = io.StringIO()
