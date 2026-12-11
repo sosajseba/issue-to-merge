@@ -42,8 +42,15 @@ A pass, in order, holding the lock of the autopilot (two passes never overlap):
    close that fails (the terminal does not answer) is tried again by the
    next pass, and the issue is not launched meanwhile. One whose window the
    person closed is forgotten. `itm autopilot stop` does not cut them.
-2. An in-progress label without a session recorded becomes needs-person
-   (an issue already closed only loses the label): nobody would release it.
+2. An in-progress label of this work folder without a session recorded
+   becomes needs-person (an issue already closed only loses the label):
+   nobody would release it. It is this folder's when its last marker, the
+   comment the pass leaves before it adds the label, carries the folder's id
+   (.itm/autopilot/folder-id) and was written by its own account. Any other
+   in-progress (another work folder's, or a person's who works the issue by
+   hand) is left alone: it is not a candidate, its `## Zone` counts as taken,
+   and if the issue has no activity for ITM_AUTOPILOT_STALE hours the pass
+   only says so.
 3. It does not launch when paused, with ITM_AUTOPILOT_SESSIONS running, with
    ITM_AUTOPILOT_DAILY issues launched today, with the work folder off its
    default branch, not clean or with commits that are not on origin (when
@@ -60,9 +67,10 @@ A pass, in order, holding the lock of the autopilot (two passes never overlap):
    `itm doctor`.
 4. It launches the candidates of each repo (`itm autopilot status`), up to
    the sessions of the repo and the free ones in total. For each one, in this
-   order: the session is recorded, the issue gets in-progress, and the
-   session is opened. If GitHub does not take the label, the record goes
-   and the next pass tries again. A pass that dies midway leaves a record
+   order: the session is recorded, the issue gets the marker of this work
+   folder and then in-progress, and the session is opened. If GitHub does
+   not take the marker or the label, the record goes and the next pass tries
+   again. A pass that dies midway leaves a record
    without a process, which the next pass closes as needs-person; never an
    in-progress without a record.
 
@@ -170,6 +178,30 @@ def not_ready_text(state):
 
 def last_pass_file(root):
     return state_dir(root) / "last-pass.json"
+
+
+def folder_id_file(root):
+    return state_dir(root) / "folder-id"
+
+
+def folder_id(root, create=False):
+    """The id of this work folder in the markers of its in-progress labels:
+    random, kept in .itm/autopilot/folder-id. None if there is none yet and
+    create is False. One that cannot be read is an ItmError."""
+    path = folder_id_file(root)
+    if not os.path.lexists(str(path)):
+        if not create:
+            return None
+        text = uuid.uuid4().hex[:16]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        aside = path.with_name(path.name + ".tmp")
+        aside.write_text(text + "\n", encoding="utf-8")
+        os.replace(str(aside), str(path))
+        return text
+    text = read_text(path).strip()
+    if not candidates.valid_folder(text):
+        raise ItmError("%s is not the id of a work folder: delete it and the next pass writes another one" % path)
+    return text
 
 
 def record_file(root, name):
@@ -368,6 +400,13 @@ class Pass:
         # the ones whose release failed, which still hold their issue.
         self.kept, self.releasing = {}, {}
         self.not_ready = None
+        self._me = None
+
+    def me(self):
+        """The account of this work folder on GitHub, read once."""
+        if self._me is None:
+            self._me = ((self.gh.get("user") or {}).get("login") or "").lower()
+        return self._me
 
     # -- the records
 
@@ -692,6 +731,7 @@ class Pass:
     def orphans(self, repo):
         mine = {r["number"] for r in records(self.root).values() if r["repo"].lower() == repo.full_name.lower()}
         label = repo.label("in-progress")
+        folder = folder_id(self.root)
         for listed in self.gh.paginate("%s/issues" % repo.base, {"state": "all", "labels": label}):
             number = listed["number"]
             if number in mine:
@@ -699,6 +739,10 @@ class Pass:
             # A listing by label lags behind: each one is read again.
             item = self.gh.get("%s/issues/%d" % (repo.base, number)) or {}
             if label.lower() not in candidates.labels_of(item):
+                continue
+            who = candidates.owner(self.gh, repo, number, folder, self.me())
+            if not who.mine:
+                self.elsewhere(repo, item, who)
                 continue
             if not item.get("pull_request") and item.get("state") == "closed":
                 if self.dry_run:
@@ -716,6 +760,16 @@ class Pass:
             post_comment(self.gh, self.root, repo, number, needs_person_comment(
                 self.root, repo, kind, "it had the label %s without a session of the autopilot" % label))
             info("released: %s#%d had %s without a session" % (repo.repo, number, label))
+
+    def elsewhere(self, repo, item, who):
+        """An in-progress that is not this work folder's is left alone; with
+        no activity for ITM_AUTOPILOT_STALE hours, the pass only says so."""
+        if item.get("state") == "closed":
+            return
+        hours = stale_hours(item.get("updated_at"))
+        if hours is not None and hours >= self.current.stale:
+            info("%s#%d is in progress elsewhere (%s) without activity for %d hours: it is left alone" % (
+                repo.repo, item["number"], who.describe(), hours))
 
     # -- 3 and 4. launching
 
@@ -775,14 +829,19 @@ class Pass:
             finish.record_path(self.root, repo.repo, number).unlink()
         except FileNotFoundError:
             pass
+        folder = folder_id(self.root, create=True)
         _write_json(record_file(self.root, name), record)
         _append(launches_file(self.root), {"at": stamp, "name": name})
         try:
+            # The marker first: an in-progress of this folder is never left
+            # without it, and another work folder leaves the issue alone.
+            post_comment(self.gh, self.root, repo, number, candidates.owner_comment(folder, candidate.kind))
             set_labels(self.gh, repo, number, add=[repo.label("in-progress")])
         except ItmError:
             # Nothing was opened: the record goes, and the next pass takes
             # the issue again. If GitHub did add the label, the next pass
-            # finds in-progress without a session and asks the person.
+            # finds this folder's in-progress without a session and asks the
+            # person.
             try:
                 record_file(self.root, name).unlink()
             except OSError:
@@ -895,6 +954,15 @@ class Pass:
         else:
             info("dry run: nothing was changed")
         return code
+
+
+def stale_hours(stamp):
+    """Whole hours since an ISO time of GitHub, or None if it cannot be read."""
+    try:
+        then = datetime.datetime.strptime(stamp or "", "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+    return int((now() - then.timestamp()) // 3600)
 
 
 def launched_today(root):

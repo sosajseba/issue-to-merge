@@ -48,6 +48,7 @@ a repo you did not put in `catalog/autopilot.tsv`.
    | `ITM_AUTOPILOT_HOURS` | 2 | Hours a session may run before it is cut |
    | `ITM_AUTOPILOT_QUIET` | 20 | Minutes a session may stay quiet after its turn ended without `finish` |
    | `ITM_AUTOPILOT_DAILY` | 10 | Issues launched per day, at most |
+   | `ITM_AUTOPILOT_STALE` | 24 | Hours without activity after which a pass reports an issue in progress elsewhere |
    | `ITM_AUTOPILOT_LAUNCHER` | `tmux` if installed | `tmux`, `headless` or `command` ([launchers](#launchers)) |
    | `ITM_AUTOPILOT_AGENT` | `claude` | The agent ([adapters](#adapters)) |
 
@@ -89,9 +90,9 @@ the body and only the comments of the approvers (and not those an outsider
 edited later). What it reads is the task, never a permission.
 
 An issue waits for the ones it names under `## Depends on` (numbers like
-`#12, #13`) until they are done, and for a session that is already running on
-the same `## Zone` (paths in backticks). Both fail closed: a number it cannot
-resolve, or a section with text and no `#N`, leaves the issue waiting with
+`#12, #13`) until they are done, and for an issue already in progress on the
+same `## Zone` (paths in backticks), whoever runs it. Both fail closed: a
+number it cannot resolve, or a section with text and no `#N`, leaves the issue waiting with
 the reason. `revert` on a merged pull request, added by an approver, launches
 a session that reverts it; its pull request carries a `## Retro` section: why
 the reverted change got through and the control that would have stopped it.
@@ -100,6 +101,19 @@ the reverted change got through and the control that would have stopped it.
 has no `## Acceptance criteria` (or a heading of the row's `criteria=`) with
 at least one line (or it carries `manual`), and from an autopilot session an issue always carries `manual`:
 the autopilot does not feed itself.
+
+### Several work folders on one repo
+
+Two people can run the autopilot on the same repo, each from their own work
+folder. Before it adds `in-progress`, a pass comments a marker with the id of
+its work folder (random, kept in `.itm/autopilot/folder-id`). An
+`in-progress` without a session is released as `needs-person` only when it is
+this folder's: its last marker carries this folder's id, was written by this
+folder's account, and the label was not removed after it. Any other one
+(another folder's, or a person's who works the issue by hand) is left alone:
+it is not taken, its `## Zone` counts as taken, and after
+`ITM_AUTOPILOT_STALE` hours without activity on the issue the pass only says
+so. `itm autopilot status` lists them, with their owner.
 
 ## Modes
 
