@@ -6,9 +6,12 @@ launcher whose read template returns fixed screens: the seven states, and
 nothing of the screen in the output."""
 import json
 import os
+import queue
 import shutil
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,7 +19,7 @@ from unittest import mock
 from issue_to_merge import agents, launchers
 from issue_to_merge.base import ItmError
 from issue_to_merge.commands import sessions
-from tests.helpers import run_itm, write
+from tests.helpers import SRC, run_itm, write
 
 # A text that is only on the screens: it must never come out.
 MARK = "SCREEN-MARK-7f3a"
@@ -239,6 +242,29 @@ class WatchCommandTest(unittest.TestCase):
             self.assertRegex(line.split(" ", 1)[0], r"^\d\d:\d\d:\d\d$")
         self.assertNotIn(MARK, out)
         self.assertNotIn(MARK, err)
+
+    def test_each_line_reaches_a_pipe_before_the_watch_ends(self):
+        # The watch does not end by itself: a line that waits in a buffer is
+        # never seen by whoever reads the pipe (a monitor in the background).
+        self.configure()
+        env = dict(os.environ, PYTHONPATH=SRC + (os.pathsep + os.environ["PYTHONPATH"]
+                                                 if os.environ.get("PYTHONPATH") else ""))
+        env.pop("PYTHONUNBUFFERED", None)
+        proc = subprocess.Popen([sys.executable, "-m", "issue_to_merge", "sessions", "watch", "one=h1",
+                                 "--interval", "1"],
+                                cwd=str(self.tmp), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.kill)
+        lines = queue.Queue()
+        threading.Thread(target=lambda: lines.put(proc.stdout.readline()), daemon=True).start()
+        try:
+            first = lines.get(timeout=30)
+        except queue.Empty:
+            self.fail("the first line did not reach the pipe while the watch was running")
+        self.assertIsNone(proc.poll(), "the watch ended: the line came with its end, not on time")
+        self.assertRegex(first.decode("utf-8"), r"^\d\d:\d\d:\d\d one: working\r?\n$")
 
     def test_the_alive_key_of_a_json_answer(self):
         self.configure(alive="show", extra="ITM_AUTOPILOT_COMMAND_ALIVE_KEY=result.terminal.connected\n")
