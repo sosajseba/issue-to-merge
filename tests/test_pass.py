@@ -120,8 +120,26 @@ class FakeAdapter(agents.Adapter):
 class PassCase(AutopilotCase):
     ROW = "demo\t%s\tmerge\t2\n" % APPROVER
 
+    def run(self, result=None):
+        """A test that fails or errs carries what its passes printed (their
+        warnings say why a session was not closed, kept or released): the
+        passes run quiet, and without it the log only shows the assertion."""
+        if result is None:
+            return super().run(result)
+        before = [(entries, len(entries)) for entries in (result.failures, result.errors)]
+        outcome = super().run(result)
+        passes = getattr(self, "pass_output", None)
+        if passes:
+            text = "".join("\n--- pass %d ---\n%s" % (n, out or "(nothing)\n") for n, out in enumerate(passes, 1))
+            for entries, start in before:
+                for index in range(start, len(entries)):  # only this test's: it ran alone
+                    test, trace = entries[index]
+                    entries[index] = (test, trace + "\nWhat the passes of the test printed:" + text)
+        return outcome
+
     def setUp(self):
         super().setUp()
+        self.pass_output = []
         self.out = self.tmp / "out"
         self.out.mkdir()
         self.script = self.tmp / "agent.py"
@@ -198,9 +216,13 @@ class PassCase(AutopilotCase):
 
     def run_pass(self, dry_run=False):
         current = autopilot_settings.load(self.root)
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            return rounds.Pass(self.root, self.gh_server.client(), current, self.adapter, dry_run=dry_run,
-                               launcher=self.launcher).run()
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                return rounds.Pass(self.root, self.gh_server.client(), current, self.adapter, dry_run=dry_run,
+                                   launcher=self.launcher).run()
+        finally:
+            self.pass_output.append(out.getvalue())
 
     def started(self, number, start=0):
         path = self.out / ("%d.started-%d" % (number, start))
@@ -514,6 +536,33 @@ class EndTest(PassCase):
         self.started(7)
         self.run_pass()
         self.assertEqual(self.labels(7), ["in-progress"])
+
+
+class FailureOutputTest(unittest.TestCase):
+    """A pass test that fails says what its passes printed (#148)."""
+
+    def test_the_output_of_the_passes_goes_with_the_failure(self):
+        class Failing(PassCase):
+            def test_fails(self):
+                self.issue(7)
+                self.agent_does(7, "work")
+                self.run_pass()
+                self.started(7)
+                self.fail("on purpose")
+
+            def test_passes(self):
+                self.issue(7)
+                self.agent_does(7, "work")
+                self.run_pass()
+                self.started(7)
+        result = unittest.TestResult()
+        unittest.TestSuite([Failing("test_fails"), Failing("test_passes")]).run(result)
+        self.assertEqual(result.errors, [])
+        self.assertEqual(len(result.failures), 1)
+        trace = result.failures[0][1]
+        self.assertIn("on purpose", trace)
+        self.assertIn("What the passes of the test printed:\n--- pass 1 ---\n", trace)
+        self.assertIn("demo#7", trace)
 
 
 class CommandLauncherPassTest(PassCase):

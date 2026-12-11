@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import config
 from .agents import STATE_DIR, current_session
-from .base import ItmError, info
+from .base import ItmError, info, shared_file
 
 MERGED = "merged"
 NEEDS_PERSON = "needs-person"
@@ -69,7 +69,7 @@ def finish(root, number, merged=None, needs_person=None, environ=None, now=None)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    os.replace(str(temporary), str(path))
+    shared_file(os.replace, str(temporary), str(path))
     return record
 
 
@@ -80,9 +80,12 @@ def read_record(root, repo, number):
     if not path.exists():
         return None
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
+        record = json.loads(shared_file(path.read_text, "utf-8"))
     except (OSError, ValueError) as error:
-        return {"end": NEEDS_PERSON, "reason": "the end of the session could not be read: %s" % error}
+        # Without the path: the reason goes to the issue, and a local path
+        # does not pass the content policy.
+        detail = error.strerror if isinstance(error, OSError) and error.strerror else error
+        return {"end": NEEDS_PERSON, "reason": "the end of the session could not be read: %s" % detail}
     if (not isinstance(record, dict) or record.get("repo") != repo or record.get("issue") != number
             or record.get("end") not in (MERGED, NEEDS_PERSON)):
         return {"end": NEEDS_PERSON, "reason": "the end the session recorded is not valid"}
