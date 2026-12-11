@@ -2,8 +2,10 @@ import io
 import os
 import tempfile
 import unittest
+from unittest import mock
 
-from issue_to_merge.base import ItmError, read_text
+from issue_to_merge import base
+from issue_to_merge.base import ItmError, read_text, shared_file
 
 from .helpers import write
 
@@ -55,3 +57,55 @@ class ReadTextTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SharedFileTest(unittest.TestCase):
+    """On Windows a file another process has open for a moment is refused
+    with PermissionError: it is tried again, for a while (#148)."""
+
+    def refused(self, times):
+        calls = []
+
+        def action(value):
+            calls.append(value)
+            if len(calls) <= times:
+                raise PermissionError(13, "Permission denied")
+            return value
+        return action, calls
+
+    def windows(self, on=True):
+        patchers = [mock.patch.object(base, "RETRY_SHARING", on), mock.patch.object(base, "SHARING_PAUSE", 0)]
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_on_windows_a_moment_refused_is_tried_again(self):
+        self.windows()
+        action, calls = self.refused(2)
+        self.assertEqual(shared_file(action, "x"), "x")
+        self.assertEqual(len(calls), 3)
+
+    def test_on_windows_it_gives_up_with_the_error(self):
+        self.windows()
+        action, calls = self.refused(base.SHARING_ATTEMPTS)
+        with self.assertRaises(PermissionError):
+            shared_file(action, "x")
+        self.assertEqual(len(calls), base.SHARING_ATTEMPTS)
+
+    def test_elsewhere_it_is_not_tried_again(self):
+        self.windows(False)
+        action, calls = self.refused(1)
+        with self.assertRaises(PermissionError):
+            shared_file(action, "x")
+        self.assertEqual(len(calls), 1)
+
+    def test_another_error_is_not_tried_again(self):
+        self.windows()
+        calls = []
+
+        def missing():
+            calls.append(1)
+            raise FileNotFoundError(2, "No such file")
+        with self.assertRaises(FileNotFoundError):
+            shared_file(missing)
+        self.assertEqual(len(calls), 1)

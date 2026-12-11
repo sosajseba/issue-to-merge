@@ -1,7 +1,16 @@
 """Shared basics: the error every command raises, how output is written and
 how a text is read."""
+import os
 import sys
+import time
 from pathlib import Path
+
+# On Windows a file that another process has open for a moment (an antivirus
+# that scans what was just written, the reader of another command) cannot be
+# opened or replaced: PermissionError. It is tried again for a short while.
+RETRY_SHARING = os.name == "nt"
+SHARING_ATTEMPTS = 20
+SHARING_PAUSE = 0.1
 
 
 class ItmError(Exception):
@@ -15,6 +24,21 @@ def info(message=""):
 
 def warn(message):
     print("Warning: " + message, file=sys.stderr)
+
+
+def shared_file(action, *args):
+    """action(*args): on Windows, tried again for up to about two seconds
+    while the file is refused with PermissionError, then the error as it
+    is. On other systems a PermissionError is not transient."""
+    attempt = 1
+    while True:
+        try:
+            return action(*args)
+        except PermissionError:
+            if not RETRY_SHARING or attempt >= SHARING_ATTEMPTS:
+                raise
+            attempt += 1
+            time.sleep(SHARING_PAUSE)
 
 
 def prepare_output():

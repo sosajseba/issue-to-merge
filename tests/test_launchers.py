@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from issue_to_merge import launchers, processes
+from issue_to_merge import base, launchers, processes
 from issue_to_merge.base import ItmError
 from tests.helpers import run_itm, write
 
@@ -713,6 +713,45 @@ class ChooseAndCommandTest(unittest.TestCase):
         code, out, err = run_itm("autopilot", "_run", "demo@1", cwd=str(self.tmp))
         self.assertEqual(code, 1)
         self.assertIn("not understood", err)
+
+
+class SharedRecordTest(unittest.TestCase):
+    """The records of a session, written aside and replaced, and read: on
+    Windows another process may have the file open for a moment (#148)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="itm-shared-"))
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+        for name, value in (("RETRY_SHARING", True), ("SHARING_PAUSE", 0)):
+            patcher = mock.patch.object(base, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def refused_once(self, real):
+        count = []
+
+        def refused(*args, **kwargs):
+            count.append(1)
+            if len(count) == 1:
+                raise PermissionError(13, "Permission denied")
+            return real(*args, **kwargs)
+        return refused, count
+
+    def test_a_replace_refused_for_a_moment_is_done(self):
+        path = self.tmp / "s" / "record.json"
+        refused, count = self.refused_once(os.replace)
+        with mock.patch.object(os, "replace", refused):
+            launchers._write_json(path, {"a": 1})
+        self.assertEqual(len(count), 2)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"a": 1})
+
+    def test_a_read_refused_for_a_moment_is_done(self):
+        path = self.tmp / "record.json"
+        write(path, '{"a": 1}')
+        refused, count = self.refused_once(open)
+        with mock.patch("builtins.open", refused):
+            self.assertEqual(launchers._read_json(path, "The record"), {"a": 1})
+        self.assertEqual(len(count), 2)
 
 
 if __name__ == "__main__":

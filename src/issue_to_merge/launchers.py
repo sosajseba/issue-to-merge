@@ -51,7 +51,7 @@ import time
 from pathlib import Path
 
 from . import config, locks, processes
-from .base import ItmError
+from .base import ItmError, shared_file
 
 LAUNCHERS = ("tmux", "headless", "command")
 TMUX_SESSION = "itm-autopilot"
@@ -99,13 +99,17 @@ def _write_json(path, data):
     with open(str(temporary), "w", encoding="utf-8", newline="\n") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=1)
         handle.write("\n")
-    os.replace(str(temporary), str(path))
+    shared_file(os.replace, str(temporary), str(path))
+
+
+def _load_json(path):
+    with open(str(path), encoding="utf-8") as handle:
+        return json.load(handle)
 
 
 def _read_json(path, what):
     try:
-        with open(str(path), encoding="utf-8") as handle:
-            data = json.load(handle)
+        data = shared_file(_load_json, path)
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as error:

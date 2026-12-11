@@ -3,8 +3,11 @@ import json
 import os
 from unittest import mock
 
-from issue_to_merge import finish
+from pathlib import Path
+
+from issue_to_merge import base, finish
 from issue_to_merge.agents import SESSION_VARIABLE
+from issue_to_merge.autopilot import rounds
 
 from .fakegithub import BASE, OWNER, REPO, GitHubCase
 
@@ -19,6 +22,23 @@ class FinishTest(GitHubCase):
     def record(self, number=7):
         path = finish.record_path(self.root, REPO, number)
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+    def test_a_record_refused_for_a_moment_is_written(self):
+        """On Windows the record may be open for a moment by another process
+        (the pass that reads it, an antivirus): it is replaced again (#148)."""
+        real, count = os.replace, []
+
+        def replace(*args):
+            count.append(1)
+            if len(count) == 1:
+                raise PermissionError(13, "Permission denied")
+            return real(*args)
+        with self.session(), mock.patch.object(base, "RETRY_SHARING", True), \
+                mock.patch.object(base, "SHARING_PAUSE", 0), mock.patch.object(os, "replace", replace):
+            code, out, err = self.itm("autopilot", "finish", "7", "--needs-person", "a choice")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(count), 2)
+        self.assertEqual(self.record()["reason"], "a choice")
 
     def test_merged(self):
         with self.session():
@@ -121,3 +141,38 @@ class VerifyTest(GitHubCase):
         path.write_text(json.dumps({"repo": REPO, "issue": 8, "end": "merged", "pull_request": 12}), encoding="utf-8")
         self.assertIn("not valid", finish.read_record(self.root, REPO, 7)["reason"])
         self.assertIsNone(finish.read_record(self.root, REPO, 9))
+
+    def refuse_reads(self, times):
+        """Path.read_text refused with PermissionError `times` times, as
+        Windows does while another process has the file open (#148)."""
+        real, count = Path.read_text, []
+
+        def read_text(path, *args, **kwargs):
+            count.append(1)
+            if len(count) <= times:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, *args, **kwargs)
+        patcher = mock.patch.object(Path, "read_text", read_text)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write_record(self):
+        path = finish.record_path(self.root, REPO, 7)
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"repo": REPO, "issue": 7, "end": "needs-person", "reason": "a choice"}),
+                        encoding="utf-8")
+
+    def test_a_record_refused_for_a_moment_is_read(self):
+        self.write_record()
+        with mock.patch.object(base, "RETRY_SHARING", True), mock.patch.object(base, "SHARING_PAUSE", 0):
+            self.refuse_reads(2)
+            self.assertEqual(finish.read_record(self.root, REPO, 7)["reason"], "a choice")
+
+    def test_a_record_that_cannot_be_read_gives_a_reason_that_can_be_published(self):
+        self.write_record()
+        with mock.patch.object(base, "RETRY_SHARING", False):
+            self.refuse_reads(1)
+            record = finish.read_record(self.root, REPO, 7)
+        self.assertEqual(record, {"end": "needs-person",
+                                  "reason": "the end of the session could not be read: Permission denied"})
+        self.assertEqual(rounds.publishable(self.root, record["reason"]), record["reason"])
