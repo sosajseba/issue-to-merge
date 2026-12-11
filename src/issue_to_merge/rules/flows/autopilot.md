@@ -18,7 +18,7 @@ The names are the defaults; a repo can rename them in `catalog/autopilot.tsv`.
 | --- | --- | --- |
 | `manual` | an approver on an issue; `itm issue`, on every issue a session creates | The autopilot does not take it: a person does it |
 | `on-hold` | an approver, on an issue | The autopilot does not take it: it waits for a decision outside the repo |
-| `in-progress` | the script | A session is working on it |
+| `in-progress` | the script, after a comment with the id of its work folder | A session is working on it. The autopilot of another work folder leaves it alone and keeps off its `## Zone` |
 | `needs-person` | the script | The session stopped; the reason is in a comment. A person removes it once solved |
 | `revert` | an approver, on a merged pull request | The autopilot opens the revert (below). No tool adds it |
 

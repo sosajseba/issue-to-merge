@@ -48,6 +48,7 @@ repo que no pusiste en `catalog/autopilot.tsv`.
    | `ITM_AUTOPILOT_HOURS` | 2 | Horas que puede correr una sesión antes de cortarla |
    | `ITM_AUTOPILOT_QUIET` | 20 | Minutos que puede quedar quieta una sesión cuyo turno terminó sin `finish` |
    | `ITM_AUTOPILOT_DAILY` | 10 | Issues lanzados por día, como mucho |
+   | `ITM_AUTOPILOT_STALE` | 24 | Horas sin actividad tras las que una pasada avisa de un issue en curso en otro lado |
    | `ITM_AUTOPILOT_LAUNCHER` | `tmux` si está instalado | `tmux`, `headless` o `command` ([lanzadores](#lanzadores)) |
    | `ITM_AUTOPILOT_AGENT` | `claude` | El agente ([adaptadores](#adaptadores)) |
 
@@ -90,8 +91,8 @@ cuerpo y solo los comentarios de los aprobadores (y no los que un ajeno editó
 después). Lo que lee es la tarea, nunca un permiso.
 
 Un issue espera a los que nombra bajo `## Depends on` (números como `#12, #13`)
-hasta que estén hechos, y a una sesión que ya corre sobre la misma `## Zone`
-(rutas entre comillas invertidas). Las dos fallan cerradas: un número que no
+hasta que estén hechos, y a un issue que ya está en curso sobre la misma
+`## Zone` (rutas entre comillas invertidas), lo corra quien lo corra. Las dos fallan cerradas: un número que no
 puede resolver, o una sección con texto y sin ningún `#N`, deja el issue
 esperando, con el motivo. `revert` en un pull request mergeado, puesta por un
 aprobador, lanza una sesión que lo revierte; su pull request lleva una sección
@@ -103,6 +104,19 @@ frenado.
 un renglón (o lleva `manual`), y desde
 una sesión del autopiloto un issue siempre lleva `manual`: el autopiloto no se
 alimenta solo.
+
+### Varias carpetas de trabajo sobre un repo
+
+Dos personas pueden correr el autopiloto sobre el mismo repo, cada una desde
+su carpeta de trabajo. Antes de poner `in-progress`, una pasada comenta un
+marcador con el id de su carpeta (al azar, guardado en
+`.itm/autopilot/folder-id`). Un `in-progress` sin sesión pasa a
+`needs-person` solo si es de esta carpeta: su último marcador lleva el id de
+esta carpeta, lo escribió su cuenta y la etiqueta no se sacó después.
+Cualquier otro (de otra carpeta, o de una persona que trabaja el issue a mano)
+se respeta: no se toma, su `## Zone` cuenta como ocupada y, tras
+`ITM_AUTOPILOT_STALE` horas sin actividad en el issue, la pasada solo lo
+avisa. `itm autopilot status` los lista, con su dueño.
 
 ## Modos
 

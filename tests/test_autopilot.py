@@ -44,6 +44,14 @@ class FakeRepo:
         routes[("GET", BASE + "/labels")] = lambda r: (200, [{"name": n} for n in self.labels])
         routes[("POST", BASE + "/labels")] = self.create_label
         routes[("POST", "/graphql")] = self.graphql
+        # The account of the work folder: the author of its markers.
+        routes[("GET", "/user")] = (200, {"login": APPROVER})
+        self.clock = 0
+
+    def tick(self):
+        """A GitHub time, one second later each call."""
+        self.clock += 1
+        return "2026-01-10T%02d:%02d:%02dZ" % (self.clock // 3600, self.clock // 60 % 60, self.clock % 60)
 
     def issue(self, number, author=APPROVER, body="Do it.\n\n## Depends on\n\nNothing\n", labels=(), state="open",
               state_reason=None, title=None):
@@ -295,7 +303,8 @@ class ApprovalTest(AutopilotCase):
         self.fake.issue(5)
         result = self.review()
         self.assertEqual([c.number for c in result.candidates], [5])
-        self.assertEqual([h[0] for h in result.held], [1, 2, 3, 4])
+        self.assertEqual([h[0] for h in result.held], [1, 2, 4])
+        self.assertEqual([i[0] for i in result.in_progress], [3])
 
     def test_a_renamed_label_is_the_one_that_counts(self):
         self.catalog("demo\t%s\tpr\t1\tlabel-manual=by-hand\n" % APPROVER)
@@ -470,6 +479,65 @@ class ZoneTest(AutopilotCase):
         self.fake.issue(2, body="## Zone\n\n- `src/a.py`\n")
         self.assertEqual(self.taken(running={1: []}), [])
         self.assertEqual(self.taken(running={1: ["docs"]}), [2])
+
+
+class InProgressElsewhereTest(AutopilotCase):
+    """#154: an issue in progress that is not of a running session of this
+    work folder (another folder, or a person by hand)."""
+
+    def test_its_zone_counts_as_taken(self):
+        self.fake.issue(1, body="## Zone\n\n- `src/app`\n", labels=["in-progress"])
+        self.fake.issue(2, body="## Zone\n\n- `src/app/views.py`\n")
+        self.fake.issue(3, body="## Zone\n\n- `docs`\n")
+        self.assertEqual(self.taken(), [3])
+        self.assertEqual(self.waiting()[2], "waits for #1, which touches src/app/views.py")
+        self.assertEqual(self.review().in_progress, [(1, "Issue 1", ["src/app"])])
+
+    def owner(self, folder="0123456789abcdef", me=APPROVER):
+        current = autopilot_settings.load(self.root)
+        return candidates.owner(self.gh_server.client(), current.repos[0], 1, folder, me)
+
+    def marker(self, folder="0123456789abcdef", author=APPROVER):
+        self.fake.comments.setdefault(1, []).append({"user": {"login": author}, "created_at": self.fake.tick(),
+                                                     "body": candidates.owner_comment(folder, "issue")})
+
+    def test_the_owner_of_the_label(self):
+        self.fake.issue(1, labels=["in-progress"])
+        self.fake.labeled(1, "in-progress", OTHER, self.fake.tick())
+        who = self.owner()
+        self.assertEqual((who.folder, who.login, who.mine), (None, OTHER, False))
+        self.assertIn("marked by someone-else, by hand", who.describe())
+        self.marker()
+        self.assertTrue(self.owner().mine)
+        self.assertFalse(self.owner(folder="fedcba9876543210").mine, "another work folder's")
+        self.assertFalse(self.owner(me=OTHER).mine, "written by another account")
+        self.assertIn("another work folder (0123456789abcdef, of octo-dev)", self.owner(me=OTHER).describe())
+
+    def test_a_marker_of_someone_else_with_this_folders_id_is_not_mine(self):
+        self.fake.issue(1, labels=["in-progress"])
+        self.marker(author=OTHER)
+        self.assertFalse(self.owner().mine)
+
+    def test_a_marker_before_the_label_was_removed_does_not_count(self):
+        self.fake.issue(1, labels=["in-progress"])
+        self.marker()
+        self.fake.events.setdefault(1, []).append({"event": "unlabeled", "label": {"name": "in-progress"},
+                                                   "actor": {"login": APPROVER}, "created_at": self.fake.tick()})
+        self.fake.labeled(1, "in-progress", OTHER, self.fake.tick())
+        who = self.owner()
+        self.assertEqual((who.folder, who.login, who.mine), (None, OTHER, False))
+        self.marker(folder="fedcba9876543210")
+        self.assertEqual(self.owner().folder, "fedcba9876543210")
+
+    def test_status_shows_them_with_their_owner(self):
+        self.fake.issue(1, labels=["in-progress"], body="## Zone\n\n- `src`\n")
+        self.fake.labeled(1, "in-progress", OTHER, LABELED_AT)
+        code, out, err = self.itm("autopilot", "status")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("in progress elsewhere", out)
+        self.assertIn("#1 Issue 1: marked by someone-else, by hand or by an earlier version "
+                      "(since %s; zone src)" % LABELED_AT, out)
+        self.assertNotIn("kept out by in-progress", out)
 
 
 class TaskTest(AutopilotCase):

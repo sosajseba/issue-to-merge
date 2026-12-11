@@ -16,7 +16,16 @@ be read keeps the issue waiting, with the reason, instead of being skipped.
 A candidate is an open, approved issue without the labels manual, on-hold,
 in-progress or needs-person and without a worktree of its own
 (repos/.wt/<repo>-<n>), that does not wait for its `## Depends on` and whose
-`## Zone` does not overlap with a running session or an earlier candidate.
+`## Zone` does not overlap with a running session, an issue in progress
+elsewhere or an earlier candidate.
+
+The owner of an in-progress label: when the autopilot launches a session it
+comments a marker with the id of its work folder (.itm/autopilot/folder-id)
+before it adds the label. An issue in progress that is not of a running
+session of this work folder is someone else's (another work folder, or a
+person who works it by hand), unless its last marker carries this folder's id,
+was written by this folder's own account and the label was not removed after
+it. Every other zone in progress, whoever runs it, counts as taken.
 A merged pull request with the revert label is a candidate too, only if an
 approver added the label. Reverts go first, then the issues by number.
 """
@@ -60,10 +69,29 @@ class Waiting:
 
 class Review:
     """What a repo offers: candidates in order, what waits and why, what a
-    label keeps out and how many open issues are not approved."""
+    label keeps out, how many open issues are not approved and the issues in
+    progress that are not of a running session of this work folder."""
 
     def __init__(self):
         self.candidates, self.waiting, self.held, self.unapproved = [], [], [], []
+        self.in_progress = []
+
+
+class Owner:
+    """Who holds an in-progress label: folder is the id of the work folder in
+    the last valid marker (None without one), login who wrote that marker or,
+    without one, who added the label, since when (ISO time), and mine if it is
+    this work folder's."""
+
+    def __init__(self, folder, login, since, mine):
+        self.folder, self.login, self.since, self.mine = folder, login, since, mine
+
+    def describe(self):
+        if self.mine:
+            return "this work folder, without a session"
+        if self.folder:
+            return "the autopilot of another work folder (%s, of %s)" % (self.folder, self.login or "nobody")
+        return "marked by %s, by hand or by an earlier version" % (self.login or "an unknown account")
 
 
 def labels_of(item):
@@ -179,6 +207,48 @@ def overlap(ones, others):
                 if path not in found:
                     found.append(path)
     return found
+
+
+# --- The owner of an in-progress label --------------------------------------
+
+MARKER = "<!-- itm-autopilot-owner: %s -->"
+_MARKER = re.compile(r"<!--\s*itm-autopilot-owner:\s*([0-9a-f]{8,32})\s*-->")
+
+
+def valid_folder(text):
+    """True if text can be the id of a work folder in a marker."""
+    return bool(re.match(r"^[0-9a-f]{8,32}$", text or ""))
+
+
+def owner_comment(folder, kind):
+    """The comment the autopilot leaves before it adds in-progress."""
+    what = "this revert" if kind == "revert" else "this issue"
+    return (MARKER % folder + "\n" + "The autopilot of work folder `%s` took %s: its in-progress label is that "
+            "work folder's. Another work folder leaves it alone and keeps off its `## Zone`." % (folder, what))
+
+
+def owner(gh, settings, number, folder, me):
+    """The Owner of the in-progress label of #number. A marker counts only if
+    the label was not removed after it; it is mine only if it carries folder
+    and me wrote it."""
+    label = settings.label("in-progress").lower()
+    marker = None
+    for comment in gh.paginate("%s/issues/%d/comments" % (settings.base, number)):
+        found = _MARKER.search(comment.get("body") or "")
+        if found:
+            marker = (found.group(1), _login(comment.get("user")), comment.get("created_at") or "")
+    labeled, removed = (None, None), ""
+    for event in gh.paginate("%s/issues/%d/events" % (settings.base, number)):
+        if ((event.get("label") or {}).get("name") or "").lower() != label:
+            continue
+        if event.get("event") == "labeled":
+            labeled = (_login(event.get("actor")), event.get("created_at"))
+        elif event.get("event") == "unlabeled":
+            removed = max(removed, event.get("created_at") or "")
+    if marker and marker[2] and marker[2] >= removed:
+        mine = bool(folder) and marker[0] == folder and bool(me) and marker[1] == me.lower()
+        return Owner(marker[0], marker[1], marker[2], mine)
+    return Owner(None, labeled[0], labeled[1], False)
 
 
 # --- GitHub ------------------------------------------------------------------
@@ -297,7 +367,8 @@ def worktree_reason(settings, number):
 def review(gh, root, settings, running=None):
     """What the repo offers now. running: {number: zone} of the sessions
     already running in this repo; their issues are not candidates and their
-    zones count as taken."""
+    zones count as taken. So do the zones of the other open issues in
+    progress (in_progress: number, title, zone), whoever runs them."""
     running = dict(running or {})
     result = Review()
     found, seen = [], {}
@@ -329,6 +400,9 @@ def review(gh, root, settings, running=None):
                 running[number] = zone(issue.get("body"), settings)
             continue
         held = held_by(settings, issue)
+        if settings.label("in-progress") in held:
+            result.in_progress.append((number, title, zone(issue.get("body"), settings)))
+            continue
         if held:
             result.held.append((number, title, held))
             continue
@@ -350,6 +424,7 @@ def review(gh, root, settings, running=None):
         found.append(((1, number), Candidate("issue", number, title, paths)))
 
     taken = {number: paths for number, paths in running.items() if paths}
+    taken.update((number, paths) for number, _, paths in result.in_progress if paths)
     for _, candidate in sorted(found, key=lambda pair: pair[0]):
         crossings = [(other, overlap(candidate.zone, paths)) for other, paths in sorted(taken.items())]
         crossings = [(other, paths) for other, paths in crossings if paths]

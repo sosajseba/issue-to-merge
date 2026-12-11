@@ -17,7 +17,8 @@ from pathlib import Path
 from unittest import mock
 
 from issue_to_merge import agents, finish, launchers, processes
-from issue_to_merge.autopilot import rounds, settings as autopilot_settings, status as autopilot_status
+from issue_to_merge.autopilot import candidates, rounds, settings as autopilot_settings
+from issue_to_merge.autopilot import status as autopilot_status
 from issue_to_merge.autopilot import summary as autopilot_summary
 from issue_to_merge.base import ItmError
 from issue_to_merge.commands import merge as merge_command
@@ -177,6 +178,7 @@ class PassCase(AutopilotCase):
             for name in request.json()["labels"]:
                 if name not in [label["name"] for label in item()["labels"]]:
                     item()["labels"].append({"name": name})
+                    self.fake.labeled(number, name, APPROVER, self.fake.tick())
             return 200, item()["labels"]
 
         def remove(name):
@@ -184,13 +186,22 @@ class PassCase(AutopilotCase):
                 self.events.append(("remove", number, name))
                 before = len(item()["labels"])
                 item()["labels"] = [label for label in item()["labels"] if label["name"] != name]
+                if len(item()["labels"]) < before:
+                    self.fake.events.setdefault(number, []).append(
+                        {"event": "unlabeled", "label": {"name": name}, "actor": {"login": APPROVER},
+                         "created_at": self.fake.tick()})
                 return (200, item()["labels"]) if len(item()["labels"]) < before else (404, {"message": "Not Found"})
             return answer
 
         def comment(request):
             body = request.json()["body"]
-            self.comments.append((number, body))
-            index = len(self.comments)
+            # The markers of the owner apart: the tests look at the other comments.
+            if candidates.MARKER.split("%s")[0] not in body:
+                self.comments.append((number, body))
+            self.fake.comments.setdefault(number, []).append(
+                {"user": {"login": APPROVER}, "created_at": self.fake.tick(), "body": body})
+            self.posted = getattr(self, "posted", 0) + 1
+            index = self.posted
             self.routes[("GET", "%s/issues/comments/%d" % (BASE, index))] = lambda r: (200, {"body": body})
             return 201, {"id": index, "html_url": "https://example.invalid/c/%d" % index}
 
@@ -1091,17 +1102,85 @@ class ExtraDenialsTest(PassCase):
 
 
 class OrphanTest(PassCase):
-    def test_in_progress_without_a_session(self):
+    FOLDER = "0123456789abcdef"
+
+    def mine(self, number, folder=FOLDER, author=APPROVER):
+        """#number carries the marker of a work folder, then in-progress."""
+        write(rounds.folder_id_file(self.root), self.FOLDER + "\n")
+        self.fake.comments.setdefault(number, []).append({
+            "user": {"login": author}, "created_at": self.fake.tick(),
+            "body": candidates.owner_comment(folder, "issue")})
+        self.fake.labeled(number, "in-progress", author, self.fake.tick())
+
+    def test_in_progress_of_this_folder_without_a_session(self):
         self.issue(7, labels=["in-progress"])
+        self.mine(7)
         self.run_pass()
         self.assertEqual(self.labels(7), ["needs-person"])
         self.assertIn("without a session", self.comments[-1][1])
 
     def test_a_closed_issue_only_loses_the_label(self):
         self.issue(7, labels=["in-progress"], state="closed", state_reason="completed")
+        self.mine(7)
         self.run_pass()
         self.assertEqual(self.labels(7), [])
         self.assertEqual(self.comments, [])
+
+    def test_in_progress_of_another_folder_or_by_hand_is_left_alone(self):
+        self.catalog("demo\t%s\tmerge\t3\n" % APPROVER)
+        self.issue(7, labels=["in-progress"], body="## Zone\n\n- `src`\n")
+        self.mine(7, folder="fedcba9876543210")
+        self.issue(8, labels=["in-progress"])
+        self.fake.labeled(8, "in-progress", "someone-else")
+        self.issue(9, labels=["in-progress"])
+        self.mine(9, author="someone-else")  # this folder's id, written by another account
+        self.issue(10, labels=["in-progress"], state="closed", state_reason="completed")
+        self.mine(10, folder="fedcba9876543210")
+        self.issue(11, body="## Zone\n\n- `src/app.py`\n")
+        self.agent_does(11, "work")
+        self.run_pass()
+        for number in (7, 8, 9, 10):
+            self.assertEqual(self.labels(number), ["in-progress"], "#%d" % number)
+        self.assertEqual([n for n, _ in self.comments], [], "no comment on someone else's issue")
+        self.assertFalse(rounds.record_file(self.root, "demo@11").exists(), "#11 waits for the zone of #7")
+
+    def test_one_without_activity_is_only_reported(self):
+        self.issue(7, labels=["in-progress"])
+        self.fake.items[7]["updated_at"] = "2026-01-01T00:00:00Z"
+        self.fake.labeled(7, "in-progress", "someone-else")
+        self.run_pass()
+        self.assertEqual(self.labels(7), ["in-progress"])
+        self.assertIn("demo#7 is in progress elsewhere (marked by someone-else", self.pass_output[-1])
+        self.assertIn("without activity for", self.pass_output[-1])
+        self.fake.items[7]["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        self.run_pass()
+        self.assertNotIn("without activity", self.pass_output[-1])
+
+    def test_two_work_folders_leave_each_other_alone(self):
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.started(7)
+        folder = rounds.folder_id_file(self.root).read_text(encoding="utf-8").strip()
+        marker = [c["body"] for c in self.fake.comments[7]]
+        self.assertEqual(len(marker), 1)
+        self.assertIn(candidates.MARKER % folder, marker[0])
+        labeled = [e["created_at"] for e in self.fake.events[7] if e["event"] == "labeled"]
+        self.assertLess(self.fake.comments[7][0]["created_at"], labeled[0], "the marker went before the label")
+        # Another work folder: its own id and no record of #7.
+        other = self.tmp / "other"
+        shutil.copytree(str(self.root), str(other), ignore=shutil.ignore_patterns("sessions", "folder-id"))
+        current = autopilot_settings.load(other)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rounds.Pass(other, self.gh_server.client(), current, self.adapter, launcher=self.launcher).orphans(
+                current.repos[0])
+        self.assertEqual(self.labels(7), ["in-progress"])
+        self.assertEqual(len(self.fake.comments[7]), 1, out.getvalue())
+        self.assertEqual(self.comments, [])
+        # The first folder still holds it as its own.
+        self.run_pass()
+        self.assertEqual(self.labels(7), ["in-progress"])
 
 
 class DryRunTest(PassCase):
@@ -1113,6 +1192,10 @@ class DryRunTest(PassCase):
         self.finished(9)
         self.issue(7)
         self.issue(8, labels=["in-progress"])
+        # This folder's marker (the pass above wrote its id), then the label.
+        self.fake.comments[8] = [{"user": {"login": APPROVER}, "created_at": self.fake.tick(),
+                                  "body": candidates.owner_comment(rounds.folder_id(self.root), "issue")}]
+        self.fake.labeled(8, "in-progress", APPROVER, self.fake.tick())
         self.gh_server.requests.clear()
         before = sorted(p.name for p in self.root.rglob("*"))
         code, out, err = self.itm("autopilot", "pass", "--dry-run")

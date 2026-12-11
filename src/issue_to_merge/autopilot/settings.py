@@ -37,6 +37,8 @@ Global settings, in itm.env (or .itm/config.env):
   ITM_AUTOPILOT_HOURS     hours a session may run (default 2)
   ITM_AUTOPILOT_QUIET     minutes a session may stay quiet (default 20)
   ITM_AUTOPILOT_DAILY     issues launched per day, at most (default 10)
+  ITM_AUTOPILOT_STALE     hours without activity after which an issue in
+                          progress elsewhere is reported (default 24)
 """
 import re
 from pathlib import Path
@@ -85,6 +87,7 @@ GLOBALS = (
     ("hours", "ITM_AUTOPILOT_HOURS", "2"),
     ("quiet", "ITM_AUTOPILOT_QUIET", "20"),
     ("daily", "ITM_AUTOPILOT_DAILY", "10"),
+    ("stale", "ITM_AUTOPILOT_STALE", "24"),
 )
 
 
