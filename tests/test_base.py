@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from issue_to_merge import base
-from issue_to_merge.base import ItmError, read_text, shared_file
+from issue_to_merge.base import ItmError, is_terminal, read_text, shared_file
 
 from .helpers import write
 
@@ -109,3 +109,30 @@ class SharedFileTest(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             shared_file(missing)
         self.assertEqual(len(calls), 1)
+
+
+class IsTerminalTest(unittest.TestCase):
+    """Whether a person can answer at the standard input."""
+
+    class Fake:
+        def __init__(self, tty):
+            self.tty = tty
+
+        def isatty(self):
+            return self.tty
+
+    def test_the_null_device_is_not_a_terminal(self):
+        # On Windows isatty() is true for NUL: stdin from `< NUL` or
+        # subprocess.DEVNULL would pass for a person.
+        with open(os.devnull) as null:
+            self.assertFalse(is_terminal(null))
+
+    def test_a_stream_that_says_it_is_one_without_a_descriptor(self):
+        self.assertTrue(is_terminal(self.Fake(True)))
+        self.assertFalse(is_terminal(self.Fake(False)))
+
+    def test_no_stream_or_a_closed_one_is_not_a_terminal(self):
+        self.assertFalse(is_terminal(None))
+        closed = io.StringIO()
+        closed.close()
+        self.assertFalse(is_terminal(closed))

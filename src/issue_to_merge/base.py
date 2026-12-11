@@ -41,6 +41,15 @@ def shared_file(action, *args):
             time.sleep(SHARING_PAUSE)
 
 
+def is_terminal(stream):
+    """True if the stream is a terminal where a person can answer: the check
+    that tells a person at a terminal from an automated run."""
+    try:
+        return stream.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
 def prepare_output():
     """Output to a pipe (an agent, a redirect) goes in UTF-8; a console already
     gets Unicode. A character that cannot be encoded is replaced instead of

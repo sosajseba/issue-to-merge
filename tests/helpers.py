@@ -7,15 +7,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
 
 
-def run_itm(*args, cwd=None, stdin=None, extra_env=None):
+def run_itm(*args, cwd=None, stdin=None, extra_env=None, timeout=None):
     """Run `python -m issue_to_merge <args>` and return (code, stdout, stderr).
-    `stdin` (bytes) is the standard input; without it, the input is closed.
-    `extra_env` adds variables to the environment of the process."""
+    `stdin` (bytes) is the standard input; without it, the input is the null
+    device (NUL on Windows). `extra_env` adds variables to the environment of
+    the process; `timeout`, in seconds, stops one that would wait forever."""
     env = dict(os.environ, **(extra_env or {}))
     env["PYTHONPATH"] = SRC + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     proc = subprocess.run(
         [sys.executable, "-m", "issue_to_merge"] + list(args),
-        cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
         **({"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL})
     )
     # On Windows, print() ends lines with CRLF: the tests compare LF.

@@ -20,7 +20,7 @@ import time
 
 from .. import config, credstore
 from .. import gitutil as git
-from ..base import ItmError, info
+from ..base import ItmError, info, is_terminal
 from ..hooks import write_hooks
 from ..repos import apply_identity, apply_ssh, install_hooks, list_repos, system_ssh
 from .credentials import check as check_credentials
@@ -53,17 +53,10 @@ def configure(parser):
     parser.add_argument("--yes", action="store_true", help="do not ask for confirmation")
 
 
-def _interactive(args, stdin):
-    try:
-        return stdin.isatty() and not args.yes
-    except (AttributeError, ValueError):
-        return False
-
-
 def execute(args, stdin=None, ask_input=input):
     root = config.require_root()
     current = config.load(root)
-    interactive = _interactive(args, stdin if stdin is not None else sys.stdin)
+    interactive = not args.yes and is_terminal(stdin if stdin is not None else sys.stdin)
 
     def ask(value, question, default):
         if value:

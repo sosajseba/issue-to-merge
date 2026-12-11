@@ -24,7 +24,7 @@ import getpass
 import sys
 
 from .. import config, credstore, ssh
-from ..base import ItmError
+from ..base import ItmError, is_terminal
 from ..github import TOKEN_NAME, GitHubError, client
 
 # The scopes of a classic token that issue-to-merge uses. Any other one is
@@ -63,7 +63,7 @@ def set_secret(cfg, name, stdin=None, prompt=getpass.getpass):
     # argument, so it does not stay in the command line, in the shell history
     # or in the transcript of an automated session.
     stdin = stdin if stdin is not None else sys.stdin
-    if not stdin.isatty():
+    if not is_terminal(stdin):
         raise ItmError("set needs an interactive terminal. Run it yourself in your console, not from an agent.")
     print(credstore.description(name, cfg), file=sys.stderr)
     value = prompt('Paste the value of "%s" (it is not shown) and press Enter: ' % name).strip()
@@ -79,7 +79,7 @@ def remove(cfg, name, stdin=None):
     # without its token.
     credstore.require_known(name)
     stdin = stdin if stdin is not None else sys.stdin
-    if not stdin.isatty():
+    if not is_terminal(stdin):
         raise ItmError("rm needs an interactive terminal. Run it yourself in your console, not from an agent.")
     if credstore.remove_secret(name, cfg):
         print("Secret %s removed." % name, file=sys.stderr)

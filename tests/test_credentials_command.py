@@ -92,6 +92,19 @@ class SetTest(unittest.TestCase):
         self.assertEqual(asked, [])
         self.assertEqual(store.values, {})
 
+    def test_stdin_from_the_null_device_is_not_a_terminal(self):
+        # On Windows isatty() is true for NUL: an agent that redirects from
+        # it must not get past the guard.
+        store = FakeStore(self, {"github-pat": TOKEN})
+        asked = []
+        with open(os.devnull) as null:
+            with self.assertRaisesRegex(ItmError, "set needs an interactive terminal"):
+                credentials.set_secret(Cfg(), "github-pat", stdin=null, prompt=asked.append)
+            with self.assertRaisesRegex(ItmError, "rm needs an interactive terminal"):
+                credentials.remove(Cfg(), "github-pat", stdin=null)
+        self.assertEqual(asked, [])
+        self.assertEqual(store.values, {"github-pat": TOKEN})
+
     def test_from_a_terminal_it_stores_without_echo_or_showing_it(self):
         store = FakeStore(self)
         code, out, err = capture(credentials.set_secret, Cfg(), "github-pat", stdin=Tty(True),
@@ -147,6 +160,14 @@ class CommandTest(unittest.TestCase):
             code, _, err = run_itm("credentials", action, "github-pat", cwd=str(self.root), stdin=TOKEN.encode())
             self.assertEqual(code, 1, action)
             self.assertIn("interactive terminal", err)
+
+    def test_set_and_rm_with_stdin_from_the_null_device_are_refused(self):
+        # run_itm without stdin gives the process the null device (NUL on
+        # Windows). The timeout stops a set that would wait at its prompt.
+        for action in ("set", "rm"):
+            code, _, err = run_itm("credentials", action, "github-pat", cwd=str(self.root), timeout=60)
+            self.assertEqual(code, 1, action)
+            self.assertIn("%s needs an interactive terminal" % action, err)
 
     def test_set_and_rm_need_a_name_and_check_takes_none(self):
         for args, message in ((("set",), "name is missing"), (("rm",), "name is missing"),

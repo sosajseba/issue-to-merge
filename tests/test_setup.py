@@ -2,6 +2,7 @@
 identity, hooks and SSH to the repos; refuses invalid values before writing
 anything; outside a work folder it refuses."""
 import io
+import os
 import tempfile
 import unittest
 from argparse import Namespace
@@ -124,6 +125,24 @@ class SetupTest(GitCase):
         cfg = config.load(self.root)
         self.assertEqual((cfg.git_email, cfg.github_owner, cfg.credstore_prefix),
                          ("new@example.invalid", "octo-org", "itm"))
+
+    def test_stdin_from_the_null_device_does_not_ask(self):
+        # On Windows isatty() is true for NUL: it asked "Confirm?" and
+        # stopped with EOFError instead of going on without a terminal.
+        args = self.args(email="new@example.invalid", name="New", github="octo-org", protocol="https", prefix="itm")
+        with open(os.devnull) as null:
+            code, out = self.run_setup(args, stdin=null)
+        self.assertEqual(code, 0)
+        self.assertNotIn("Confirm?", out)
+        self.assertEqual(config.load(self.root).git_email, "new@example.invalid")
+
+    def test_from_the_cli_with_stdin_from_the_null_device(self):
+        args = [a for a in ARGS if a != "--yes"]
+        code, out, err = run_itm("setup", *args, cwd=str(self.root), timeout=120)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Confirm?", out)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(config.load(self.root).git_email, "new@example.invalid")
 
     def test_a_file_that_does_not_read_back_as_written_is_not_applied(self):
         repo = self.new_repo("demo", hooks=False)

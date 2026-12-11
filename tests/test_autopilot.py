@@ -4,6 +4,7 @@ Zone` failing closed, `status` read-only, `task` without the comments of
 non-approvers and `setup` writing only after a confirmation. Against the
 fake GitHub of the tests."""
 import io
+import os
 import subprocess
 import unittest
 from argparse import Namespace
@@ -684,6 +685,23 @@ class SetupTest(AutopilotCase):
         self.assertIn("Nothing was created", err)
         self.assertNoWrites()
 
+    def test_stdin_from_the_null_device_needs_yes(self):
+        # On Windows isatty() is true for NUL: it asked "Create them?" and
+        # stopped with EOFError instead of refusing.
+        self.fake.labels = []
+        with open(os.devnull) as null:
+            code, out = self.run_setup(stdin=null)
+        self.assertEqual(code, 1)
+        self.assertIn("run again with --yes", out)
+        self.assertEqual(self.creations(), [])
+
+    def test_from_the_cli_with_stdin_from_the_null_device(self):
+        self.fake.labels = []
+        with open(os.devnull) as null, mock.patch("sys.stdin", null):
+            code, _, err = self.itm("autopilot", "setup", "demo")
+        self.assertEqual(code, 1)
+        self.assertIn("run again with --yes", err)
+        self.assertNoWrites()
 
 class CliTest(AutopilotCase):
     def test_help_lists_the_subcommands(self):
