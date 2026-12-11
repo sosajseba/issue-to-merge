@@ -15,7 +15,7 @@ as one issue and one pull request.
 | --- | --- |
 | `src/issue_to_merge/cli.py` | Entry point: dispatches each command to its module |
 | `src/issue_to_merge/commands/` | One module per command |
-| `src/issue_to_merge/base.py` | Shared basics: `ItmError`, output encoding, reading a text (`read_text`) |
+| `src/issue_to_merge/base.py` | Shared basics: `ItmError`, output encoding, reading a text (`read_text`), whether a person is at the terminal (`is_terminal`) |
 | `src/issue_to_merge/config.py` | The work folder (`itm.env` marks it) and its configuration (`itm.env`, `.itm/config.env`) |
 | `src/issue_to_merge/policy.py` | The content policy: credentials, local paths, leak phrases (the base ones and those of `catalog/leak-phrases.tsv`) and agent configuration paths; profiles per repo |
 | `src/issue_to_merge/mask.py` | The allow-list mask of configuration files, Terraform state and outputs |

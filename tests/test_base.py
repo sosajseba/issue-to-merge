@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from issue_to_merge import base
-from issue_to_merge.base import ItmError, read_text, shared_file
+from issue_to_merge.base import ItmError, is_terminal, read_text, shared_file
 
 from .helpers import write
 
@@ -109,3 +109,63 @@ class SharedFileTest(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             shared_file(missing)
         self.assertEqual(len(calls), 1)
+
+
+class IsTerminalTest(unittest.TestCase):
+    """Whether a person can answer at the standard input."""
+
+    class Fake:
+        def __init__(self, tty):
+            self.tty = tty
+
+        def isatty(self):
+            return self.tty
+
+    def test_the_null_device_is_not_a_terminal(self):
+        # On Windows isatty() is true for NUL: stdin from `< NUL` or
+        # subprocess.DEVNULL would pass for a person.
+        with open(os.devnull) as null:
+            self.assertFalse(is_terminal(null))
+
+    def test_a_stream_that_says_it_is_one_without_a_descriptor(self):
+        self.assertTrue(is_terminal(self.Fake(True)))
+        self.assertFalse(is_terminal(self.Fake(False)))
+
+    def test_on_windows_a_stream_that_says_so_has_to_be_a_console(self):
+        asked = []
+
+        def console(answer):
+            def check(descriptor):
+                asked.append(descriptor)
+                return answer
+            return check
+
+        class WithDescriptor(self.Fake):
+            def fileno(self):
+                return 7
+        with mock.patch.object(base, "WINDOWS", True):
+            with mock.patch.object(base, "windows_console", console(False)):
+                self.assertFalse(is_terminal(WithDescriptor(True)))
+            with mock.patch.object(base, "windows_console", console(True)):
+                self.assertTrue(is_terminal(WithDescriptor(True)))
+                self.assertFalse(is_terminal(WithDescriptor(False)))
+                self.assertTrue(is_terminal(self.Fake(True)))
+        self.assertEqual(asked, [7, 7])
+
+    def test_elsewhere_isatty_decides(self):
+        class WithDescriptor(self.Fake):
+            def fileno(self):
+                raise AssertionError("the descriptor is not asked for")
+        with mock.patch.object(base, "WINDOWS", False):
+            self.assertTrue(is_terminal(WithDescriptor(True)))
+
+    def test_without_windows_the_console_check_says_no(self):
+        if os.name == "nt":
+            self.skipTest("on Windows the check can run")
+        self.assertFalse(base.windows_console(0))
+
+    def test_no_stream_or_a_closed_one_is_not_a_terminal(self):
+        self.assertFalse(is_terminal(None))
+        closed = io.StringIO()
+        closed.close()
+        self.assertFalse(is_terminal(closed))

@@ -14,7 +14,7 @@ and checks that every one exists.
 import sys
 
 from .. import config, github
-from ..base import ItmError, info
+from ..base import ItmError, info, is_terminal
 from . import settings as autopilot_settings
 from .status import missing_labels
 
@@ -23,13 +23,6 @@ def configure(parser):
     parser.add_argument("repo", help="a repo of catalog/autopilot.tsv")
     parser.add_argument("--yes", action="store_true",
                         help="create them without asking: only after the person confirmed")
-
-
-def _interactive(stdin):
-    try:
-        return stdin.isatty()
-    except (AttributeError, ValueError):
-        return False
 
 
 def execute(args, stdin=None, ask_input=input):
@@ -47,7 +40,7 @@ def execute(args, stdin=None, ask_input=input):
     for name in missing:
         info("  %s  %s" % (name, autopilot_settings.LABEL_DESCRIPTIONS[roles[name]]))
     if not args.yes:
-        if not _interactive(stdin if stdin is not None else sys.stdin):
+        if not is_terminal(stdin if stdin is not None else sys.stdin):
             raise ItmError("Nothing was created. Confirm the list with the person and run again with --yes.")
         if ask_input("Create them? [y/N]: ").strip().lower() not in ("y", "yes"):
             raise ItmError("Cancelled; nothing was created.")
