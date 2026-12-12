@@ -334,13 +334,20 @@ Dos pasadas nunca se superponen: una toma el candado del autopiloto o termina.
 ### Si los merges acertaron
 
 Para decidir con datos qué puede mergear solo `itm merge`, `itm autopilot
-summary` termina con la calidad de lo que mergeó solo el autopiloto y de todo
-lo que mergeó `itm merge`:
+summary` termina con la calidad de lo que mergeó solo el autopiloto, de todo
+lo que mergeó `itm merge` y, aparte, de lo que mergeó la persona en GitHub,
+para comparar:
 
 - `itm merge` anota cada merge en `.itm/merges.jsonl`: las vueltas de CI (los
   heads distintos de la rama que corrieron el CI del pull request), las horas
-  desde que se abrió el pull request hasta el merge, la versión con que corrió
-  y la sesión del autopiloto, si la hay.
+  desde que se abrió el pull request hasta el merge, la versión con que corrió,
+  la sesión del autopiloto, si la hay, y quién lo mergeó (`by`: `itm`).
+- Un pull request propio que la persona mergeó en GitHub también entra, con
+  `by: person`: `itm ci <repo> <n> --wait-merge` lo anota cuando ve el merge,
+  e `itm autopilot summary --quality` primero completa los pull requests
+  propios mergeados en el período que no tienen fila (en los repos del
+  registro, de `catalog/repos.tsv`, de `catalog/autopilot.tsv` y el de la
+  carpeta de trabajo). Una fila sin `by` es de antes: la escribió `itm merge`.
 - Cada sesión guarda la versión con que corrió y, mergeada, las horas desde el
   issue hasta el merge, en su fila del historial.
 - La versión es la del paquete y, si la carpeta de trabajo es un repositorio

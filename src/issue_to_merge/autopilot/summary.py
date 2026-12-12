@@ -1,7 +1,8 @@
 """What the autopilot did: the sessions it closed or resumed, what stopped
 them and what they cost; and whether what was merged without the person got
-it right. Read-only: it reads .itm/autopilot/history.jsonl and the log of
-merges, .itm/merges.jsonl, and without --quality it does not use the network.
+it right, next to what the person merged. It reads
+.itm/autopilot/history.jsonl and the log of merges, .itm/merges.jsonl, and
+without --quality it does not use the network nor write anything.
 
   itm autopilot summary [--days N] [--quality]
 
@@ -21,8 +22,9 @@ data, not instructions.
 
 The quality, at the end, to decide what itm merge may merge on its own: of
 what the autopilot merged alone (its revert sessions left out: they correct
-another merge), and of everything itm merge merged (the log of merges, which
-holds the manual sessions too):
+another merge), of everything itm merge merged (the log of merges, which
+holds the manual sessions too) and, apart, of what the person merged on
+GitHub (the rows by: person of the log), to compare against:
 
   - reverted: offline, the history has the revert session; with --quality,
     also a pull request that has the revert label or that a merged pull
@@ -39,25 +41,36 @@ the commit of the work folder): with more than one in the period, the
 quality is also shown per version, to compare before and after a change of
 rules. --quality reads GitHub (GET only, once per pull request); a pull
 request it cannot read is said, and the rest goes on.
+
+With --quality, first it catches up the log: the own pull requests (opened by
+the account of the token) merged in the period that have no row go in as
+merged by the person (itm ci --wait-merge already records the ones it saw).
+It looks in the repos of the log, of catalog/repos.tsv (in the account of
+ITM_GITHUB_OWNER), of catalog/autopilot.tsv and the work folder's own; a repo
+it cannot read is said, and the rest goes on. That is the only thing it
+writes, and only in the log.
 """
 import datetime
 
-from .. import config, github, merges
+from .. import catalog, config, github, merges
 from ..base import ItmError, info, warn
+from ..github import GitHubError
 from . import rounds, settings as autopilot_settings
 
 
 def configure(parser):
     parser.add_argument("--days", type=int, default=7, help="how many days back (default 7)")
     parser.add_argument("--quality", action="store_true",
-                        help="look on GitHub (read-only) whether each merged pull request was reverted or caused "
-                             "a bug")
+                        help="look on GitHub whether each merged pull request was reverted or caused a bug, after "
+                             "catching up in the log the own pull requests the person merged")
 
 
-def summary(root, days, out=info, gh=None):
+def summary(root, days, out=info, gh=None, owner=None):
     if days < 1:
         raise ItmError("--days is a positive number of days.")
     since = rounds.now() - days * 86400
+    if gh is not None:
+        catch_up_log(root, gh, since, owner, out=out)
     history = rounds._rows(rounds.history_file(root))
     rows = [row for row in history if isinstance(row.get("at"), (int, float)) and row["at"] >= since]
     if not rows:
@@ -95,6 +108,61 @@ def summary(root, days, out=info, gh=None):
             out("  %dx %s" % (count, reason))
     quality(root, since, merged, history, out=out, gh=gh)
     return rows
+
+
+def repos_to_look_at(root, owner=None):
+    """owner/name of the repos whose own merges are caught up: those of the
+    log, of catalog/repos.tsv (with `owner`), of the autopilot catalog and
+    the work folder's own. One that cannot be told is left out."""
+    found = {}
+
+    def add(full_name):
+        if full_name and "/" in full_name:
+            found.setdefault(full_name.lower(), full_name)
+    for row in merges.rows(root):
+        add(row.get("repo"))
+    if owner:
+        try:
+            for row in catalog.rows(catalog.catalog_file(root)):
+                if row and row[0].strip():
+                    add("%s/%s" % (owner, row[0].strip()))
+        except ItmError as error:
+            warn(str(error))
+    try:
+        for repo in autopilot_settings.load(root).repos:
+            add(repo.full_name)
+    except ItmError:
+        pass
+    try:
+        add("%s/%s" % github.repo_slug(str(root)))
+    except ItmError:
+        pass
+    return [found[key] for key in sorted(found)]
+
+
+def catch_up_log(root, gh, since, owner=None, out=info):
+    """The own merges of the period without a row go into the log as merged
+    by the person (merges.catch_up), repo by repo."""
+    try:
+        me = (gh.get("user") or {}).get("login")
+    except GitHubError as error:
+        warn("the account of the token could not be read: the person's merges are not caught up (%s)" % error)
+        return 0
+    if not me:
+        return 0
+    added = 0
+    for full_name in repos_to_look_at(root, owner):
+        try:
+            added += merges.catch_up(gh, root, [full_name], since, me)
+        except (GitHubError, ItmError) as error:
+            warn("the merges of %s could not be read on GitHub: %s" % (full_name, error))
+        except OSError as error:
+            warn("the log of merges could not be written: %s" % error)
+            break
+    if added:
+        out("The log of merges took %d pull request%s merged by the person on GitHub." % (
+            added, "" if added == 1 else "s"))
+    return added
 
 
 def _number(value):
@@ -204,12 +272,13 @@ def quality(root, since, merged, history, out=info, gh=None):
                                "version": row.get("version") or logged.get("version"),
                                "ci_rounds": logged.get("ci_rounds"), "hours": row.get("hours_to_merge"),
                                "merged": row.get("merged_at") or logged.get("merged")})
-    merge_rows = [dict(row) for row in log]
-    if not autopilot_rows and not merge_rows:
+    merge_rows = [dict(row) for row in log if merges.by(row) == merges.BY_ITM]
+    person_rows = [dict(row) for row in log if merges.by(row) == merges.BY_PERSON]
+    if not autopilot_rows and not merge_rows and not person_rows:
         return
     labels = _revert_labels(root) if gh is not None else {}
     seen = {}
-    for row in autopilot_rows + merge_rows:
+    for row in autopilot_rows + merge_rows + person_rows:
         key = _key(row["repo"], row["pr"])
         row["reverted"] = key in reverted
         if gh is None:
@@ -225,7 +294,8 @@ def quality(root, since, merged, history, out=info, gh=None):
             row["reverted"] = row["reverted"] or seen[key]["reverted"]
             row["bugs"] = seen[key]["bugs"]
     for title, group, start in (("merged by the autopilot alone", autopilot_rows, "issue"),
-                                ("everything itm merge merged", merge_rows, "pull request")):
+                                ("everything itm merge merged", merge_rows, "pull request"),
+                                ("what the person merged on GitHub", person_rows, "pull request")):
         if not group:
             continue
         out("Quality, %s: %s" % (title, quality_line(group, start)))
@@ -239,10 +309,14 @@ def quality(root, since, merged, history, out=info, gh=None):
 
 def execute(args):
     root = config.require_root()
-    gh = None
+    gh, owner = None, None
     if args.quality:
         cfg = config.load(root)
         config.require_config(cfg)
         gh = github.client(cfg)
-    summary(root, args.days, gh=gh)
+        try:
+            owner = config.require_github_owner(cfg)
+        except ItmError:
+            owner = None
+    summary(root, args.days, gh=gh, owner=owner)
     return 0

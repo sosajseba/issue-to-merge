@@ -198,7 +198,8 @@ request only if the person asks.
   format) are merged by the person: `itm merge` refuses them. Do not edit that
   file to get a pull request through. Tell them, with the
   link: `FOR THE PERSON: merge <link>`. `itm ci <repo> <n> --wait-merge`, in
-  the background, tells you when they do.
+  the background, tells you when they do, and records the merge in the log of
+  merges (`.itm/merges.jsonl`) as the person's.
 - Merged: the person gets the link in one line. Check the issue, run
   `itm update-repos` and note it in the journal. The deploy and the CI that
   follow are not watched unless the person asks.
