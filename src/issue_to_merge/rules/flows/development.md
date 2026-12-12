@@ -195,8 +195,9 @@ request only if the person asks.
   branch behind) or tell the person. Never a merge through `itm api`.
 - Pull requests that touch `.github/`, infrastructure, permissions, secrets or
   a path of the repo reserved in `catalog/reserved.tsv` (its `--help` has the
-  format) are merged by the person: `itm merge` refuses them. Do not edit that
-  file to get a pull request through. Tell them, with the
+  format) are merged by the person: `itm merge` refuses them, and so does a
+  pull request its classifier gives to the person, once approved. Do not edit
+  that file, nor `catalog/classify.tsv`, to get a pull request through. Tell them, with the
   link: `FOR THE PERSON: merge <link>`. `itm ci <repo> <n> --wait-merge`, in
   the background, tells you when they do, and records the merge in the log of
   merges (`.itm/merges.jsonl`) as the person's.

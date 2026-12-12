@@ -361,6 +361,21 @@ para comparar:
   etiqueta `bug`, abierto después del merge, que lo nombra cuenta como un bug
   que causó.
 
+### Quién mergea, por lo que hace el cambio
+
+`itm merge` también le pregunta a un clasificador (`itm classify --help`): un
+modelo lee el diff del head, aislado (sin herramientas, sin conectores, sin
+configuración), y dice si la sesión lo puede mergear o lo mergea la persona,
+por lo que cambia: credenciales, permisos, los controles y lo que publica son
+de la persona sea cual sea el archivo; un test, un reintento, un mensaje o un
+renombre son de la sesión aunque estén en un archivo reservado. Falla
+cerrado. Decide solo después de que `itm classify evaluate --part held-out`
+pasó sobre pull requests ya mergeados, junto a lo que les pasó, y la persona
+agregó la fila que imprime a `catalog/classify.tsv`: entonces una decisión de
+persona frena el merge, y una de sesión libera las rutas de
+`catalog/reserved.tsv` marcadas `kind`. Hasta entonces corre en sombra: su
+decisión sale en `itm merge` y en el registro de merges, y no cambia nada.
+
 ### Lo que costó ponerse al día con la rama por defecto
 
 Dos sesiones que tocan los mismos archivos chocan al mergear: la segunda trae

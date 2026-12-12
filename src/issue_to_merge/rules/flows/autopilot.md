@@ -85,7 +85,7 @@ of the session says which:
 
 A pull request that `itm merge` refuses because a person merges it (it touches
 `.github/`, infrastructure, permissions, secrets or a path of
-`catalog/reserved.tsv`) is left open: finish with `--needs-person` and its link.
+`catalog/reserved.tsv`, or its classifier gives it to the person) is left open: finish with `--needs-person` and its link.
 
 ## An issue
 

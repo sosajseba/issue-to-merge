@@ -30,6 +30,7 @@ COMMANDS = {
     "audit": ("audit", "search a whole repo, and its history, for credentials, leaks and agent configuration"),
     "ci": ("ci", "the CI of a pull request or a commit: runs, failed steps, log; rerun, wait for it or for the merge"),
     "merge": ("merge", "merge an own pull request, only if every control passes"),
+    "classify": ("classify", "who merges a pull request by what it changes, and its evaluation"),
     "review": ("review", "publish a review on a pull request, anchored to the reviewed commit"),
     "issue": ("issue", "create an issue, with the policy applied to its text, and check it"),
     "comment": ("comment", "comment on an issue or a pull request, with the policy applied, and check it"),

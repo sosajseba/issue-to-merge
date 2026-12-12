@@ -121,6 +121,20 @@ class GitHubCase(unittest.TestCase):
         patcher = mock.patch("issue_to_merge.github.client", side_effect=lambda cfg: self.gh_server.client())
         patcher.start()
         self.addCleanup(patcher.stop)
+        # The classifier of itm merge never asks a model in a test: by default
+        # it gives the session, with a model no catalog approves (shadow).
+        self.classified = []
+        self.classification = None
+        patcher = mock.patch("issue_to_merge.commands.merge.classify_head", side_effect=self.fake_classifier)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def fake_classifier(self, root, full_name, num, pr, files):
+        from issue_to_merge import classify
+        self.classified.append((full_name, int(num), pr["head"]["sha"]))
+        if self.classification is not None:
+            return self.classification
+        return classify.Decision(classify.SESSION, ["code"], "A fake decision.", "fake-model", classify.digest())
 
     def itm(self, *args, stdin=None):
         """Run the CLI in process: (code, stdout, stderr)."""

@@ -23,10 +23,12 @@ and it stops to ask about anything outside that.
 | `.itm/rules/` | This copy of the base rules and their [flows](flows/request.md) |
 | `.claude/agents/`, `.claude/skills/` | For Claude Code (`ITM_AGENT`), written by `itm init`: the helper agents `explorer`, `output-reader` and `reviewer` and the skills `request` and `development` ([models](flows/models.md), "Readers"). Edits are kept |
 | `catalog/repos.tsv` | The repos of the work folder: name, group, description |
-| `catalog/reserved.tsv` | Optional: paths of a repo whose pull requests the person merges: repo, path pattern, reason |
+| `catalog/reserved.tsv` | Optional: paths of a repo whose pull requests the person merges: repo, path pattern, reason and, optionally, `person` or `kind` (the classifier may let it go) |
 | `catalog/autopilot-deny.tsv` | Optional: commands the permission hook of the autopilot denies on top of its own: pattern (a regular expression), reason |
 | `catalog/leak-phrases.tsv` | Optional: phrases that name the work folder as the parent repo, on top of the base ones (another language, its own name): phrase, reason. A malformed row stops every commit until it is fixed |
 | `catalog/config-names.tsv` | Optional: name fragments that mark a file as configuration for `itm read`, on top of the base ones (`credencial`, in another language): fragment, reason. A malformed row stops `itm read` until it is fixed |
+| `catalog/classify.tsv` | Optional: the approvals of the classifier of `itm merge`: digest of its instructions, model, the evaluation it passed. Without a row it runs in shadow |
+| `catalog/classify-labels.tsv` | Optional: pull requests whose decision is known, for `itm classify evaluate`: repo, number, person or session, why |
 | `catalog/mutations.tsv` | Optional: repos whose pull requests need an `itm mutate` run, every mutation red, on the head before `itm merge`: repo, reason |
 | `catalog/models.tsv` | Optional: the model of each level and the level and effort of each type of request of an autopilot session ([models](flows/models.md)) |
 | `knowledge/` | Verified facts: the domain, the repos, the traps of the environment; `issue-template.md`, the template of an issue the autopilot can take |
@@ -66,6 +68,7 @@ the same confirmations.
 | `itm audit` | Search a whole repo, and its history, for credentials, local paths and copied agent configuration | available |
 | `itm ci` | The CI of a pull request: runs, failed steps, `--log`, `--rerun`, `--wait`, `--wait-merge` | available |
 | `itm merge` | Merge an own pull request, only if every control passes; in an autopilot session, only when its repo is in mode merge; in the work folder, never what decides the controls | available |
+| `itm classify` | Who merges a pull request by what it changes (the classifier of `itm merge`), and `evaluate`, its check over merged pull requests against what happened to them, which the person approves in `catalog/classify.tsv` | available |
 | `itm review` | Publish a review, anchored to the reviewed commit | available |
 | `itm issue` | Create an issue, with the policy applied to its text; in a repo with the autopilot on, one it would take needs `## Acceptance criteria` (or `manual`); from an autopilot session it always carries `manual` | available |
 | `itm comment` | Comment on an issue or a pull request | available |
@@ -195,6 +198,11 @@ read: what cannot be read or asked stays as pending.
   it does not merge and says which. Pull requests that touch `.github/`,
   infrastructure, permissions, secrets or a path reserved in
   `catalog/reserved.tsv` are merged by the person: `itm merge` refuses them.
+  On top, a classifier reads the diff and says who merges it by what it
+  changes (`itm classify --help`): once the person approves it in
+  `catalog/classify.tsv`, a person decision stops any pull request, and a
+  session decision lets go the reserved paths marked `kind`; until then it
+  runs in shadow and changes nothing.
 
 **Covered by one OK to the batch:** the issues proposed together, with title,
 labels and priority in view. If the person removes or changes one, what is

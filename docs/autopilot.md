@@ -359,6 +359,21 @@ to compare against:
   "Revert" that names it marks it reverted, and an issue with the `bug`
   label, opened after the merge, that names it counts as a bug it caused.
 
+### Who merges, by what the change does
+
+`itm merge` also asks a classifier (`itm classify --help`): a model reads the
+diff of the head, isolated (no tools, no connectors, no settings), and says
+whether the session may merge it or the person has to, by what it changes:
+credentials, permissions, the controls and what publishes are the person's
+whatever the file; a test, a retry, a message or a rename is the session's
+even inside a reserved file. It fails closed. It decides only after `itm
+classify evaluate --part held-out` passed over pull requests already merged,
+next to what happened to them, and the person added the row it prints to
+`catalog/classify.tsv`: then a person decision stops the merge, and a session
+decision lets go the paths of `catalog/reserved.tsv` marked `kind`. Until
+then it runs in shadow: its decision shows in `itm merge` and in the log of
+merges, and changes nothing.
+
 ### What catching up with the default branch cost
 
 Two sessions that touch the same files clash at merge time: the second one
