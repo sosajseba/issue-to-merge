@@ -293,6 +293,13 @@ class ScopeTest(UpdateCase):
         out = self.assertOk(self.itm("update"))
         self.assertIn("work folder: not a git repository", out)
 
+    def test_it_says_which_catalog_rows_the_repo_now_carries(self):
+        self.new_repo("demo")
+        write(self.root / "repos" / "demo" / ".itm" / "catalog" / "serial-suites.tsv", "server\troles\n")
+        write(self.root / "catalog" / "serial-suites.tsv", "demo\tserver\troles\n")
+        out = self.assertOk(self.itm("update"))
+        self.assertIn("catalog: catalog/serial-suites.tsv:1 repeats a row that demo carries", out)
+
     def test_without_a_remote_there_is_nothing_to_bring(self):
         self.git("-C", self.root, "remote", "remove", "origin")
         out = self.assertOk(self.itm("update"))

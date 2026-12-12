@@ -24,8 +24,9 @@ not merge):
     decides who merges (this command, the classifier and its instructions,
     the log of merges that measures it: issue_to_merge/commands/merge.py,
     commands/classify.py, classify.py, classify.md, classify_cases.py and
-    merges.py), nor a path the work folder reserves for that repo (below)
-    unless the classifier lets it go; and GitHub lists all its files (with
+    merges.py), the rows the repo carries for itself (.itm/catalog/), nor a
+    path the work folder or the repo reserves (below) unless the classifier
+    lets it go; and GitHub lists all its files (with
     more than it lists, it does not merge);
   - the CI: every Actions run of the head finished green, with none pending
     (the last attempt of each workflow and event); every workflow that runs
@@ -70,6 +71,13 @@ anything else that is not read, or with an empty, . or .. segment, as a
 leading or trailing / gives) stops the merge of the repo its first column
 names, and of every repo if that column is not a repo name. A file that cannot
 be read stops every merge.
+
+A repo can carry those rows itself, in its own .itm/catalog/reserved.tsv and
+.itm/catalog/mutations.tsv: the same columns without the repo. They are read
+on the head of the pull request, from GitHub (a 404 is "none"; any other
+answer stops the merge), and the work folder's rows add to them: neither
+takes away what the other reserves or requires. Not for the work folder's
+own repo, whose catalog is catalog/.
 
 catalog/mutations.tsv of the work folder makes a repo require mutations: in
 a repo it names, the head of the pull request has to be the commit recorded
@@ -122,7 +130,7 @@ import re
 import time
 from pathlib import Path
 
-from .. import classify, config, github, merges, session
+from .. import classify, config, github, merges, repocatalog, session
 from .. import gitutil as git
 from ..base import ItmError, info, warn
 from ..github import GitHubError
@@ -169,6 +177,9 @@ RESERVED = [
     # person's, wherever issue-to-merge is.
     (re.compile(r"(^|/)issue_to_merge/(commands/(merge|classify)\.py|classify(_cases)?\.py|classify\.md"
                 r"|merges\.py)$", _I), "the code that decides who merges (the merge, the classifier)"),
+    # The rows the repo carries for itself: they reserve paths and require
+    # mutations of every work folder that clones it.
+    (re.compile(r"^\.itm/catalog(/|$)", _I), "the repo's own catalog (.itm/catalog/)"),
 ]
 
 # What the person merges in the work folder's own repo, on top of RESERVED:
@@ -225,27 +236,50 @@ def _named(repo):
     return bool(REPO_NAME_RE.match(repo)) and repo not in (".", "..") and not repo.lower().endswith(".git")
 
 
-def load_mutations(root, names):
-    """The reason why catalog/mutations.tsv of the work folder requires
+def repo_catalog(gh, base, sha, name):
+    """The text of the repo's own catalog `name` (.itm/catalog/<name>) on the
+    commit `sha`, or None if the repo carries none (GitHub answers 404).
+    Fails closed (ItmError): any other answer."""
+    path = repocatalog.path_in_repo(name)
+    try:
+        return gh.get_raw("%s/contents/%s" % (base, github.quote(path)), {"ref": sha})
+    except GitHubError as error:
+        if error.status == 404:
+            return None
+        raise ItmError("%s of the repo could not be read on %s: %s" % (path, sha[:12], error))
+
+
+def _sources(root, name, own):
+    """[(label, rows)] of a catalog: the work folder's, then the repo's own
+    (`own`: its text, or None), whose rows get `repo` in front."""
+    work = "catalog/%s" % name
+    found = []
+    text = _catalog_text(root, work)
+    if text is not None:
+        found.append((work, list(repocatalog.rows(text))))
+    if own is not None:
+        found.append((repocatalog.path_in_repo(name), list(repocatalog.rows(own, repo=""))))
+    return found
+
+
+def load_mutations(root, names, own=None):
+    """The reason why catalog/mutations.tsv of the work folder, or the repo's
+    own .itm/catalog/mutations.tsv (`own`: its text on the head), requires
     mutations of a repo known by any of `names` (case ignored), or None.
-    Without the file, None. Fails closed (ItmError): a file that cannot be
+    Without either, None. Fails closed (ItmError): a file that cannot be
     read, or a malformed row of that repo or of one that cannot be told."""
-    text = _catalog_text(root, MUTATIONS_CATALOG)
-    if text is None:
-        return None
     wanted = {name.lower() for name in names if name}
     reasons = []
-    for line_number, line in enumerate(text.splitlines(), 1):
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        cols = [c.strip() for c in line.split("\t")]
-        named = _named(cols[0])
-        if named and cols[0].lower() not in wanted:
-            continue
-        if not named or len(cols) != 2 or not all(cols):
-            raise ItmError("%s:%d: two columns separated by TAB are required: repo (its name) and reason"
-                           % (MUTATIONS_CATALOG, line_number))
-        reasons.append(cols[1])
+    for where, found in _sources(root, "mutations.tsv", own):
+        mine = where != MUTATIONS_CATALOG
+        for line_number, cols in found:
+            named = mine or _named(cols[0])
+            if named and not mine and cols[0].lower() not in wanted:
+                continue
+            if not named or len(cols) != 2 or not cols[1]:
+                raise ItmError("%s:%d: %s" % (where, line_number, "one column is required: the reason" if mine else
+                                              "two columns separated by TAB are required: repo (its name) and reason"))
+            reasons.append("%s, in %s:%d" % (cols[1], where, line_number))
     return "; ".join(reasons) if reasons else None
 
 
@@ -253,44 +287,44 @@ def load_mutations(root, names):
 BY_PERSON, BY_KIND = "person", "kind"
 
 
-def load_reserved(root, names, with_mode=False):
-    """[(pattern, reason)] that catalog/reserved.tsv of the work folder
-    reserves for a repo known by any of `names` (case ignored); with_mode,
-    [(pattern, reason, mode)], mode person or kind. Without the file, none.
+def load_reserved(root, names, with_mode=False, own=None):
+    """[(pattern, reason)] that catalog/reserved.tsv of the work folder, and
+    the repo's own .itm/catalog/reserved.tsv (`own`: its text on the head),
+    reserve for a repo known by any of `names` (case ignored); with_mode,
+    [(pattern, reason, mode)], mode person or kind. Without either, none.
     Fails closed (ItmError): a file that cannot be read, or a malformed row
     of that repo or of one that cannot be told."""
-    text = _catalog_text(root, RESERVED_CATALOG)
-    if text is None:
-        return []
     wanted = {name.lower() for name in names if name}
     found = []
-    for line_number, line in enumerate(text.splitlines(), 1):
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        cols = [c.strip() for c in line.split("\t")]
-        repo = cols[0]
-        named = _named(repo)
-        if named and repo.lower() not in wanted:
-            continue
-        where = "%s:%d" % (RESERVED_CATALOG, line_number)
-        if not named or len(cols) not in (3, 4) or not all(cols) or \
-                (len(cols) == 4 and cols[3] not in (BY_PERSON, BY_KIND)):
-            raise ItmError("%s: three columns separated by TAB are required: repo (its name), path pattern "
-                           "and reason; and a fourth, optional: person or kind" % where)
-        mode = cols[3] if len(cols) == 4 else BY_PERSON
-        glob = cols[1]
-        # ? is refused: GitHub reads it as "the previous character, optional"
-        # and path_pattern as one character. Quotes would be matched as part
-        # of the name.
-        pattern = None if re.search(r"[?\"']", glob) else path_pattern(glob)
-        if pattern is None or any(part in ("", ".", "..") for part in glob.split("/")):
-            raise ItmError("%s: %r is not a path pattern: from the root of the repo, with * and **, without "
-                           "quotes or a leading or trailing /" % (where, glob))
-        reason = "a path reserved in %s (%s)" % (RESERVED_CATALOG, cols[2])
-        found.append((pattern, reason, mode))
-        if glob.endswith("/**"):
-            # The folder itself too: a submodule is listed by its folder.
-            found.append((path_pattern(glob[:-3]), reason, mode))
+    for source, listed in _sources(root, "reserved.tsv", own):
+        mine = source != RESERVED_CATALOG
+        for line_number, cols in listed:
+            repo = cols[0]
+            named = mine or _named(repo)
+            if named and not mine and repo.lower() not in wanted:
+                continue
+            where = "%s:%d" % (source, line_number)
+            if not named or len(cols) not in (3, 4) or not all(cols[1:]) or \
+                    (len(cols) == 4 and cols[3] not in (BY_PERSON, BY_KIND)):
+                if mine:
+                    raise ItmError("%s: two columns separated by TAB are required: path pattern and reason; and "
+                                   "a third, optional: person or kind" % where)
+                raise ItmError("%s: three columns separated by TAB are required: repo (its name), path pattern "
+                               "and reason; and a fourth, optional: person or kind" % where)
+            mode = cols[3] if len(cols) == 4 else BY_PERSON
+            glob = cols[1]
+            # ? is refused: GitHub reads it as "the previous character,
+            # optional" and path_pattern as one character. Quotes would be
+            # matched as part of the name.
+            pattern = None if re.search(r"[?\"']", glob) else path_pattern(glob)
+            if pattern is None or any(part in ("", ".", "..") for part in glob.split("/")):
+                raise ItmError("%s: %r is not a path pattern: from the root of the repo, with * and **, without "
+                               "quotes or a leading or trailing /" % (where, glob))
+            reason = "a path reserved in %s (%s)" % (source, cols[2])
+            found.append((pattern, reason, mode))
+            if glob.endswith("/**"):
+                # The folder itself too: a submodule is listed by its folder.
+                found.append((path_pattern(glob[:-3]), reason, mode))
     return found if with_mode else [(pattern, reason) for pattern, reason, _ in found]
 
 
@@ -513,12 +547,13 @@ def _with_mergeable(gh, base, num, attempts=5, pause=3, sleep=time.sleep):
     return pr
 
 
-def check_mutations(root, names, sha, mutated, docs, copy=None):
+def check_mutations(root, names, sha, mutated, docs, copy=None, own=None):
     """(problems, notes) of the mutations: required only for a repo of
-    catalog/mutations.tsv, and then the head has to be the commit itm mutate
+    catalog/mutations.tsv or of its own .itm/catalog/mutations.tsv (`own`,
+    its text on the head), and then the head has to be the commit itm mutate
     recorded (`mutated`). A pull request of documentation only needs none."""
     try:
-        reason = load_mutations(root, names)
+        reason = load_mutations(root, names, own=own)
     except ItmError as error:
         return [str(error)], []
     if not reason:
@@ -527,14 +562,14 @@ def check_mutations(root, names, sha, mutated, docs, copy=None):
         return [], [("--", "the repo requires mutations (%s), not for documentation only" % reason)]
     if mutated == sha:
         return [], [("OK", "mutations: a complete itm mutate run, every mutation red, recorded on the head %s (%s)"
-                     % (sha[:12], MUTATIONS_CATALOG))]
+                     % (sha[:12], reason))]
     if mutated:
         found = "the last run recorded is on %s, not on the head" % mutated[:12]
     else:
         found = "no run is recorded on this branch"
-    return ["the repo requires mutations in %s (%s) and %s %s: with everything committed on the head, run "
+    return ["the repo requires mutations (%s) and %s %s: with everything committed on the head, run "
             "itm mutate <spec.json> --repo %s until every mutation is red"
-            % (MUTATIONS_CATALOG, reason, found, sha[:12], copy or "<the copy of the branch>")], []
+            % (reason, found, sha[:12], copy or "<the copy of the branch>")], []
 
 
 def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sleep, mutated=None, copy=None,
@@ -579,8 +614,17 @@ def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sl
     # By every name the repo goes by: the one of the origin, the one GitHub
     # gives it now (it may have been renamed) and the one of its folder.
     names = (repo, (repo_data.get("full_name") or "").rpartition("/")[2], clone)
+    # The rows the repo carries for itself, as they are on the head. The work
+    # folder's own repo has its catalog in catalog/.
+    own = {}
+    for name in ("reserved.tsv", "mutations.tsv"):
+        try:
+            own[name] = None if clone == WORK_FOLDER else repo_catalog(gh, base, sha, name)
+        except ItmError as error:
+            own[name] = None
+            problems.append(str(error))
     try:
-        listed = load_reserved(root, names, with_mode=True)
+        listed = load_reserved(root, names, with_mode=True, own=own["reserved.tsv"])
     except ItmError as error:
         listed = []
         problems.append(str(error))
@@ -599,7 +643,8 @@ def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sl
     if docs:
         notes.append(("--", "it only changes documentation that no pull request workflow looks at (.md or docs/): "
                       "a CI run is not required"))
-    more_problems, more_notes = check_mutations(root, names, sha, mutated, docs, copy=copy)
+    more_problems, more_notes = check_mutations(root, names, sha, mutated, docs, copy=copy,
+                                                own=own["mutations.tsv"])
     problems.extend(more_problems)
     notes.extend(more_notes)
     paths = [p for f in files for p in (f.get("filename"), f.get("previous_filename")) if p]

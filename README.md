@@ -41,7 +41,9 @@ time.
   up to date. Changes to `.github/`, permissions, secrets or infrastructure are
   merged by a person, and so are the paths you reserve per repo in
   `catalog/reserved.tsv`. A repo listed in `catalog/mutations.tsv` also needs
-  an `itm mutate` run, every mutation red, on the head. Every merge is
+  an `itm mutate` run, every mutation red, on the head. A repo can carry
+  those rows itself, in its own `.itm/catalog/`, for every work folder that
+  clones it: the work folder's rows only add to them. Every merge is
   recorded, and `itm autopilot summary` tells whether what was merged without
   a person got it right: reverts, bugs it caused, CI rounds, time to merge.
 - **Credential custody.** The GitHub token lives in the operating system

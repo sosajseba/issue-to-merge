@@ -5,7 +5,9 @@ same time on one machine without sharing a database, buckets or ports.
 The repo does the work; issue-to-merge chooses, keeps and passes the number.
 The contract (docs/instances.md):
 
-  catalog/instances.tsv declares the repo: three columns separated by TAB,
+  catalog/instances.tsv declares the repo (or the repo itself, in its own
+  .itm/catalog/instances.tsv, without the first column: repocatalog.py):
+  three columns separated by TAB,
   repo, script (a path inside the repo) and the variable of the URL of its
   app ("-" if it has none; several apps, such as an app and a console, go
   separated by commas, APP,CONSOLE, the first one the default), and an
@@ -49,7 +51,7 @@ import time
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from . import locks
+from . import locks, repocatalog
 from .base import ItmError
 from .config import STATE_DIR
 from .repos import REPO_NAME_RE, WORKTREE_NAME_RE, worktree_dir
@@ -120,30 +122,17 @@ def _valid_script(script):
     return all(p and p not in (".", "..") for p in parts)
 
 
-def load(root):
-    """{repo: Declaration} from catalog/instances.tsv. Without the file, none.
-    Fails closed (ItmError): a row without its three columns (or with more
-    than four), a repo that is not a name, a script that is not a relative
-    path inside the repo, a URL variable that is not a name (in a list
-    separated by commas: an empty or a repeated one too), a seed input that
-    is not psql or other, or a repeated repo."""
-    path = Path(root) / DECLARATIONS
-    if not path.exists():
-        return {}
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as error:
-        raise ItmError("%s cannot be read: %s" % (DECLARATIONS, error))
+def _parse(text, where_of, own=None):
+    """{repo: (Declaration, where)} of the rows of one file. own: the repo
+    whose own catalog this is (its rows have no repo column)."""
     table = {}
-    for line_number, raw in enumerate(text.splitlines(), 1):
-        line = raw.rstrip("\r")
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        cols = [c.strip() for c in line.split("\t")]
-        where = "%s:%d" % (DECLARATIONS, line_number)
+    for line_number, cols in repocatalog.rows(text, repo=own):
+        where = "%s:%d" % (where_of, line_number)
         if len(cols) not in (3, 4) or not all(cols):
-            raise ItmError("%s: three columns separated by TAB are required: repo, script and URL variable "
-                           "(- if none), and an optional fourth, the seed input (psql or other)" % where)
+            columns = "script and URL variable (- if none), and an optional third" if own else \
+                "repo, script and URL variable (- if none), and an optional fourth"
+            raise ItmError("%s: %s columns separated by TAB are required: %s, the seed input (psql or other)"
+                           % (where, "two" if own else "three", columns))
         repo, script, url_variable = cols[:3]
         seed_input = cols[3] if len(cols) == 4 else None
         if not REPO_NAME_RE.match(repo) or repo in (".", ".."):
@@ -161,7 +150,37 @@ def load(root):
             raise ItmError("%s: the seed input is psql or other, not %r" % (where, seed_input))
         if repo in table:
             raise ItmError("%s: %r is already declared above" % (where, repo))
-        table[repo] = Declaration(repo, script, url_variables, seed_input)
+        table[repo] = (Declaration(repo, script, url_variables, seed_input), where)
+    return table
+
+
+def _same(one, other):
+    return (one.script, one.url_variables, one.seed_input) == (other.script, other.url_variables, other.seed_input)
+
+
+def load(root):
+    """{repo: Declaration} from catalog/instances.tsv and from the
+    .itm/catalog/instances.tsv that each clone in repos/ carries for itself
+    (repocatalog). Without either, none. A repo declared by both takes the
+    repo's own declaration, and the work folder's row has to say the same.
+    Fails closed (ItmError): a file that cannot be read, a row without its
+    columns (three, or two in a repo's own; one more, optional), a repo that
+    is not a name, a script that is not a relative path inside the repo, a
+    URL variable that is not a name (in a list separated by commas: an empty
+    or a repeated one too), a seed input that is not psql or other, a
+    repeated repo, or a work folder row that says something else than the
+    repo's own declaration."""
+    text = repocatalog.read(Path(root) / DECLARATIONS, DECLARATIONS)
+    table = {repo: found for repo, (found, _) in _parse(text or "", DECLARATIONS).items()}
+    for repo, where_of, own_text in repocatalog.of_clones(root, DECLARATIONS):
+        for name, (own, where) in _parse(own_text, where_of, own=repo).items():
+            for listed in [r for r in table if r.lower() == name.lower()]:
+                if not _same(table[listed], own):
+                    raise ItmError("%s declares %s, and %s says something else for it: the repo's own declaration "
+                                   "is the one that counts; remove the row of %s" % (where, name, DECLARATIONS,
+                                                                                     DECLARATIONS))
+                del table[listed]
+            table[name] = own
     return table
 
 

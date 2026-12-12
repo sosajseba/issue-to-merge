@@ -23,6 +23,12 @@ columns separated by TAB, and a fourth one if the repo has `--seed`.
 my-app	dev.sh	APP_URL	psql
 ```
 
+Or the repo declares itself, for every work folder that clones it: the same
+row without the repo, in `.itm/catalog/instances.tsv` of the repo (read from
+its clone in `repos/`). Then a row of the work folder for that repo has to
+say the same, or every command that uses instances refuses; `itm init` and
+`itm update` say when it repeats the repo's and can be removed.
+
 - **script**: a path inside the repo, with forward slashes (a link that
   points outside is refused). A `.sh` runs with bash (on Windows, the one of
   Git for Windows, never the WSL one), a `.py` with the Python that runs
@@ -87,9 +93,10 @@ Rules for the script:
   environment of the repo (`.itm/test-env/<repo>.env`, written by the person)
   and the variables of `--env` on top. One run of tests at a time per
   instance; `itm mutate` does the same.
-- `catalog/serial-suites.tsv` (repo, folder, reason): a whole suite of that
-  folder runs one at a time per repo, even across instances, for what an
-  instance does not isolate. A single-test filter (`go test -run`,
+- `catalog/serial-suites.tsv` (repo, folder, reason), or the repo's own
+  `.itm/catalog/serial-suites.tsv` (folder, reason), both together: a whole
+  suite of that folder runs one at a time per repo, even across instances,
+  for what an instance does not isolate. A single-test filter (`go test -run`,
   `pytest -k` or `path::test`, `jest`/`vitest -t`) is not a whole suite.
 - `itm verify <repo>@<n> <path>`: brings the copy's app up if it is down
   (`--status`, `--up`), captures the page with the repo's Playwright (widths,

@@ -28,6 +28,11 @@ It does not touch the repos in repos/: that is what itm branch (at the start
 of each task) and itm update-repos do. A work folder or a journal that is not
 a git repository, or has no remote, is simply skipped.
 
+Last, without network, it says which rows of the work folder's catalog
+(catalog/instances.tsv, mutations.tsv, serial-suites.tsv, reserved.tsv)
+repeat one that the repo now carries in its own .itm/catalog/: they can be
+removed.
+
 In an autopilot session it does nothing: the work folder and the journal are
 the person's.
 """
@@ -36,7 +41,7 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
-from .. import config, journal, session
+from .. import config, journal, repocatalog, session
 from .. import gitutil as git
 from ..base import ItmError, info
 from ..cleanup import clean_merged
@@ -269,6 +274,8 @@ def execute(args):
     updater = Updater(root, config.load(root), args.force)
     updater.update(root, WORK_FOLDER)
     updater.update(journal.folder(root), JOURNAL, journal.BRANCH)
+    for line in repocatalog.repeated(root):
+        info("catalog: %s" % line)
     if updater.attention:
         info("\n%d point(s) need attention: tell the person before solving them." % updater.attention)
         return 1

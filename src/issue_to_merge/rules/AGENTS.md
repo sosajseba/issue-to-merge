@@ -30,6 +30,7 @@ and it stops to ask about anything outside that.
 | `catalog/classify.tsv` | Optional: the approvals of the classifier of `itm merge`: digest of its instructions, model, the evaluation it passed. Without a row it runs in shadow |
 | `catalog/classify-labels.tsv` | Optional: pull requests whose decision is known, for `itm classify evaluate`: repo, number, person or session, why |
 | `catalog/mutations.tsv` | Optional: repos whose pull requests need an `itm mutate` run, every mutation red, on the head before `itm merge`: repo, reason |
+| `.itm/catalog/` of a repo | Optional, versioned in the repo: the rows it carries for itself, in any work folder: `instances.tsv`, `mutations.tsv`, `serial-suites.tsv` and `reserved.tsv`, with the columns of the work folder's file without the repo. The work folder's rows only add to them (a reserved path, a required mutation), never take them away; a change to them is merged by the person, and `itm init` and `itm update` say which work folder rows repeat them |
 | `catalog/models.tsv` | Optional: the model of each level and the level and effort of each type of request of an autopilot session ([models](flows/models.md)) |
 | `knowledge/` | Verified facts: the domain, the repos, the traps of the environment; `issue-template.md`, the template of an issue the autopilot can take |
 | `journal/` | The person's journal: requests, analyses and proposed improvements. Its own private git repository (`itm journal`), never versioned with the work folder |

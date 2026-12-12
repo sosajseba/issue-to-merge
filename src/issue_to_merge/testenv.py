@@ -19,6 +19,7 @@ Locks (locks.py), so that two runs do not step on each other's data:
                 for the default environment, <repo>@instance<N> for an
                 instance. Two worktrees with different instances run at once.
   wholesuite    a whole suite of a folder listed in catalog/serial-suites.tsv
+                (or in the repo's own .itm/catalog/serial-suites.tsv)
                 runs one at a time per repo, even across instances: what an
                 instance does not isolate (roles of a database server, a
                 global queue) still collides there. The row says why.
@@ -40,7 +41,7 @@ import re
 import shlex
 from pathlib import Path, PurePosixPath
 
-from . import instances, locks
+from . import instances, locks, repocatalog
 from .base import ItmError
 from .config import STATE_DIR
 from .repos import REPO_NAME_RE, WORKTREE_NAME_RE
@@ -134,32 +135,29 @@ def _parts(folder):
 
 
 def load_serial(root):
-    """{repo: [(folder, reason)]} from catalog/serial-suites.tsv: three columns
-    separated by TAB (repo, folder and reason), with comments (#) and blank
-    lines. Without the file, none. Fails closed (ItmError): a row without its
-    three columns, a repo that is not a name or a folder outside the repo."""
-    source = Path(root) / SERIAL_SUITES
-    if not source.exists():
-        return {}
-    try:
-        text = source.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as error:
-        raise ItmError("%s cannot be read: %s" % (SERIAL_SUITES, error))
+    """{repo: [(folder, reason)]} from catalog/serial-suites.tsv and from the
+    .itm/catalog/serial-suites.tsv that each clone in repos/ carries for
+    itself (repocatalog), both together: three columns separated by TAB
+    (repo, folder and reason; a repo's own without the repo), with comments
+    (#) and blank lines. Without either, none. Fails closed (ItmError): a file
+    that cannot be read, a row without its columns, a repo that is not a
+    name or a folder outside the repo."""
+    sources = [(None, SERIAL_SUITES, repocatalog.read(Path(root) / SERIAL_SUITES, SERIAL_SUITES))]
+    sources += repocatalog.of_clones(root, SERIAL_SUITES)
     table = {}
-    for number, raw in enumerate(text.splitlines(), 1):
-        line = raw.rstrip("\r")
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        cols = [c.strip() for c in line.split("\t")]
-        where = "%s:%d" % (SERIAL_SUITES, number)
-        if len(cols) != 3 or not all(cols):
-            raise ItmError("%s: three columns separated by TAB are required: repo, folder and reason" % where)
-        repo, folder, reason = cols
-        if not REPO_NAME_RE.match(repo) or repo in (".", ".."):
-            raise ItmError("%s: %r is not a repo name" % (where, repo))
-        if folder.startswith(("/", "\\")) or ":" in folder or ".." in _parts(folder):
-            raise ItmError("%s: the folder %r has to be relative to the root of the repo" % (where, folder))
-        table.setdefault(repo, []).append((folder, reason))
+    for own, label, text in sources:
+        for number, cols in repocatalog.rows(text or "", repo=own):
+            where = "%s:%d" % (label, number)
+            if len(cols) != 3 or not all(cols):
+                raise ItmError("%s: %s" % (where, "two columns separated by TAB are required: folder and reason"
+                                           if own else "three columns separated by TAB are required: repo, "
+                                           "folder and reason"))
+            repo, folder, reason = cols
+            if not REPO_NAME_RE.match(repo) or repo in (".", ".."):
+                raise ItmError("%s: %r is not a repo name" % (where, repo))
+            if folder.startswith(("/", "\\")) or ":" in folder or ".." in _parts(folder):
+                raise ItmError("%s: the folder %r has to be relative to the root of the repo" % (where, folder))
+            table.setdefault(repo, []).append((folder, reason))
     return table
 
 
