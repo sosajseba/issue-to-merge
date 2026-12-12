@@ -271,13 +271,35 @@ agente suma los suyos):
 | `idle` | Nada de lo anterior, en dos lecturas seguidas |
 | `no terminal` | La plantilla alive dice que la ventana no está (sin esa plantilla, falló la lectura) |
 | `read error` | La lectura se colgó o falló |
+| `finished` | La sesión registró su fin con `itm sessions finish` y está quieta (abajo) |
 
 Imprime `HH:MM:SS <título>: <estado>` solo cuando un estado cambia, y nunca lo
-que dice la pantalla: la pantalla es contenido externo. No termina solo
-(`--rounds N` corta después de N lecturas): se deja corriendo en segundo
-plano, en Claude Code con la herramienta Monitor, desde que se abre la primera
-sesión hasta que termina la última, y en cada cambio de estado de una sesión
-se lee su pantalla. Una carpeta de trabajo cuyas sesiones escriben esa línea
+que dice la pantalla: la pantalla es contenido externo. Termina solo cuando
+terminaron todas las sesiones (`--rounds N` corta después de N lecturas): se
+deja corriendo en segundo plano, en Claude Code con la herramienta Monitor,
+desde que se abre la primera sesión hasta que termina la última, y en cada
+cambio de estado de una sesión se lee su pantalla.
+
+Una sesión que terminó su pedido (su pull request mergeado o cerrado, su
+entrada del registro guardada) lo dice como último paso, con el título con el
+que se la vigila (se lo dice quien la lanza):
+
+```sh
+itm sessions finish fix-login --pull-request app#42 --journal journal/requests/2026-12-12-fix-login.md
+```
+
+Verifica, cerrando ante la duda, que el pull request esté mergeado o cerrado
+en GitHub y que la entrada del registro esté commiteada y, si el registro
+tiene remoto, subida, y deja el fin en `.itm/sessions/finished/<título>.json`.
+Cuando el watch ve esa sesión quieta con su fin registrado, vuelve a mirar el
+pull request en GitHub, cierra su pestaña con la plantilla close
+(`ITM_AUTOPILOT_COMMAND_CLOSE`; sin ella, o si falla, dice que se cierre a
+mano), imprime `<título>: finished` y una línea con lo que queda:
+`still watched: <título> (<estado>), ...`, o `none left: every session
+finished`, y ahí termina. Si la verificación falla, la sesión sigue `idle` y
+`<título>: finish not verified: <por qué>` lo dice una vez por motivo. Nunca
+le da otro pedido a la sesión: seguir es cosa de quien la lanzó. Una sesión
+del autopiloto termina, en cambio, con `itm autopilot finish`. Una carpeta de trabajo cuyas sesiones escriben esa línea
 en otro idioma la configura con `ITM_PERSON_MARK` (por ejemplo
 `ITM_PERSON_MARK=PARA LA PERSONA:`); `FOR THE PERSON:` se reconoce igual.
 

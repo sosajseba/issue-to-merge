@@ -72,7 +72,8 @@ time.
   The sessions you open by hand through the same launcher are followed with
   `itm sessions watch`, left running in the background while they work: one
   line per change of state (asks for a permission, waits for the person,
-  working, idle...), never what the screen says. See
+  working, idle...), never what the screen says; a session that ends with
+  `itm sessions finish` is reported finished and its tab is closed. See
   [docs/autopilot.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.md).
 
 It works with any agent that reads `AGENTS.md`: Claude Code, Codex, Cursor,
