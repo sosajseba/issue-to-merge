@@ -73,7 +73,8 @@ agente y toda persona, cada vez.
   Las sesiones que abrís a mano con el mismo lanzador se siguen con
   `itm sessions watch`, corriendo en segundo plano mientras trabajan: una
   línea por cambio de estado (pide permiso, espera a la persona, trabajando,
-  quieta...), nunca lo que dice la pantalla. Ver
+  quieta...), nunca lo que dice la pantalla; una sesión que termina con
+  `itm sessions finish` se informa terminada y se le cierra la pestaña. Ver
   [docs/autopilot.es.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.es.md).
 
 Anda con cualquier agente que lea `AGENTS.md`: Claude Code, Codex, Cursor,

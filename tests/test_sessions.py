@@ -3,7 +3,11 @@ it thinks, the permission dialog only as a dialog, the line for the person
 and when it was answered, commands and subagents in the background), idle
 confirmed in two reads, one line per change only, and end to end with a fake
 launcher whose read template returns fixed screens: the seven states, and
-nothing of the screen in the output."""
+nothing of the screen in the output. The end of a session: itm sessions
+finish checks the pull request and the journal entry before recording it, and
+the watch reports it finished only idle, after checking the pull request
+again, closes its tab with the close template, says what is left and ends
+with the last one."""
 import json
 import os
 import queue
@@ -19,6 +23,8 @@ from unittest import mock
 from issue_to_merge import agents, launchers
 from issue_to_merge.base import ItmError
 from issue_to_merge.commands import sessions
+from tests.fakegithub import OWNER, GitHubCase
+from tests.gitfixtures import needs_git
 from tests.helpers import SRC, run_itm, write
 
 # A text that is only on the screens: it must never come out.
@@ -167,6 +173,48 @@ class WatcherTest(unittest.TestCase):
         self.assertEqual(naps, [7, 7])
 
 
+    def test_a_session_that_finished_is_reported_only_idle_and_leaves_the_watch(self):
+        screens = {"a": iter(["working", "idle", "idle"]), "b": iter(["working"] * 3)}
+        asked = []
+
+        def finish(title, handle):
+            asked.append(title)
+            return (True, "pull request o/r#1 merged; tab closed") if title == "a" else None
+        lines, naps = [], []
+        code = sessions.watch({"a": "h1", "b": "h2"}, lambda t, h: next(screens[t]), 5, rounds=3,
+                              write=lines.append, sleep=naps.append, clock=lambda: "12:00:00", finish=finish)
+        self.assertEqual(code, 0)
+        self.assertEqual(asked, ["a"], "only a session confirmed idle is asked whether it finished")
+        self.assertEqual(lines, ["12:00:00 a: working", "12:00:00 b: working", "12:00:00 a: finished",
+                                 "12:00:00 a: pull request o/r#1 merged; tab closed",
+                                 "12:00:00 still watched: b (working)"])
+
+    def test_the_watch_ends_when_none_is_left(self):
+        lines, naps = [], []
+        code = sessions.watch({"a": "h"}, lambda t, h: "idle", 5, rounds=4, write=lines.append, sleep=naps.append,
+                              clock=lambda: "12:00:00", finish=lambda t, h: (True, ""))
+        self.assertEqual(code, 0)
+        self.assertEqual(lines, ["12:00:00 a: finished", "12:00:00 none left: every session finished"])
+        self.assertEqual(naps, [5])
+
+    def test_an_end_not_verified_stays_idle_and_is_said_once_per_reason(self):
+        reasons = iter([None, "the pull request o/r#1 is still open", "the pull request o/r#1 is still open",
+                        "boom"])
+
+        def finish(title, handle):
+            reason = next(reasons)
+            if reason == "boom":
+                raise RuntimeError(MARK)
+            return None if reason is None else (False, reason)
+        watcher = sessions.Watcher({"a": "h"}, finish)
+        out = [watcher.round(lambda t, h: "idle") for _ in range(5)]
+        self.assertEqual(out, [[], [("a", "idle")],
+                               [("a", "finish not verified: the pull request o/r#1 is still open")], [],
+                               [("a", "finish not verified: the check failed")]])
+        self.assertEqual(watcher.sessions, {"a": "h"})
+        self.assertEqual(watcher.left(), "still watched: a (idle)")
+
+
 # The fake terminal application: `alive <state> <handle>` exits 1 for the
 # handle "gone"; `show <state> <handle>` exits 0 and answers JSON with
 # "connected": false for it (as Orca does); `read <state> <handle>` exits 3 for "broken", sleeps for
@@ -178,6 +226,9 @@ import json, os, sys, time
 action, state, handle = sys.argv[1:4]
 if action == "alive":
     sys.exit(1 if handle == "gone" else 0)
+if action == "close":
+    open(os.path.join(state, handle + ".closed"), "w").close()
+    sys.exit(4 if handle == "stuck" else 0)
 if action == "show":
     print(json.dumps({"result": {"terminal": {"connected": handle != "gone"}}}))
     sys.exit(0)
@@ -216,9 +267,11 @@ class WatchCommandTest(unittest.TestCase):
             for i, text in enumerate(screens):
                 write(self.state / ("%s.%d" % (handle, i)), text)
 
-    def configure(self, alive=True, read=True, extra=""):
+    def configure(self, alive=True, read=True, extra="", close=False):
         base = [sys.executable, str(self.tmp / "terminal.py")]
         lines = ["ITM_AGENT=claude"]
+        if close:
+            lines.append("ITM_AUTOPILOT_COMMAND_CLOSE=%s" % json.dumps(base + ["close", str(self.state), "{handle}"]))
         if alive:
             action = alive if isinstance(alive, str) else "alive"
             lines.append("ITM_AUTOPILOT_COMMAND_ALIVE=%s" % json.dumps(base + [action, str(self.state), "{handle}"]))
@@ -295,6 +348,71 @@ class WatchCommandTest(unittest.TestCase):
                          ["one: waits for the person"])
         self.assertNotIn(MARK, out)
 
+    def record(self, title, number=7):
+        write(sessions.record_path(self.tmp, title),
+              json.dumps({"title": title, "owner": "o", "repo": "r", "pull_request": number, "state": "merged",
+                          "journal": "requests/x.md", "at": "2026-12-12T00:00:00Z"}))
+
+    def run_watch(self, sessions_given, pulls, rounds=6, close=True):
+        self.configure(close=close)
+        found = launchers.templates(self.tmp, required=())
+        gh = mock.Mock()
+        gh.get.side_effect = lambda path: pulls[path]
+        lines = []
+        code = sessions.watch(sessions_given, sessions.reader(self.tmp, found, CLAUDE, (agents.PERSON_MARK,)), 0,
+                              rounds=rounds, write=lines.append, sleep=lambda s: None, clock=lambda: "t",
+                              finish=sessions.finisher(self.tmp, found, lambda: gh))
+        return code, lines, gh
+
+    def test_a_finished_session_has_its_tab_closed_and_the_watch_ends(self):
+        write(self.state / "h4.0", WORKING)
+        write(self.state / "h4.1", IDLE)
+        self.record("one")
+        code, lines, gh = self.run_watch({"one": "h4", "two": "h1"},
+                                         {"repos/o/r/pulls/7": {"merged": True, "state": "closed"}})
+        self.assertEqual(code, 0)
+        self.assertIn("t one: finished", lines)
+        self.assertIn("t one: pull request o/r#7 merged; tab closed", lines)
+        self.assertIn("t still watched: two (idle)", lines)
+        self.assertTrue((self.state / "h4.closed").exists(), "the close template closed its tab")
+        self.assertFalse((self.state / "h1.closed").exists())
+        self.assertFalse(sessions.record_path(self.tmp, "one").exists(), "the end is used once")
+        self.assertNotIn("t one: idle", lines, "a finished session is reported finished, not idle")
+        self.assertNotIn(MARK, "\n".join(lines))
+
+    def test_without_the_close_template_or_when_it_fails_it_says_to_close_it_by_hand(self):
+        write(self.state / "stuck.0", IDLE)
+        self.record("one")
+        code, lines, _ = self.run_watch({"one": "stuck"}, {"repos/o/r/pulls/7": {"merged": False, "state": "closed"}})
+        self.assertEqual(lines, ["t one: finished",
+                                 "t one: pull request o/r#7 closed; its tab was not closed "
+                                 "(ITM_AUTOPILOT_COMMAND_CLOSE exited with 4): close it by hand",
+                                 "t none left: every session finished"])
+        self.record("one")
+        code, lines, _ = self.run_watch({"one": "stuck"},
+                                        {"repos/o/r/pulls/7": {"merged": True}}, close=False)
+        self.assertIn("t one: pull request o/r#7 merged; ITM_AUTOPILOT_COMMAND_CLOSE is not set: close its tab by hand",
+                      lines)
+
+    def test_an_open_pull_request_is_not_finished(self):
+        write(self.state / "idle.0", IDLE)
+        self.record("one")
+        code, lines, _ = self.run_watch({"one": "idle"}, {"repos/o/r/pulls/7": {"merged": False, "state": "open"}},
+                                        rounds=4)
+        self.assertEqual(lines, ["t one: idle", "t one: finish not verified: the pull request o/r#7 is still open"])
+        self.assertFalse((self.state / "idle.closed").exists())
+        self.assertTrue(sessions.record_path(self.tmp, "one").exists())
+        for record in ({"title": "other", "owner": "o", "repo": "r", "pull_request": 7},
+                       {"title": "one", "owner": "o", "repo": "r", "pull_request": True},
+                       {"title": "one", "owner": "o/x", "repo": "r", "pull_request": 7}, ["one"]):
+            write(sessions.record_path(self.tmp, "one"), json.dumps(record))
+            code, lines, _ = self.run_watch({"one": "idle"}, {}, rounds=3)
+            self.assertEqual(lines, ["t one: idle", "t one: finish not verified: its recorded end is not valid"],
+                             record)
+        write(sessions.record_path(self.tmp, "one"), "{")
+        code, lines, _ = self.run_watch({"one": "idle"}, {}, rounds=3)
+        self.assertIn("t one: finish not verified: its recorded end could not be read", lines)
+
     def test_without_the_read_template_it_says_which_setting(self):
         self.configure(read=False)
         code, out, err = self.watch("one=h1", "--rounds", "1")
@@ -318,6 +436,93 @@ class WatchCommandTest(unittest.TestCase):
         code, _, err = self.watch("one=h1", "--rounds", "1")
         self.assertEqual(code, 1)
         self.assertIn("not a work folder", err)
+
+
+@needs_git
+class FinishTest(GitHubCase):
+    """itm sessions finish: the pull request merged or closed on GitHub and
+    the journal entry committed and pushed, or nothing is recorded."""
+
+    PULL = "/repos/%s/demo/pulls/12" % OWNER
+
+    def git(self, *args):
+        done = subprocess.run(["git", "-c", "user.name=Dev", "-c", "user.email=dev@example.invalid",
+                               "-c", "commit.gpgsign=false"] + list(args),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def setUp(self):
+        super().setUp()
+        self.journal = self.root / "journal"
+        self.remote = self.tmp / "journal.git"
+        self.git("init", "-q", "--bare", str(self.remote))
+        self.git("init", "-q", str(self.journal))
+        self.git("-C", str(self.journal), "symbolic-ref", "HEAD", "refs/heads/main")
+        write(self.journal / "requests" / "a.md", "a\n")
+        self.git("-C", str(self.journal), "add", "-A")
+        self.git("-C", str(self.journal), "commit", "-q", "-m", "journal: a")
+        self.git("-C", str(self.journal), "remote", "add", "origin", str(self.remote))
+        self.git("-C", str(self.journal), "push", "-q", "origin", "main:refs/heads/main")
+        self.git("-C", str(self.journal), "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")
+        self.routes[("GET", self.PULL)] = (200, {"merged": True, "state": "closed"})
+
+    def finish(self, *extra, pull="demo#12", journal="journal/requests/a.md"):
+        return self.itm("sessions", "finish", "one", "--pull-request", pull, "--journal", journal, *extra)
+
+    def test_merged_and_recorded(self):
+        code, out, err = self.finish()
+        self.assertEqual(code, 0, err)
+        self.assertIn("Recorded: one finished", out)
+        record = json.loads(sessions.record_path(self.root, "one").read_text(encoding="utf-8"))
+        self.assertEqual({k: record[k] for k in ("title", "owner", "repo", "pull_request", "state", "journal")},
+                         {"title": "one", "owner": OWNER, "repo": "demo", "pull_request": 12, "state": "merged",
+                          "journal": "requests/a.md"})
+        self.assertNoWrites()
+        self.routes[("GET", self.PULL)] = (200, {"merged": False, "state": "closed"})
+        self.assertEqual(self.finish(journal="requests/a.md")[0], 0)
+        self.assertEqual(sessions.read_record(self.root, "one")["state"], "closed")
+
+    def test_an_open_pull_request_is_refused(self):
+        self.routes[("GET", self.PULL)] = (200, {"merged": False, "state": "open"})
+        code, _, err = self.finish()
+        self.assertEqual(code, 1)
+        self.assertIn("is still open", err)
+        self.assertFalse(sessions.record_path(self.root, "one").exists())
+
+    def test_the_journal_entry_has_to_be_committed_and_pushed(self):
+        write(self.journal / "requests" / "b.md", "b\n")
+        code, _, err = self.finish(journal="requests/b.md")
+        self.assertEqual(code, 1)
+        self.assertIn("not committed", err)
+        write(self.journal / "requests" / "a.md", "a2\n")
+        code, _, err = self.finish()
+        self.assertEqual(code, 1)
+        self.assertIn("changes not committed", err)
+        self.git("-C", str(self.journal), "commit", "-q", "-am", "journal: a2")
+        code, _, err = self.finish()
+        self.assertEqual(code, 1)
+        self.assertIn("not pushed", err)
+        self.git("-C", str(self.journal), "push", "-q", "origin", "main:refs/heads/main")
+        self.git("-C", str(self.journal), "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")
+        self.assertEqual(self.finish()[0], 0)
+        code, _, err = self.finish(journal="../itm.env")
+        self.assertEqual(code, 1)
+        self.assertIn("not inside the journal", err)
+        self.assertFalse((self.root / ".itm" / "sessions" / "finished" / "two.json").exists())
+
+    def test_bad_arguments_and_an_autopilot_session(self):
+        for pull in ("demo", "demo#x", "demo#0", "a/b/c#1", "#3"):
+            code, _, err = self.finish(pull=pull)
+            self.assertEqual(code, 1, pull)
+        code, _, err = self.itm("sessions", "finish", "a b", "--pull-request", "demo#12", "--journal", "requests/a.md")
+        self.assertEqual(code, 1)
+        self.assertIn("can only have letters", err)
+        with mock.patch.dict(os.environ, {"ITM_AUTOPILOT_SESSION": "demo@12"}):
+            code, _, err = self.finish()
+        self.assertEqual(code, 1)
+        self.assertIn("itm autopilot finish", err)
+        self.assertFalse(sessions.record_path(self.root, "one").exists())
 
 
 if __name__ == "__main__":

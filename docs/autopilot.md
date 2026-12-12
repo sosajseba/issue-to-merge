@@ -268,13 +268,35 @@ work folder's agent (`ITM_AGENT`, or `--agent`; Claude Code today, in
 | `idle` | None of the above, in two reads in a row |
 | `no terminal` | The alive template says the window is not there (without that template, the read failed) |
 | `read error` | The read hung or failed |
+| `finished` | The session recorded its end with `itm sessions finish` and is idle (below) |
 
 It prints `HH:MM:SS <title>: <state>` only when a state changes, and never
-what the screen says: the screen is external content. It does not end by
-itself (`--rounds N` stops after N reads): leave it running in the
-background, in Claude Code with the Monitor tool, from the moment the first
-session opens until the last one is done, and read the screen of a session
-at each change of its state. A work folder whose sessions write that line in
+what the screen says: the screen is external content. It ends only when
+every session finished (`--rounds N` stops after N reads): leave it running
+in the background, in Claude Code with the Monitor tool, from the moment the
+first session opens until the last one is done, and read the screen of a
+session at each change of its state.
+
+A session that finished its request (its pull request merged or closed, its
+journal entry recorded) says so as its last step, with the title it is
+watched with (whoever launches it tells it):
+
+```sh
+itm sessions finish fix-login --pull-request app#42 --journal journal/requests/2026-12-12-fix-login.md
+```
+
+It checks, failing closed, that the pull request is merged or closed on
+GitHub and that the journal entry is committed and, with a journal remote,
+pushed, and records the end in `.itm/sessions/finished/<title>.json`. When
+the watch sees that session idle with its end recorded, it checks the pull
+request on GitHub again, closes its tab with the close template
+(`ITM_AUTOPILOT_COMMAND_CLOSE`; without it, or if it fails, it says to close
+it by hand), prints `<title>: finished` and a line with what is left:
+`still watched: <title> (<state>), ...`, or `none left: every session
+finished`, and then it ends. If the check fails, the session stays `idle`
+and `<title>: finish not verified: <why>` says so once per reason. It never
+gives the session another request: continuing is up to whoever launched
+it. An autopilot session ends with `itm autopilot finish` instead. A work folder whose sessions write that line in
 another language sets it with `ITM_PERSON_MARK` (for example
 `ITM_PERSON_MARK=PARA LA PERSONA:`); `FOR THE PERSON:` is recognized too.
 

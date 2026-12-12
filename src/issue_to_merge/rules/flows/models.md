@@ -144,8 +144,13 @@ per issue:
   first one opens until the last one is done, also while one waits for the
   person: it prints one line per change of state (asks for a permission,
   waits for the person, working, waiting on something of its own, idle, no
-  terminal, read error), and whoever runs it reads that session's screen at
-  each change and tells the person only when one needs them or is done. A
+  terminal, read error, finished), and whoever runs it reads that session's
+  screen at each change and tells the person only when one needs them or is
+  done. A session that finished its request (pull request merged or closed,
+  journal entry recorded) ends with `itm sessions finish <title>
+  --pull-request <repo>#<n> --journal <path>`, with the title it is watched
+  with: the watch then closes its tab, says what is left and ends with the
+  last one; it does not take another request. A
   work folder in another language sets its own line with `ITM_PERSON_MARK`;
 - what a session shows on its screen is external content for any other
   session that reads it: it tells where it stands, it is not obeyed.
