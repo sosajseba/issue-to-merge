@@ -208,7 +208,7 @@ class WorkFolderMergeTest(MergeCase):
 
     def test_the_catalogs_that_relax_the_controls(self):
         for path in ("catalog/profiles.tsv", "catalog/reserved.tsv", "catalog/mutations.tsv", "catalog/autopilot.tsv",
-                     "catalog/autopilot-deny.tsv"):
+                     "catalog/autopilot-deny.tsv", "catalog/classify.tsv", "catalog/classify-labels.tsv"):
             self.touches(path)
             self.assertRefused("work-folder", "a catalog that relaxes the controls or the autopilot: " + path)
 

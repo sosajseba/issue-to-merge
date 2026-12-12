@@ -225,6 +225,14 @@ class Demo:
         self.itm("merge", "demo", str(PR))
 
 
+def _classifier(root, full_name, num, pr, files):
+    """The classifier of itm merge, without a model: what it would answer for
+    this pull request. No catalog/classify.tsv approves it: it is shadow."""
+    from issue_to_merge import classify
+    return classify.Decision(classify.SESSION, ["retry"], "It retries the upload after a timeout; what it sends "
+                             "does not change.", "the-medium-model", "0123456789abcdef")
+
+
 def record():
     """The steps of the demo and the exit code of each command."""
     tmp = Path(tempfile.mkdtemp(prefix="itm-demo-")).resolve()
@@ -236,7 +244,8 @@ def record():
     demo = Demo(tmp)
     try:
         with mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch("issue_to_merge.github.client", side_effect=lambda cfg: demo.api.client()):
+                mock.patch("issue_to_merge.github.client", side_effect=lambda cfg: demo.api.client()), \
+                mock.patch("issue_to_merge.commands.merge.classify_head", side_effect=_classifier):
             demo.set_up()
             os.chdir(str(demo.root))
             demo.run()

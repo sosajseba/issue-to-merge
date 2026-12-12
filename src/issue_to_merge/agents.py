@@ -228,6 +228,19 @@ class Adapter:
         """Write what the permission gate needs before a launch."""
         raise NotImplementedError
 
+    def classify_command(self, model, system, schema):
+        """The argument list that asks the model, once and without tools,
+        connectors, settings or the rules of any folder, for an answer with
+        that JSON schema (classify.py): the system prompt is `system`, and
+        the data goes by the standard input. An agent that cannot isolate it
+        so does not classify, and itm merge gives everything to the person."""
+        raise NotImplementedError
+
+    def classify_answer(self, output):
+        """(the answer as a dict, the id of the model that gave it) from the
+        output of classify_command; (None, None) if it cannot be read."""
+        return None, None
+
     def cost(self, session_id):
         """What a finished session consumed: a dict, or None if it cannot be read."""
         raise NotImplementedError
@@ -879,6 +892,31 @@ class ClaudeCode(Adapter):
         if allowed:
             problems.append("allowed and denied at once: %s" % ", ".join(allowed))
         return problems
+
+    def classify_command(self, model, system, schema):
+        # --safe-mode: no CLAUDE.md, skills, plugins, hooks or MCP servers;
+        # --setting-sources "": no settings of the user or of any folder;
+        # --tools "": no tool at all. Each list option goes before another
+        # option. The run is in a temporary folder outside the work folder.
+        if not isinstance(model, str) or not _MODEL_RE.match(model):
+            raise ItmError("%r is not a model name" % (model,))
+        return [self.executable, "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+                "--no-session-persistence", "--model", model, "--system-prompt", system,
+                "--json-schema", json.dumps(schema, sort_keys=True), "--output-format", "json"]
+
+    def classify_answer(self, output):
+        """structured_output of the json result, and the model of
+        modelUsage when there is exactly one (else None: the approval, which
+        names the model, does not match)."""
+        try:
+            data = json.loads(output)
+        except ValueError:
+            return None, None
+        if not isinstance(data, dict) or data.get("is_error") or data.get("subtype") != "success":
+            return None, None
+        used = [name for name in (data.get("modelUsage") or {}) if isinstance(name, str)] \
+            if isinstance(data.get("modelUsage"), dict) else []
+        return data.get("structured_output"), used[0] if len(used) == 1 else None
 
     def command(self, root, session_id, prompt, model, effort, resume=False):
         if not isinstance(session_id, str) or not UUID_RE.match(session_id):

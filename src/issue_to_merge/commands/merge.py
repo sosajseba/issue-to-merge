@@ -20,9 +20,13 @@ not merge):
     CODEOWNERS), files of secrets or credentials (.env and its variants, keys
     and certificates, .npmrc, .netrc, Helm values, a secrets/ or credentials/
     folder, and any file with "secret" or "credential" in its path that is
-    not code: a secrets.ts passes, a secret.yaml does not), nor a path the
-    work folder reserves for that repo (below); and GitHub lists all its
-    files (with more than it lists, it does not merge);
+    not code: a secrets.ts passes, a secret.yaml does not), the code that
+    decides who merges (this command, the classifier and its instructions,
+    the log of merges that measures it: issue_to_merge/commands/merge.py,
+    commands/classify.py, classify.py, classify.md, classify_cases.py and
+    merges.py), nor a path the work folder reserves for that repo (below)
+    unless the classifier lets it go; and GitHub lists all its files (with
+    more than it lists, it does not merge);
   - the CI: every Actions run of the head finished green, with none pending
     (the last attempt of each workflow and event); every workflow that runs
     on this pull request ran: the ones without a path filter that can be
@@ -32,7 +36,19 @@ not merge):
   - the branch is up to date with the default branch (if not, itm sync-main
     and wait for the CI again: two pull requests green apart can break the
     default branch together) and GitHub gives it as mergeable, without
-    conflicts.
+    conflicts;
+  - the classifier (below) does not give it to the person.
+
+The classifier: with every other control passed except the reserved paths, a
+model reads the diff of the head and says who merges it by what it changes
+(itm classify --help: the instructions, the kinds, how it fails closed and
+the evaluation). It decides only when catalog/classify.tsv of the work folder
+approves its instructions and model; then a person decision stops the merge
+whatever the files, and a session decision lets go the paths of
+catalog/reserved.tsv marked kind (never the built-in ones above, nor those
+marked person). Without the approval it runs in shadow: it says what it would
+decide and the reserved paths stay with the person. Its decision, kept per
+head, also goes in the row of the log of merges.
 
 In the work folder's own repo, the person also merges what decides the
 controls: the agent permissions (.claude/) and its shared settings (itm.env,
@@ -43,15 +59,17 @@ name work-folder.
 
 catalog/reserved.tsv of the work folder adds paths of a repo that the person
 merges too (the code of its own controls, for instance): three columns
-separated by TAB, repo, path pattern and reason, with comments (#) and blank
-lines. The pattern starts at the root of the repo, with * (inside a name) and
-** (across folders), case ignored; one that matches a folder reserves
-everything in it. The repo is its name, without the account or .git. A
-malformed row (not those three columns; a pattern with ?, quotes or anything
-else that is not read, or with an empty, . or .. segment, as a leading or
-trailing / gives) stops the merge of the repo its first column names, and of
-every repo if that column is not a repo name. A file that cannot be read stops
-every merge.
+separated by TAB, repo, path pattern and reason, and an optional fourth one,
+person (the default) or kind: a path marked kind is the classifier's to let go
+when it decides; with comments (#) and blank lines. The pattern starts at the
+root of the repo, with * (inside a name) and ** (across folders), case
+ignored; one that matches a folder reserves everything in it. The repo is its
+name, without the account or .git. A malformed row (not those three or four
+columns, a fourth that is not person or kind; a pattern with ?, quotes or
+anything else that is not read, or with an empty, . or .. segment, as a
+leading or trailing / gives) stops the merge of the repo its first column
+names, and of every repo if that column is not a repo name. A file that cannot
+be read stops every merge.
 
 catalog/mutations.tsv of the work folder makes a repo require mutations: in
 a repo it names, the head of the pull request has to be the commit recorded
@@ -104,7 +122,7 @@ import re
 import time
 from pathlib import Path
 
-from .. import config, github, merges, session
+from .. import classify, config, github, merges, session
 from .. import gitutil as git
 from ..base import ItmError, info, warn
 from ..github import GitHubError
@@ -146,14 +164,19 @@ RESERVED = [
     # credential.
     (re.compile(r"^(?!.*\.(%s)$).*(secret|credential)" % "|".join(CODE_EXTENSIONS), _I),
      "secrets or credentials"),
+    # Who merges is decided by this command, the classifier, its instructions
+    # and the log of merges that measures it: a change to them is always the
+    # person's, wherever issue-to-merge is.
+    (re.compile(r"(^|/)issue_to_merge/(commands/(merge|classify)\.py|classify(_cases)?\.py|classify\.md"
+                r"|merges\.py)$", _I), "the code that decides who merges (the merge, the classifier)"),
 ]
 
 # What the person merges in the work folder's own repo, on top of RESERVED:
 # what decides the controls.
 WORK_FOLDER_RESERVED = [
     (re.compile(r"^\.itm(/|$)", _I), "the local state of the work folder (.itm/)"),
-    (re.compile(r"^catalog/(profiles|reserved|mutations|autopilot|autopilot-deny)\.tsv$", _I),
-     "a catalog that relaxes the controls or the autopilot"),
+    (re.compile(r"^catalog/(profiles|reserved|mutations|autopilot|autopilot-deny|classify|classify-labels)\.tsv$",
+                _I), "a catalog that relaxes the controls or the autopilot"),
 ]
 
 # The paths each work folder reserves on top of those, per repo.
@@ -226,11 +249,16 @@ def load_mutations(root, names):
     return "; ".join(reasons) if reasons else None
 
 
-def load_reserved(root, names):
+# The fourth column of catalog/reserved.tsv: who lets the path go.
+BY_PERSON, BY_KIND = "person", "kind"
+
+
+def load_reserved(root, names, with_mode=False):
     """[(pattern, reason)] that catalog/reserved.tsv of the work folder
-    reserves for a repo known by any of `names` (case ignored). Without the
-    file, none. Fails closed (ItmError): a file that cannot be read, or a
-    malformed row of that repo or of one that cannot be told."""
+    reserves for a repo known by any of `names` (case ignored); with_mode,
+    [(pattern, reason, mode)], mode person or kind. Without the file, none.
+    Fails closed (ItmError): a file that cannot be read, or a malformed row
+    of that repo or of one that cannot be told."""
     text = _catalog_text(root, RESERVED_CATALOG)
     if text is None:
         return []
@@ -245,9 +273,11 @@ def load_reserved(root, names):
         if named and repo.lower() not in wanted:
             continue
         where = "%s:%d" % (RESERVED_CATALOG, line_number)
-        if not named or len(cols) != 3 or not all(cols):
+        if not named or len(cols) not in (3, 4) or not all(cols) or \
+                (len(cols) == 4 and cols[3] not in (BY_PERSON, BY_KIND)):
             raise ItmError("%s: three columns separated by TAB are required: repo (its name), path pattern "
-                           "and reason" % where)
+                           "and reason; and a fourth, optional: person or kind" % where)
+        mode = cols[3] if len(cols) == 4 else BY_PERSON
         glob = cols[1]
         # ? is refused: GitHub reads it as "the previous character, optional"
         # and path_pattern as one character. Quotes would be matched as part
@@ -257,11 +287,11 @@ def load_reserved(root, names):
             raise ItmError("%s: %r is not a path pattern: from the root of the repo, with * and **, without "
                            "quotes or a leading or trailing /" % (where, glob))
         reason = "a path reserved in %s (%s)" % (RESERVED_CATALOG, cols[2])
-        found.append((pattern, reason))
+        found.append((pattern, reason, mode))
         if glob.endswith("/**"):
             # The folder itself too: a submodule is listed by its folder.
-            found.append((path_pattern(glob[:-3]), reason))
-    return found
+            found.append((path_pattern(glob[:-3]), reason, mode))
+    return found if with_mode else [(pattern, reason) for pattern, reason, _ in found]
 
 
 def _reason(path, extra):
@@ -507,7 +537,8 @@ def check_mutations(root, names, sha, mutated, docs, copy=None):
             % (MUTATIONS_CATALOG, reason, found, sha[:12], copy or "<the copy of the branch>")], []
 
 
-def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sleep, mutated=None, copy=None):
+def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sleep, mutated=None, copy=None,
+          classifier=None, verdict=None):
     """(pr, problems, notes). Empty problems: it can be merged. notes:
     [(mark, text)], what passed (OK) or was not required (--), and why. root:
     the work folder, whose catalog reserves paths and requires mutations;
@@ -549,14 +580,20 @@ def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sl
     # gives it now (it may have been renamed) and the one of its folder.
     names = (repo, (repo_data.get("full_name") or "").rpartition("/")[2], clone)
     try:
-        extra = load_reserved(root, names)
+        listed = load_reserved(root, names, with_mode=True)
     except ItmError as error:
-        extra = []
+        listed = []
         problems.append(str(error))
+    extra = [(pattern, reason) for pattern, reason, mode in listed if mode == BY_PERSON]
+    by_kind = [(pattern, reason) for pattern, reason, mode in listed if mode == BY_KIND]
     if clone == WORK_FOLDER:
         extra = WORK_FOLDER_RESERVED + extra
     for path, reason in reserved_paths(files, extra):
         problems.append("it touches %s: %s. The person merges that pull request" % (reason, path))
+    # A path marked kind that the built-in list or a person row also covers
+    # is the person's.
+    held = {path for path, _ in reserved_paths(files, extra)}
+    kind_paths = [(path, reason) for path, reason in reserved_paths(files, by_kind) if path not in held]
     notes = []
     docs = only_documentation(gh, base, sha, files, pr.get("changed_files"))
     if docs:
@@ -577,7 +614,46 @@ def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sl
     if pr.get("mergeable") is not True:
         problems.append("GitHub does not give it as mergeable (%s)" % (
             "it is still computing it" if pr.get("mergeable") is None else "it has conflicts"))
+    reserved_problems = [p for p in problems if p.endswith("The person merges that pull request")]
+    if len(problems) > len(reserved_problems):
+        notes.append(("--", "the classifier was not asked: other controls did not pass"))
+        for path, reason in kind_paths:
+            problems.append("it touches %s: %s. The person merges that pull request" % (reason, path))
+        return pr, problems, notes
+    decision = (classifier or classify_head)(root, "%s/%s" % (owner, repo), num, pr, files)
+    try:
+        approved = (decision.digest, decision.model) in classify.approvals(root)
+    except ItmError as error:
+        approved = False
+        notes.append(("--", str(error)))
+    if verdict is not None:
+        verdict.update(decision=decision, shadow=not approved)
+    if not approved:
+        notes.append(("--", "classifier in shadow (%s does not approve the instructions %s with %s): it would "
+                      "decide %s" % (classify.APPROVALS, decision.digest, decision.model, decision.text())))
+        for path, reason in kind_paths:
+            problems.append("it touches %s: %s. The person merges that pull request" % (reason, path))
+    elif not decision.session:
+        problems.append("the classifier gives it to the person: %s" % decision.text())
+    else:
+        notes.append(("OK", "the classifier gives it to the session: %s" % decision.text()))
+        for path, reason in kind_paths:
+            notes.append(("OK", "it touches %s: %s, and the classifier lets it go" % (reason, path)))
     return pr, problems, notes
+
+
+def classify_head(root, full_name, num, pr, files):
+    """The decision of the classifier for the head of the pull request, with
+    the agent of the work folder and the model of its catalog."""
+    from ..agents import load_models
+    from ..autopilot.rounds import agent_of
+    try:
+        agent = agent_of(config.load(root))
+        agent.use_catalog(load_models(root))
+    except ItmError as error:
+        return classify.Decision(classify.PERSON, digest=classify.digest(), error="no agent to classify (%s)" % error)
+    return classify.classify(root, agent, full_name, int(num), pr["head"]["sha"], pr.get("title"), pr.get("body"),
+                             files)
 
 
 def merge_method(repo_data):
@@ -589,11 +665,12 @@ def merge_method(repo_data):
 
 
 def merge(gh, owner, repo, num, pushed, root, clone=None, dry_run=False, pause=3, sleep=time.sleep, out=info,
-          mutated=None, copy=None):
+          mutated=None, copy=None, classifier=None):
     """Run the controls and, unless dry_run, merge. Returns the final pull
     request (None in a dry run)."""
+    verdict = {}
     pr, problems, notes = check(gh, owner, repo, num, pushed, root, clone=clone, pause=pause, sleep=sleep,
-                                mutated=mutated, copy=copy)
+                                mutated=mutated, copy=copy, classifier=classifier, verdict=verdict)
     out("# Merge of the pull request %s of %s/%s: %s" % (num, owner, repo, pr.get("title")))
     out("head: %s (%s) -> %s" % (pr["head"]["sha"], pr["head"]["ref"], pr["base"]["ref"]))
     for mark, note in notes:
@@ -626,11 +703,11 @@ def merge(gh, owner, repo, num, pushed, root, clone=None, dry_run=False, pause=3
     out("pull request #%s merged into %s (%s, %s): %s" % (num, pr["base"]["ref"], method,
                                                          (final.get("merge_commit_sha") or "")[:12],
                                                          final.get("html_url")))
-    log_merge(gh, base, "%s/%s" % (owner, repo), int(num), pr, final, root)
+    log_merge(gh, base, "%s/%s" % (owner, repo), int(num), pr, final, root, verdict)
     return final
 
 
-def log_merge(gh, base, full_name, num, pr, final, root):
+def log_merge(gh, base, full_name, num, pr, final, root, verdict=None):
     """One row in the log of merges (merges.py), to measure later whether
     the merge got it right. The merge is done: a failure here warns and
     nothing else."""
@@ -646,9 +723,17 @@ def log_merge(gh, base, full_name, num, pr, final, root):
             "merged": final.get("merged_at"), "hours": merges.hours_between(pr.get("created_at"),
                                                                            final.get("merged_at")),
             "ci_rounds": rounds, "version": merges.version(root), "autopilot": session.current() or None,
-            "by": merges.BY_ITM})
+            "by": merges.BY_ITM, "classified": _classified(verdict)})
     except OSError as error:
         warn("the merge was not recorded in the log of merges: %s" % error)
+
+
+def _classified(verdict):
+    """The decision of the classifier for the row of the log, or None."""
+    decision = (verdict or {}).get("decision")
+    if decision is None:
+        return None
+    return dict(decision.as_row(), shadow=bool(verdict.get("shadow")))
 
 
 def require_merge_mode(root):

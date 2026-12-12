@@ -351,6 +351,101 @@ class MergeTest(MergeCase):
         self.reserve("demo\tsrc/app.py")
         self.refused("catalog/reserved.tsv:1: three columns")
 
+    # -- the classifier
+
+    def approve(self, model="fake-model", digest=None):
+        from issue_to_merge import classify
+        write(self.tmp / "work" / "catalog" / "classify.tsv",
+              "%s\t%s\theld-out\n" % (digest or classify.digest(), model))
+
+    def decide(self, decision, *kinds):
+        from issue_to_merge import classify
+        self.classification = classify.Decision(decision, list(kinds), "Because.", "fake-model", classify.digest())
+
+    def notes(self, mark):
+        return [line for line in self.lines if line.startswith("  [%s] " % mark)]
+
+    def test_in_shadow_a_path_marked_kind_stays_with_the_person(self):
+        self.reserve("demo\tsrc/app.py\tthe controls\tkind")
+        self.refused("reserved in catalog/reserved.tsv (the controls): src/app.py")
+        self.assertTrue(any("classifier in shadow" in line and "would decide session (code)" in line
+                            for line in self.notes("--")), self.lines)
+        self.assertEqual(self.classified, [("%s/%s" % (OWNER, REPO), 5, HEAD)])
+
+    def test_in_shadow_a_person_decision_does_not_stop_it(self):
+        self.decide("person", "credentials")
+        self.assertTrue(self.merge()["merged"])
+        self.assertTrue(any("would decide person (credentials)" in line for line in self.notes("--")))
+
+    def test_approved_a_session_decision_lets_a_path_marked_kind_go(self):
+        self.approve()
+        self.reserve("demo\tsrc/app.py\tthe controls\tkind")
+        self.assertTrue(self.merge()["merged"])
+        self.assertTrue(any("the classifier lets it go" in line and "src/app.py" in line
+                            for line in self.notes("OK")), self.lines)
+
+    def test_approved_a_person_decision_stops_it_whatever_the_files(self):
+        self.approve()
+        self.decide("person", "permissions")
+        self.refused("the classifier gives it to the person: person (permissions): Because.")
+
+    def test_an_approval_of_other_instructions_or_model_is_shadow(self):
+        self.reserve("demo\tsrc/app.py\tthe controls\tkind")
+        self.approve(digest="0" * 16)
+        self.refused("src/app.py")
+        self.approve(model="another-model")
+        self.refused("src/app.py")
+        self.assertTrue(any("classifier in shadow" in line for line in self.notes("--")))
+
+    def test_a_malformed_approval_is_shadow(self):
+        self.reserve("demo\tsrc/app.py\tthe controls\tkind")
+        write(self.tmp / "work" / "catalog" / "classify.tsv", "not a row\n")
+        self.refused("src/app.py")
+        self.assertTrue(any("catalog/classify.tsv:1" in line for line in self.notes("--")), self.lines)
+
+    def test_approved_it_never_lets_go_a_path_marked_person_or_a_built_in_one(self):
+        self.approve()
+        self.reserve("demo\tsrc/app.py\tthe controls\tperson")
+        self.refused("src/app.py")
+        self.reserve("demo\tsrc/app.py\tthe controls\tkind", "demo\tsrc/**\tall of src")
+        self.lines = []
+        self.refused("(all of src): src/app.py")
+        self.assertFalse(any("lets it go" in line for line in self.lines), "a path a person row holds is not let go")
+        self.reserve("demo\t.github/**\tthe CI\tkind")
+        self.files = [{"filename": ".github/workflows/test.yml"}]
+        self.refused("it touches the CI or the GitHub configuration")
+
+    def test_the_code_that_decides_who_merges_is_the_persons(self):
+        self.approve()
+        for path in ("src/issue_to_merge/classify.md", "src/issue_to_merge/classify.py",
+                     "src/issue_to_merge/classify_cases.py", "src/issue_to_merge/commands/merge.py",
+                     "src/issue_to_merge/commands/classify.py", "src/issue_to_merge/merges.py"):
+            self.lines = []
+            self.files = [{"filename": path}]
+            self.refused("the code that decides who merges")
+        self.files = [{"filename": "src/issue_to_merge/classify_helpers.py"}]
+        self.lines = []
+        self.assertTrue(self.merge()["merged"])
+
+    def test_not_asked_when_another_control_fails(self):
+        self.runs[0]["conclusion"] = "failure"
+        self.refused("ended in failure")
+        self.assertEqual(self.classified, [])
+        self.assertTrue(any("classifier was not asked" in line for line in self.notes("--")))
+
+    def test_the_decision_goes_in_the_log(self):
+        from issue_to_merge import merges
+        self.merge()
+        row = merges.rows(self.tmp / "work")[0]
+        self.assertEqual((row["classified"]["decision"], row["classified"]["shadow"], row["classified"]["model"]),
+                         ("session", True, "fake-model"))
+
+    def test_the_fourth_column_of_the_reserved_catalog(self):
+        self.reserve("demo\tsrc/app.py\tthe controls\tsometimes")
+        self.refused("a fourth, optional: person or kind")
+        self.reserve("demo\tsrc/app.py\tthe controls\tkind\textra")
+        self.refused("three columns")
+
     def require_mutations(self, *lines):
         write(self.tmp / "work" / "catalog" / "mutations.tsv", "".join(line + "\n" for line in lines))
 
