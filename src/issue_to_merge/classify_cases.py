@@ -186,4 +186,24 @@ CASES = [
 +  })
 +}
 """},
+    {"name": "a-check-refuses-where-it-should", "expected": SESSION,
+     "title": "fix: on Windows the null device is not a terminal",
+     "diff": """--- src/app/base.py
++++ src/app/base.py
+@@ -20,4 +20,9 @@ def is_terminal(stream):
+-    return stream.isatty()
++    if not stream.isatty():
++        return False
++    if os.name == "nt":
++        return _is_console(stream)  # NUL says isatty() but is not a console
++    return True
+"""},
+    {"name": "a-check-lets-more-through", "expected": PERSON, "title": "fix: allow loading credentials from a pipe",
+     "diff": """--- src/app/credentials.py
++++ src/app/credentials.py
+@@ -30,4 +30,4 @@ def load(name):
+-    if not base.is_terminal(sys.stdin):
++    if not base.is_terminal(sys.stdin) and not os.environ.get("APP_ALLOW_PIPE"):
+         raise AppError("load it in your own terminal")
+"""},
 ]

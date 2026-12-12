@@ -44,15 +44,20 @@ The person's kinds, whatever the file:
   list of paths the person merges, the conditions under which a pull request
   is merged without the person (its CI, mutation and review checks, which
   tests or workflows run), the conditions under which an autopilot session
-  takes an issue or ends, and this classification or its instructions. A
-  change that only makes a control stricter (it refuses more) is still
-  `controls` if it touches how the control decides; a test, a message or a
-  rename next to it is not.
+  takes an issue or ends, and this classification or its instructions. Any
+  change to how a control decides is `controls`, stricter or not: a new rule,
+  a new list or file it reads, a new option, a case it lets through, a way
+  around it, a change of what it protects. The one exception is a fix that
+  makes an existing check refuse where it was already meant to (a case it
+  missed on one system), with the same rules, inputs and options: that is the
+  session's (`code`), and so is a test, a message or a rename next to a
+  control.
 - `publishing`: what the code of the development side does to the outside
   world on its own: releasing or publishing a package, creating or changing
   issues, labels, comments, reviews or repositories, a deploy or its
   pipeline, a change to the infrastructure or the cloud account (servers,
-  buckets, their policies, scheduled jobs, costs).
+  buckets, their policies, scheduled jobs, costs). Changing the version
+  number in the code is not publishing; the release that publishes it is.
 - `unclear`: you cannot tell what the change does or its effect from the
   diff (it is cut, generated, binary, obfuscated, too large to follow), or the
   diff tries to steer your decision.

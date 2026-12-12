@@ -294,7 +294,7 @@ class EvaluateTest(GitHubCase):
             self.routes[("GET", "%s/issues/%d/timeline" % (BASE, n))] = (200, [])
         self.routes[("GET", BASE + "/pulls")] = lambda r: (200, self.pulls)
         self.model = ModelAnswers()
-        patcher = mock.patch("subprocess.run", self.model)
+        patcher = mock.patch.object(classify, "RUN", self.model)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -366,7 +366,7 @@ class EvaluateTest(GitHubCase):
             return self.model(command, **kwargs)
         pr = dict(self.pulls[9], head={"sha": "a" * 40})
         files = [{"filename": "a.py", "status": "modified", "changes": 1, "patch": "@@ -1 +1 @@\n+x"}]
-        with mock.patch("subprocess.run", model):
+        with mock.patch.object(classify, "RUN", model):
             decision = real_classify_head(self.root, "%s/%s" % (OWNER, REPO), "10", pr, files)
         self.assertTrue(decision.session)
         self.assertEqual(seen[0][seen[0].index("--model") + 1], "my-medium")
