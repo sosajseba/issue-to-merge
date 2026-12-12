@@ -1,22 +1,33 @@
-"""The log of the merges itm merge made, to measure whether merging without
-the person gets it right: one row per merged pull request, with the CI
-rounds it needed, how long it took and the version it ran with. itm
-autopilot summary reads it and, with --quality, looks on GitHub whether each
-pull request was reverted or caused a bug.
+"""The log of the merges, to measure whether merging without the person gets
+it right: one row per merged pull request, with the CI rounds it needed, how
+long it took, the version it ran with and who merged it (by): itm, for what
+itm merge merged, and person, for an own pull request the person merged on
+GitHub. itm ci --wait-merge records the person's merge when it sees it, and
+itm autopilot summary --quality first catches up from GitHub the own pull
+requests merged in the period that have no row; then it looks on GitHub
+whether each pull request was reverted or caused a bug. A row without by is
+from before by existed: itm merge wrote it.
 
 It lives in .itm/merges.jsonl of the work folder: every session of the
 machine (and every worktree, which is inside the work folder) writes to the
 same one.
 """
+import calendar
 import datetime
 import json
+import time
 from pathlib import Path
 
 from . import __version__, config
 from . import gitutil as git
+from .base import ItmError
+from .github import GitHubError
 
 FILE = "merges.jsonl"
 BUG = "bug"
+# Who merged it.
+BY_ITM = "itm"
+BY_PERSON = "person"
 
 
 def log_file(root):
@@ -116,3 +127,76 @@ def median(values):
         return None
     middle = len(values) // 2
     return values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2.0
+
+
+def by(row):
+    """Who merged the pull request of a row: a row without by is itm's."""
+    return BY_PERSON if row.get("by") == BY_PERSON else BY_ITM
+
+
+def _key(repo, number):
+    return (str(repo or "").lower(), number)
+
+
+def logged(root):
+    """The (repo, number) that already have a row, repo in lowercase."""
+    return {_key(row.get("repo"), row.get("pr")) for row in rows(root) if isinstance(row.get("pr"), int)}
+
+
+def epoch(text):
+    """A moment of GitHub as seconds since the epoch (UTC), or None."""
+    moment = github_time(text)
+    return calendar.timegm(moment.timetuple()) if moment else None
+
+
+def record_person(gh, root, full_name, pr, rounds=None, known=None):
+    """The row of an own pull request that the person merged on GitHub, if it
+    has none yet (itm merge already wrote it, or an earlier catch-up did).
+    pr: the pull request as GitHub gives it, merged. Returns True if it
+    recorded it. The CI rounds are counted on GitHub unless given; if they
+    cannot be counted, the row goes without them."""
+    number = pr.get("number")
+    if not isinstance(number, int) or not pr.get("merged_at"):
+        return False
+    known = logged(root) if known is None else known
+    if _key(full_name, number) in known:
+        return False
+    branch = (pr.get("head") or {}).get("ref")
+    if rounds is None and branch:
+        try:
+            rounds = ci_rounds(gh, "repos/%s" % full_name, branch)
+        except (GitHubError, ItmError):  # a count that fails leaves the row without it
+            rounds = None
+    record(root, {
+        "at": epoch(pr.get("merged_at")) or round(time.time(), 3), "repo": full_name, "pr": number,
+        "title": pr.get("title"), "branch": branch, "sha": pr.get("merge_commit_sha"),
+        "opened": pr.get("created_at"), "merged": pr.get("merged_at"),
+        "hours": hours_between(pr.get("created_at"), pr.get("merged_at")), "ci_rounds": rounds,
+        "version": version(root), "autopilot": None, "by": BY_PERSON,
+        "merged_by": (pr.get("merged_by") or {}).get("login")})
+    known.add(_key(full_name, number))
+    return True
+
+
+def catch_up(gh, root, repos, since, me):
+    """Record the own pull requests (opened by `me`) of `repos` (owner/name)
+    merged since `since` (seconds) that have no row: the person merged them on
+    GitHub. Returns how many it recorded. Reads GitHub (the search and each
+    pull request); a repo it cannot read raises GitHubError for the caller to
+    say."""
+    day = time.strftime("%Y-%m-%d", time.gmtime(since))
+    known, added = logged(root), 0
+    for full_name in repos:
+        found = gh.paginate("search/issues", params={
+            "q": "repo:%s is:pr is:merged author:%s merged:>=%s" % (full_name, me, day)}, key="items")
+        for item in found:
+            number = item.get("number") if isinstance(item, dict) else None
+            if not isinstance(number, int) or _key(full_name, number) in known:
+                continue
+            pr = gh.get("repos/%s/pulls/%d" % (full_name, number)) or {}
+            when = epoch(pr.get("merged_at"))
+            if when is None or when < since:
+                continue
+            if record_person(gh, root, full_name, pr, known=known):
+                added += 1
+    return added

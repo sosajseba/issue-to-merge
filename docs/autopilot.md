@@ -333,13 +333,20 @@ Two passes never overlap: a pass takes the lock of the autopilot or ends.
 ### Whether the merges got it right
 
 To decide with data what `itm merge` may merge on its own, `itm autopilot
-summary` ends with the quality of what the autopilot merged alone and of
-everything `itm merge` merged:
+summary` ends with the quality of what the autopilot merged alone, of
+everything `itm merge` merged and, apart, of what the person merged on GitHub,
+to compare against:
 
 - `itm merge` records every merge in `.itm/merges.jsonl`: the CI rounds (the
   distinct heads of the branch that ran the pull request CI), the hours from
-  the pull request opened to the merge, the version it ran with and the
-  autopilot session, if any.
+  the pull request opened to the merge, the version it ran with, the
+  autopilot session, if any, and who merged it (`by`: `itm`).
+- An own pull request the person merged on GitHub goes in too, as `by:
+  person`: `itm ci <repo> <n> --wait-merge` records it when it sees the merge,
+  and `itm autopilot summary --quality` first catches up the own pull requests
+  merged in the period that have no row (in the repos of the log, of
+  `catalog/repos.tsv`, of `catalog/autopilot.tsv` and the work folder's own).
+  A row without `by` is from before: `itm merge` wrote it.
 - Each session keeps the version it ran with and, merged, the hours from the
   issue to the merge, in its history row.
 - The version is the package version and, when the work folder is a git

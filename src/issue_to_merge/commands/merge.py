@@ -86,10 +86,11 @@ case another merge moved it meanwhile. Afterwards it checks that it was
 merged and records it in the log of merges (.itm/merges.jsonl of the work
 folder): the CI rounds (the distinct heads of the branch that ran the pull
 request CI), the hours from the pull request opened to the merge, the version
-it ran with (the package and the commit of the work folder) and the autopilot
-session, if any; itm autopilot summary reads it to measure whether merging
-without the person gets it right. If recording fails it warns: the merge is
-done. GitHub deletes the branch, and the local cleanup is itm update-repos'.
+it ran with (the package and the commit of the work folder), the autopilot
+session, if any, and that itm merged it (by: itm); itm autopilot summary reads
+it to measure whether merging without the person gets it right. If recording
+fails it warns: the merge is done. GitHub deletes the branch, and the local
+cleanup is itm update-repos'.
 
 In an autopilot session (ITM_AUTOPILOT_SESSION), it merges only when its repo
 is in mode merge in catalog/autopilot.tsv: in mode pr the session stops with
@@ -644,7 +645,8 @@ def log_merge(gh, base, full_name, num, pr, final, root):
             "branch": pr["head"]["ref"], "sha": final.get("merge_commit_sha"), "opened": pr.get("created_at"),
             "merged": final.get("merged_at"), "hours": merges.hours_between(pr.get("created_at"),
                                                                            final.get("merged_at")),
-            "ci_rounds": rounds, "version": merges.version(root), "autopilot": session.current() or None})
+            "ci_rounds": rounds, "version": merges.version(root), "autopilot": session.current() or None,
+            "by": merges.BY_ITM})
     except OSError as error:
         warn("the merge was not recorded in the log of merges: %s" % error)
 

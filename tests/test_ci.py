@@ -185,6 +185,17 @@ class WaitMergeTest(unittest.TestCase):
         self.assertEqual(self.wait([pr()], limit=120), "limit")
         self.assertEqual(self.wait([GitHubError(503, "unavailable")]), "no network")
 
+    def test_on_merged_gets_the_merged_pull_request(self):
+        clock, seen = Clock(), []
+        gh = Scripted([pr(), pr(merged=True, merged_at="t")], [[]])
+        ci.wait_merge(gh, OWNER, "demo", "1", sleep=clock.sleep, clock=clock, out=lambda line: None,
+                      on_merged=seen.append)
+        self.assertEqual([item.get("merged_at") for item in seen], ["t"])
+        seen.clear()
+        ci.wait_merge(Scripted([pr(state="closed")], [[]]), OWNER, "demo", "1", sleep=clock.sleep, clock=clock,
+                      out=lambda line: None, on_merged=seen.append)
+        self.assertEqual(seen, [])
+
 
 class CiCommandTest(GitHubCase):
     def setUp(self):
@@ -207,6 +218,25 @@ class CiCommandTest(GitHubCase):
         for id_ in (10, 11, 12):
             self.routes[("POST", BASE + "/actions/runs/%d/rerun-failed-jobs" % id_)] = \
                 lambda r, id_=id_: (self.reruns.append(id_) or 201, None)
+
+    def test_wait_merge_records_an_own_merge_by_the_person(self):
+        from issue_to_merge import merges
+        from .fakegithub import ME
+        self.routes[("GET", "/user")] = lambda r: (200, {"login": ME})
+        self.pr.update(number=1, state="closed", merged=True, merged_at="2026-01-01T12:00:00Z",
+                       created_at="2026-01-01T10:00:00Z", user={"login": "someone-else"})
+        code, out, err = self.itm("ci", "demo", "1", "--wait-merge")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(merges.rows(self.root), [], "another account's pull request is not recorded")
+        self.pr["user"] = {"login": ME}
+        code, out, err = self.itm("ci", "demo", "1", "--wait-merge")
+        self.assertEqual(code, 0, err)
+        self.assertIn("recorded in the log of merges as merged by the person", out)
+        rows = merges.rows(self.root)
+        self.assertEqual([(row["pr"], row["by"], row["hours"]) for row in rows], [(1, "person", 2.0)])
+        code, out, err = self.itm("ci", "demo", "1", "--wait-merge")
+        self.assertEqual(len(merges.rows(self.root)), 1, "recorded once")
+        self.assertNoWrites()
 
     def test_shows_runs_failed_steps_and_the_quoted_log(self):
         code, out, err = self.itm("ci", "demo", "1", "--log")
