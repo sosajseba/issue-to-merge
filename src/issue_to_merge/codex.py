@@ -191,12 +191,28 @@ def project_layers(root):
 # The beginning of each file a patch of apply_patch touches.
 # Codex trims each line of a patch: a header indented, or with spaces after
 # its colon, still counts.
-PATCH_FILE = re.compile(r"^[ \t]*\*\*\*[ \t]*(?:Add File|Update File|Delete File|Move to):[ \t]*(.+?)[ \t]*$",
-                        re.MULTILINE)
+# A file header of a patch, on a line already stripped of every space.
+PATCH_FILE = re.compile(r"\*\*\*\s*(?:Add File|Update File|Delete File|Move to):\s*(.+)\Z")
+# What looks like one, however it is spaced or written: Codex trims any
+# space around its headers, so a line like this that is not read as a header
+# could still name a file.
+PATCH_LIKE = re.compile(r"\*\s*\*\s*\*.*\b(?:add|update|delete|move)\b", re.IGNORECASE)
 
 
 def patch_files(text):
-    return [name for name in PATCH_FILE.findall(text or "")]
+    """The files a patch names, or [] if a line looks like a header and was
+    not read as one: then nothing can be told and the edit is denied."""
+    files = []
+    # Only \n ends a line, as for Codex: splitlines() would cut at other
+    # separators Codex keeps inside a name.
+    for line in (text or "").split("\n"):
+        stripped = line.strip()
+        found = PATCH_FILE.match(stripped)
+        if found:
+            files.append(found.group(1).strip())
+        elif PATCH_LIKE.match(stripped):
+            return []
+    return files
 
 
 # The shell tools of Codex: a request of one of them is always a Bash request,
@@ -443,12 +459,21 @@ class Codex(agents.Adapter):
         """The id Codex gave the session with the tag of session_id, or None."""
         if session_id in self._ids:
             return self._ids[session_id][0]
+        found = None
         for path in rollouts(self.home_folder()):
             ids = self.meta(path)
-            if ids is not None and tagged(path, session_id):
-                self._ids[session_id] = (ids[0], path.name)
-                return ids[0]
-        return None
+            if found is None:
+                if ids is not None and tagged(path, session_id):
+                    found, first = ids[0], path.name
+            elif ids is not None and found in ids:
+                # A resume may copy the first task into a rollout of its own:
+                # the session starts at the oldest rollout with its id, read
+                # once (its first line only) and then the bound of files().
+                first = path.name
+        if found is None:
+            return None
+        self._ids[session_id] = (found, first)
+        return found
 
     def files(self, session_id):
         """The rollouts of the session: its own and its subagents'; a resumed

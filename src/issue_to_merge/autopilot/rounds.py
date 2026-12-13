@@ -460,6 +460,7 @@ class Pass:
     def __init__(self, root, gh, current, adapter, dry_run=False, launcher=None):
         self.root, self.gh, self.current, self.adapter = Path(root), gh, current, adapter
         self.dry_run, self.launcher = dry_run, launcher
+        self._ready = self._budget = None  # each read once per pass
         self.launched, self.closed, self.resumed, self.running = [], [], [], {}
         # Closed as needs-person with their window open for the person; and
         # the ones whose release failed, which still hold their issue.
@@ -757,6 +758,31 @@ class Pass:
                 # without needs-person, and a launch would take its record.
                 self.releasing[name] = record
 
+    def launch_ready(self):
+        """Why no session can be launched or resumed with this launcher, or
+        None: asked before taking an issue and before a resume, so neither
+        spends what a refused launch would (the issue, the one resume)."""
+        if self._ready is None:
+            reason = ""
+            if not self.dry_run:
+                try:
+                    self.launcher = self.launcher or launchers.choose(self.root)
+                except ItmError as error:
+                    reason = str(error)
+            # The agent's own refusal (Codex: a .codex/ layer, the headless launcher).
+            self._ready = reason or self.adapter.not_launchable(self.root, self.launcher) or ""
+        return self._ready or None
+
+    def budget_reason(self):
+        """The agent's budget closed, or None; read once per pass, and only
+        when something would be launched or resumed (reading it may cost)."""
+        if self.dry_run:
+            return None
+        if self._budget is None:
+            budget = self.adapter.budget(state_dir(self.root))
+            self._budget = budget[1] if budget is not None and not budget[0] else ""
+        return self._budget or None
+
     def resume(self, record, reason, fast):
         repo = self.repo_of(record)
         if self.dry_run:
@@ -804,10 +830,12 @@ class Pass:
                     elif self.dry_run:
                         self.resume(record, decision[1], decision[2])
                         self.running[name] = record
-                    elif unreadable_denials:
+                    elif unreadable_denials or self.launch_ready() or self.budget_reason():
                         # Its one resume is not spent: the next pass resumes
-                        # it, once the file is fixed (the pass says why).
-                        warn("%s is not resumed: %s" % (name, unreadable_denials))
+                        # it, once the file, the launcher or the budget allow
+                        # it (the pass says why).
+                        warn("%s is not resumed: %s" % (name, unreadable_denials or self.launch_ready()
+                                                       or self.budget_reason()))
                         self.running[name] = record
                     else:
                         try:
@@ -967,19 +995,10 @@ class Pass:
         if reason:
             info("nothing is launched: %s" % reason)
             return reason
-        if not self.dry_run:
-            try:
-                self.launcher = self.launcher or launchers.choose(self.root)
-            except ItmError as error:
-                info("nothing is launched: %s" % error)
-                return str(error)
-        # Before taking any issue: a launch the agent refuses would leave the
-        # issue taken and in needs-person, and the next one the same.
-        reason = self.adapter.not_launchable(self.root, self.launcher)
+        reason = self.launch_ready()
         if reason:
             info("nothing is launched: %s" % reason)
             return reason
-        budget_read = False
         for repo in self.current.repos:
             free = self.current.sessions - len(self.running)
             if free <= 0:
@@ -1001,12 +1020,11 @@ class Pass:
             except ItmError as error:
                 warn("%s could not be reviewed: %s" % (repo.full_name, error))
                 continue
-            if found and not budget_read and not self.dry_run:
-                budget = self.adapter.budget(state_dir(self.root))
-                budget_read = True
-                if budget is not None and not budget[0]:
-                    info("nothing is launched: %s" % budget[1])
-                    return budget[1]
+            if found:
+                reason = self.budget_reason()
+                if reason:
+                    info("nothing is launched: %s" % reason)
+                    return reason
             for candidate in found:
                 try:
                     self.launch(repo, candidate)

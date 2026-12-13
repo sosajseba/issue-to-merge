@@ -95,6 +95,21 @@ class HookTest(Folder):
                         "+y")
         self.assertDeniedBy("work-folder", request)
 
+    def test_a_header_spaced_with_any_unicode_space_still_names_its_file(self):
+        for space in ("\u00a0", "\u2003", "\u3000", "\t\u00a0 "):
+            request = patch(self.worktree, "*** Add File: src/new.py", "+x",
+                            space + "***" + space + "Add File:" + space + "../../../AGENTS.md" + space, "+y")
+            self.assertDeniedBy("work-folder", request)
+
+    def test_a_line_that_looks_like_a_header_denies_the_patch(self):
+        # Not read as a header, it could still be one for Codex: nothing can be told.
+        for line in ("*** add file: ../../../AGENTS.md", "* * * Update File: ../x", "***\u200bDelete File: ../x",
+                     "*** Move  to: ../x"):
+            request = patch(self.worktree, "*** Add File: src/new.py", "+x", line, "+y")
+            self.assertDeniedBy("unreadable", request)
+        # A line of the content is not a header.
+        self.assertFalse(self.denied(patch(self.worktree, "*** Add File: src/new.py", "+*** add file: notes", "+y")))
+
     def test_connectors(self):
         self.assertDeniedBy("connectors", {"hook_event_name": "PreToolUse", "tool_name": "mcp__mail__send",
                                            "tool_input": {"to": "x"}, "cwd": str(self.root)})
@@ -403,6 +418,16 @@ class RolloutTest(Folder):
         self.assertEqual(self.adapter.codex_id(SID), CODEX_ID)
         self.assertIsNone(codex.Codex(home=self.home).codex_id("2d8e5b7a-4f3c-4e0a-9b2d-5c7f8a9b0c1d"))
         self.assertEqual(sorted(p.name for p in self.adapter.files(SID)), sorted([self.own.name, self.sub.name]))
+
+    def test_a_resume_that_copies_the_first_task_keeps_the_rollouts_before_it(self):
+        resumed = rollout(self.home, "rollout-2026-12-13T12-00-00-%s.jsonl" % CODEX_ID, CODEX_ID, [
+            user("Resolve it\n\n[itm session %s]" % SID), user("Go on"), usage("r4", "gpt-6.2-sol", 300, 0, 5)])
+        adapter = codex.Codex(home=self.home)
+        self.assertEqual(adapter.codex_id(SID), CODEX_ID)
+        self.assertEqual(sorted(p.name for p in adapter.files(SID)),
+                         sorted([self.own.name, self.sub.name, resumed.name]))
+        # The first session's tokens are still counted, with the resume's.
+        self.assertEqual(adapter.cost(SID)["tokens"], 900 + 2100 + 130 + 500 + 30 + 300 + 5)
 
     def test_a_rollout_older_than_the_session_is_never_opened(self):
         self.adapter.codex_id(SID)
