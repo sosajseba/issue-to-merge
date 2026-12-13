@@ -48,7 +48,6 @@ repo que no pusiste en `catalog/autopilot.tsv`.
    | `ITM_AUTOPILOT_HOURS` | 2 | Horas que puede correr una sesión antes de cortarla |
    | `ITM_AUTOPILOT_WARN` | 20 | Minutos antes del corte en los que se le avisa a la sesión, una vez ([su tiempo](#frenarlo-y-mirarlo)) |
    | `ITM_AUTOPILOT_QUIET` | 20 | Minutos que puede quedar quieta una sesión cuyo turno terminó sin `finish` |
-   | `ITM_AUTOPILOT_DAILY` | 10 | Issues lanzados por día, como mucho |
    | `ITM_AUTOPILOT_STALE` | 24 | Horas sin actividad tras las que una pasada avisa de un issue en curso en otro lado |
    | `ITM_AUTOPILOT_LAUNCHER` | `tmux` si está instalado | `tmux`, `headless` o `command` ([lanzadores](#lanzadores)) |
    | `ITM_AUTOPILOT_AGENT` | `claude` | El agente ([adaptadores](#adaptadores)) |
@@ -337,8 +336,7 @@ Dos pasadas nunca se superponen: una toma el candado del autopiloto o termina.
   corren, con Ctrl+C primero para que `itm mutate` restaure su archivo. La pasada
   siguiente deja las cortadas como `needs-person`.
 - Se pausa solo cuando dos sesiones seguidas mueren en menos de dos minutos
-  (algo está roto: el agente, su login), y no lanza con el tope diario
-  alcanzado, con la carpeta de trabajo fuera de su rama por defecto, sucia o
+  (algo está roto: el agente, su login), y no lanza con la carpeta de trabajo fuera de su rama por defecto, sucia o
   con commits sin pushear, con el presupuesto del agente agotado, o con la
   plantilla de lista del lanzador por comandos fallando (y entonces tampoco
   retoma). Una sesión que pasa `ITM_AUTOPILOT_HOURS` se corta y su issue queda
@@ -465,7 +463,7 @@ y en total para el período. Una sesión cuyo transcript no se pudo leer no los
 tiene, y una retomada se lee solo cuando se cierra.
 
 El estado está en `.itm/autopilot/`: `sessions/<repo>-<n>/`, `history.jsonl`,
-`launches.jsonl`, `pause` y `last-pass.json`, entre otros archivos propios.
+`pause` y `last-pass.json`, entre otros archivos propios.
 No se versiona.
 
 Un issue que frenó como `needs-person` se vuelve a tomar cuando borrás su

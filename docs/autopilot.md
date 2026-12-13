@@ -48,7 +48,6 @@ a repo you did not put in `catalog/autopilot.tsv`.
    | `ITM_AUTOPILOT_HOURS` | 2 | Hours a session may run before it is cut |
    | `ITM_AUTOPILOT_WARN` | 20 | Minutes before the cut at which the session is warned, once ([its time limit](#stopping-it-and-watching-it)) |
    | `ITM_AUTOPILOT_QUIET` | 20 | Minutes a session may stay quiet after its turn ended without `finish` |
-   | `ITM_AUTOPILOT_DAILY` | 10 | Issues launched per day, at most |
    | `ITM_AUTOPILOT_STALE` | 24 | Hours without activity after which a pass reports an issue in progress elsewhere |
    | `ITM_AUTOPILOT_LAUNCHER` | `tmux` if installed | `tmux`, `headless` or `command` ([launchers](#launchers)) |
    | `ITM_AUTOPILOT_AGENT` | `claude` | The agent ([adapters](#adapters)) |
@@ -335,7 +334,7 @@ Two passes never overlap: a pass takes the lock of the autopilot or ends.
   leaves the cut ones as `needs-person`.
 - It pauses by itself when two sessions in a row die in under two minutes
   (something is broken: the agent, its login), and it does not launch with the
-  daily cap reached, with the work folder off its default branch, not clean
+  work folder off its default branch, not clean
   or with commits that are not pushed, with the budget of the agent
   reached, or with the ready template of the command launcher failing (nor
   does it resume then). A session that passes `ITM_AUTOPILOT_HOURS` is cut and its
@@ -465,7 +464,7 @@ attempt) and in total for the period. A session whose transcript could not
 be read has none, and a resumed one is read only when it is closed.
 
 The state is in `.itm/autopilot/`: `sessions/<repo>-<n>/`, `history.jsonl`,
-`launches.jsonl`, `pause` and `last-pass.json`, among other files of its own.
+`pause` and `last-pass.json`, among other files of its own.
 It is never versioned.
 
 An issue that stopped as `needs-person` is taken again when you remove its

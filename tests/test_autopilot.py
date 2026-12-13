@@ -3,6 +3,7 @@ ITM_AUTOPILOT_*), the approval verified on GitHub, `## Depends on` and `##
 Zone` failing closed, `status` read-only, `task` without the comments of
 non-approvers and `setup` writing only after a confirmation. Against the
 fake GitHub of the tests."""
+import contextlib
 import io
 import os
 import subprocess
@@ -173,7 +174,8 @@ class SettingsTest(AutopilotCase):
         self.assertEqual(repo.approvers, ["octo-dev", "other-one"])
         self.assertEqual([repo.label(r) for r in autopilot_settings.LABEL_ROLES],
                          ["manual", "on-hold", "in-progress", "needs-person", "revert"])
-        self.assertEqual((current.sessions, current.hours, current.quiet, current.daily), (2, 2, 20, 10))
+        self.assertEqual((current.sessions, current.hours, current.quiet), (2, 2, 20))
+        self.assertFalse(hasattr(current, "daily"))
 
     def test_options(self):
         repo = self.load("other-org/tool\tocto-dev\tmerge\t3\tdepends-on=Depende de|Needs\t"
@@ -187,12 +189,32 @@ class SettingsTest(AutopilotCase):
 
     def test_global_settings(self):
         write(self.root / "itm.env", "ITM_AUTOPILOT_SESSIONS=4\nITM_AUTOPILOT_HOURS=1.5\n"
-                                     "ITM_AUTOPILOT_QUIET=30\nITM_AUTOPILOT_DAILY=3\n")
+                                     "ITM_AUTOPILOT_QUIET=30\n")
         current = autopilot_settings.load(self.root)
-        self.assertEqual((current.sessions, current.hours, current.quiet, current.daily), (4, 1.5, 30, 3))
+        self.assertEqual((current.sessions, current.hours, current.quiet), (4, 1.5, 30))
+
+    def test_the_removed_daily_cap_only_warns(self):
+        # Whatever it says, even what used to stop it: a warning, never a stop.
+        for value in ("3", "0", "none"):
+            write(self.root / "itm.env", "ITM_AUTOPILOT_DAILY=%s\n" % value)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                current = autopilot_settings.load(self.root, warn_removed_settings=True)
+            self.assertIn("ITM_AUTOPILOT_DAILY no longer exists and is ignored", err.getvalue(), value)
+            self.assertFalse(hasattr(current, "daily"))
+        # Not in the commands a session runs (task, plan, merge): noise it cannot act on.
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            autopilot_settings.load(self.root)
+        self.assertEqual(err.getvalue(), "")
+        write(self.root / "itm.env", "ITM_AUTOPILOT_SESSIONS=2\n")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            autopilot_settings.load(self.root, warn_removed_settings=True)
+        self.assertEqual(err.getvalue(), "")
 
     def test_a_malformed_global_setting_stops_it(self):
-        for line in ("ITM_AUTOPILOT_SESSIONS=two", "ITM_AUTOPILOT_HOURS=-1", "ITM_AUTOPILOT_DAILY=0",
+        for line in ("ITM_AUTOPILOT_SESSIONS=two", "ITM_AUTOPILOT_HOURS=-1",
                      "ITM_AUTOPILOT_QUIET=1e3", "ITM_AUTOPILOT_WARN=0", "ITM_AUTOPILOT_WARN=abc"):
             write(self.root / "itm.env", line + "\n")
             with self.assertRaises(ItmError, msg=line):

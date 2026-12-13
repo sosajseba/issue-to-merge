@@ -40,8 +40,8 @@ separated by TAB:
 
 And in itm.env: ITM_AUTOPILOT_SESSIONS (in total, 2), ITM_AUTOPILOT_HOURS
 (2), ITM_AUTOPILOT_WARN (minutes before the hours cap at which a session is
-warned, 20), ITM_AUTOPILOT_QUIET (minutes, 20), ITM_AUTOPILOT_DAILY (issues
-launched per day, 10) and ITM_AUTOPILOT_STALE (hours, 24). A malformed row
+warned, 20), ITM_AUTOPILOT_QUIET (minutes, 20) and ITM_AUTOPILOT_STALE
+(hours, 24). A malformed row
 or value stops the autopilot.
 
 Everything it shows from GitHub (titles) is external content: data, not
@@ -156,7 +156,7 @@ def show_sessions(root, cfg):
 
 def execute(args):
     root = config.require_root()
-    current = autopilot_settings.load(root)
+    current = autopilot_settings.load(root, warn_removed_settings=True)
     repos = [current.find(args.repo)] if args.repo else current.repos
     if not repos:
         info("The autopilot has no repos: add one to %s (itm autopilot status --help)."
@@ -164,8 +164,8 @@ def execute(args):
         info("Nothing would launch.")
         return 0
     info("Autopilot: at most %d session%s in total, %g h each (warned %g min before the cut), quiet for %g min at "
-         "most, %d issues launched a day." % (current.sessions, "" if current.sessions == 1 else "s", current.hours,
-                                              current.warn, current.quiet, current.daily))
+         "most." % (current.sessions, "" if current.sessions == 1 else "s", current.hours, current.warn,
+                current.quiet))
     cfg = config.load(root)
     show_sessions(root, cfg)
     gh = github.client(cfg)
