@@ -53,12 +53,12 @@ HEAD_LINES = 400
 HEAD_BYTES = 4 * 1024 * 1024
 
 # What a session never has: connectors (apps), plugins, a browser or the
-# computer, and the JavaScript tool that runs code outside the shell tool
-# (its calls would not go through the hook). unified_exec keeps terminals
-# open that take input later: without it, each shell call is one command the
-# hook reads whole.
+# computer. unified_exec keeps terminals open that take input later: without
+# it, each shell call is one command the hook reads whole. Code mode
+# (code_mode_host) stays: in Codex 0.177 every tool call, the shell and
+# apply_patch included, goes through it, and without it a session has no tool.
 DISABLED_FEATURES = ("apps", "plugins", "remote_plugin", "browser_use", "browser_use_external", "in_app_browser",
-                     "computer_use", "code_mode_host", "unified_exec")
+                     "computer_use", "unified_exec")
 
 
 def codex_home(environ=None):

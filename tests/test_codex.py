@@ -231,8 +231,10 @@ class CommandTest(Folder):
         self.assertIn("mcp_servers={}", argv)
         self.assertIn('projects={%s={trust_level="trusted"}}' % json.dumps(str(self.root)), argv)
         disabled = [argv[i + 1] for i, word in enumerate(argv) if word == "--disable"]
-        for feature in ("apps", "plugins", "code_mode_host", "unified_exec"):
+        for feature in ("apps", "plugins", "unified_exec"):
             self.assertIn(feature, disabled)
+        # Every tool call goes through code mode: without it a session has no tool.
+        self.assertNotIn("code_mode_host", disabled)
         hooks = [word for word in argv if word.startswith("hooks.")]
         self.assertEqual(sorted(word.split("=", 1)[0] for word in hooks),
                          ["hooks.PermissionRequest", "hooks.PreToolUse"])
