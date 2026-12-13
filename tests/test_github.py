@@ -4,7 +4,7 @@ pages. No network."""
 import json
 import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from unittest import mock
 
 from issue_to_merge import github
@@ -12,6 +12,7 @@ from issue_to_merge.base import ItmError
 from issue_to_merge.github import GitHub, GitHubError
 
 from .gitfixtures import GitCase, needs_git
+from .helpers import LocalHTTPServer
 
 TOKEN = "dummy-token-for-tests"
 OK = (200, {"Content-Type": "application/json"}, b'{"ok": true}')
@@ -43,7 +44,7 @@ class FakeServer:
             def log_message(self, *args):
                 pass
 
-        self.http = HTTPServer(("127.0.0.1", 0), Handler)
+        self.http = LocalHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.http.server_address[1]
         threading.Thread(target=self.http.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 

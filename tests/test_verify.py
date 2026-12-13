@@ -19,7 +19,7 @@ from issue_to_merge.base import ItmError
 from issue_to_merge.commands import measure, verify
 
 from .gitfixtures import GitCase, needs_git
-from .helpers import run_itm, write
+from .helpers import LocalHTTPServer, run_itm, write
 from .test_instances import EXAMPLE, EXAMPLE_FILES
 
 
@@ -134,6 +134,30 @@ def free_port():
     with contextlib.closing(socket.socket()) as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+class NameLookupTest(unittest.TestCase):
+    """The servers on 127.0.0.1 do not ask for the name of their address:
+    http.server's HTTPServer asks socket.getfqdn, and on macOS runners that
+    lookup took ~35 s each time, in every --up of the example (#170)."""
+
+    def assert_no_lookup(self, make):
+        with mock.patch.object(socket, "getfqdn", side_effect=AssertionError("getfqdn was asked")):
+            server = make()
+        self.addCleanup(server.server_close)
+        self.assertEqual(server.server_name, "127.0.0.1")
+        self.assertEqual(server.server_port, server.server_address[1])
+
+    def test_the_example_server(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("instances_demo_dev", str(EXAMPLE / "dev.py"))
+        dev = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dev)
+        self.assert_no_lookup(lambda: dev.Server(("127.0.0.1", 0), dev.Page))
+
+    def test_the_server_of_the_tests(self):
+        from http.server import BaseHTTPRequestHandler
+        self.assert_no_lookup(lambda: LocalHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler))
 
 
 @needs_git
@@ -264,9 +288,22 @@ class EnvironmentTest(ExampleCase):
         self.assertEqual(self.status(), 0)
 
     def test_the_example_up_fails_if_it_is_already_up(self):
-        self.assertEqual(self.dev("--up"), 0)
-        self.assertNotEqual(self.dev("--up"), 0)
-        self.assertEqual(self.status(), 0)
+        said = []
+
+        def call(verb):
+            proc = instances.run(self.path, self.declaration, 1, verb)
+            said.append("%s -> %d: %s" % (verb, proc.returncode,
+                                          (proc.stdout + proc.stderr).decode("utf-8", "replace").strip()))
+            return proc.returncode
+
+        def story():
+            log = self.home / "instance-1.log"
+            server = log.read_text(encoding="utf-8", errors="replace") if log.exists() else "(no log)"
+            return "\n".join(said) + "\nthe server's log:\n" + server[-2000:]
+
+        self.assertEqual(call("--up"), 0, story())
+        self.assertNotEqual(call("--up"), 0, story())
+        self.assertEqual(call("--status"), 0, story())
 
     def test_a_down_that_fails_exits_with_2(self):
         real = instances.run

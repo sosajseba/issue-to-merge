@@ -18,7 +18,7 @@ from issue_to_merge import proxy
 from issue_to_merge.base import ItmError
 from issue_to_merge.commands import measure
 
-from .helpers import run_itm, write
+from .helpers import LocalHTTPServer, run_itm, write
 
 NAMES = {"site.test": ["8.8.8.8"], "home.test": ["192.168.0.10"], "mixed.test": ["8.8.4.4", "127.0.0.1"],
          "8.8.8.8": ["8.8.8.8"], "127.0.0.1": ["127.0.0.1"], "2130706433": ["127.0.0.1"]}
@@ -120,7 +120,7 @@ def ask(port, raw):
 
 class ProxyTest(unittest.TestCase):
     def setUp(self):
-        self.echo = http.server.HTTPServer(("127.0.0.1", 0), Echo)
+        self.echo = LocalHTTPServer(("127.0.0.1", 0), Echo)
         threading.Thread(target=self.echo.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.addCleanup(self.echo.server_close)
         self.addCleanup(self.echo.shutdown)
@@ -420,7 +420,7 @@ class RealBrowserTest(unittest.TestCase):
 
     def test_nothing_reaches_this_machine(self):
         Trap.hits = []
-        trap = http.server.HTTPServer(("127.0.0.1", 0), Trap)
+        trap = LocalHTTPServer(("127.0.0.1", 0), Trap)
         threading.Thread(target=trap.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.addCleanup(trap.server_close)
         self.addCleanup(trap.shutdown)
@@ -458,7 +458,7 @@ class RealBrowserTest(unittest.TestCase):
                 self.wfile.write(body)
 
         try:
-            site = http.server.HTTPServer(("127.0.0.2", 0), Site)
+            site = LocalHTTPServer(("127.0.0.2", 0), Site)
         except OSError as error:
             self.skipTest("127.0.0.2 cannot be used here (%s)" % error)
         threading.Thread(target=site.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()

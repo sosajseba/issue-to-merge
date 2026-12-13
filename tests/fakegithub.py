@@ -9,7 +9,7 @@ import shutil
 import tempfile
 import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 from issue_to_merge import cli
 from issue_to_merge.github import GitHub
 
-from .helpers import write
+from .helpers import LocalHTTPServer, write
 
 TOKEN = "dummy-token-for-tests"
 OWNER = "octo-org"
@@ -81,7 +81,7 @@ class FakeGitHub:
             def log_message(self, *args):
                 pass
 
-        self.http = HTTPServer(("127.0.0.1", 0), Handler)
+        self.http = LocalHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.http.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     @property
