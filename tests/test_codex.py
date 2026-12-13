@@ -288,24 +288,29 @@ class CommandTest(Folder):
         # The command line takes the path as the agent's shell does (forward slashes on Windows).
         self.assertIn(agents._portable(root.resolve()), hook)
 
-    def test_a_work_folder_with_codex_hooks_of_its_own_is_not_launched(self):
+    def test_a_work_folder_with_a_codex_project_layer_is_not_launched(self):
         adapter = codex.Codex(home=self.home)
         self.assertIsNone(adapter.prepare(self.root))
         # A repo of repos/ is not a project layer of a session started at the root.
         write(self.worktree / ".codex" / "hooks.json", "{}")
-        write(self.root / ".codex" / "config.toml", "model = \"x\"\n")
         self.assertIsNone(adapter.prepare(self.root))
-        write(self.root / ".codex" / "config.toml", "[[hooks.PreToolUse]]\n")
-        with self.assertRaisesRegex(ItmError, "nothing is launched"):
-            adapter.prepare(self.root)
-        os.remove(str(self.root / ".codex" / "config.toml"))
-        write(self.root / ".codex" / "hooks.json", "{}")
-        with self.assertRaisesRegex(ItmError, "hooks.json"):
-            adapter.prepare(self.root)
+        # Any .codex/ refuses, whatever it holds: no TOML is read to rule a hook out
+        # (h\\u006Foks is a quoted key hooks).
+        for name, content in (("config.toml", '"h\\u006Foks".PreToolUse = []\n'), ("config.toml", 'model = "x"\n'),
+                              ("hooks.json", "{}"), ("anything", "")):
+            write(self.root / ".codex" / name, content)
+            with self.assertRaisesRegex(ItmError, "nothing is launched"):
+                adapter.prepare(self.root)
+            os.remove(str(self.root / ".codex" / name))
+        os.rmdir(str(self.root / ".codex"))
+        self.assertIsNone(adapter.prepare(self.root))
 
-    def test_the_project_layers_go_up_to_the_git_root(self):
-        write(self.tmp / ".codex" / "hooks.json", "{}")
+    def test_the_project_layers_go_up_to_the_git_root_fixed_on_the_command_line(self):
+        argv = codex.Codex(home=self.home).command(self.root, SID, "x", "m", "low")
+        self.assertIn('project_root_markers=[".git"]', argv)
+        (self.tmp / ".codex").mkdir()
         (self.root / ".git").mkdir()
+        self.assertEqual(codex.project_folders(self.root), [self.root])
         self.assertIsNone(codex.Codex(home=self.home).prepare(self.root))
         os.rmdir(str(self.root / ".git"))
         (self.tmp / ".git").mkdir()
@@ -315,6 +320,11 @@ class CommandTest(Folder):
         # The person's own Codex home is not a project layer.
         with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.tmp / ".codex")}):
             self.assertIsNone(codex.Codex().prepare(self.root))
+
+    def test_without_a_git_root_every_folder_up_is_a_layer(self):
+        folders = codex.project_folders(self.root)
+        self.assertEqual(folders[-1], self.root)
+        self.assertEqual(folders[0], Path(self.root.anchor))
 
     def test_a_resumed_session_takes_the_codex_id(self):
         rollout(self.home, "rollout-2026-12-13T10-00-00-%s.jsonl" % CODEX_ID, CODEX_ID,
@@ -385,6 +395,16 @@ class RolloutTest(Folder):
         self.assertEqual(self.adapter.codex_id(SID), CODEX_ID)
         self.assertIsNone(codex.Codex(home=self.home).codex_id("2d8e5b7a-4f3c-4e0a-9b2d-5c7f8a9b0c1d"))
         self.assertEqual(sorted(p.name for p in self.adapter.files(SID)), sorted([self.own.name, self.sub.name]))
+
+    def test_a_rollout_older_than_the_session_is_never_opened(self):
+        self.adapter.codex_id(SID)
+        opened = []
+        real = codex.meta
+        with mock.patch.object(codex, "meta", side_effect=lambda path: opened.append(path.name) or real(path)):
+            self.assertEqual(len(self.adapter.files(SID)), 2)
+            self.adapter.files(SID)
+        self.assertFalse([name for name in opened if name < self.own.name], opened)
+        self.assertEqual(len(opened), len(set(opened)), "a first line read twice: %r" % opened)
 
     def test_codex_home_from_the_environment(self):
         self.assertEqual(codex.codex_home({"CODEX_HOME": str(self.home)}), self.home)

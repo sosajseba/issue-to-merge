@@ -151,40 +151,36 @@ def toml_string(text):
     return '"' + "".join(out) + '"'
 
 
+# The root marker of a project, fixed on the command line of every session
+# (project_root_markers): the folders Codex reads as project layers are then
+# the ones project_folders() names, whatever the person's configuration says.
+ROOT_MARKER = ".git"
+
+
 def project_folders(root):
     """The folders whose .codex/ Codex reads as project layers for a session
-    started in root: from the project root (the first folder up with .git,
-    its project_root_markers) down to root."""
+    started in root: from the project root (the first folder up with .git)
+    down to root. Without a .git anywhere up, every folder up to the root of
+    the disk: it never guesses fewer."""
     root = Path(root).resolve()
-    chain = [root]
-    for folder in [root] + list(root.parents):
-        if folder != root:
-            chain.append(folder)
-        if os.path.lexists(str(folder / ".git")):
-            return list(reversed(chain))
-    return [root]
+    chain = [root] + list(root.parents)
+    for index, folder in enumerate(chain):
+        if os.path.lexists(str(folder / ROOT_MARKER)):
+            return list(reversed(chain[:index + 1]))
+    return list(reversed(chain))
 
 
-def project_hooks(root):
-    """The files of a project layer that bring hooks of their own: with the
-    trust bypass Codex would run them, and a hook is a command with effects
-    whatever itm decides. A file it cannot read counts (fail closed)."""
-    found = []
+def project_layers(root):
+    """The .codex/ folders of the project layers of a session started in
+    root, except the person's own Codex home. Any of them refuses the launch,
+    without reading it: with the trust bypass Codex would run whatever hooks
+    it brings, and a hook is a command with effects whatever itm decides."""
     home = codex_home().resolve()
+    found = []
     for folder in project_folders(root):
         layer = folder / ".codex"
-        if layer.resolve() == home:
-            continue  # the person's own Codex home, not a project layer
-        if os.path.lexists(str(layer / "hooks.json")):
-            found.append(layer / "hooks.json")
-        config_file = layer / "config.toml"
-        if os.path.lexists(str(config_file)):
-            try:
-                text = config_file.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                text = "hooks"
-            if re.search(r"\bhooks\b", text):
-                found.append(config_file)
+        if os.path.lexists(str(layer)) and layer.resolve() != home:
+            found.append(layer)
     return found
 
 
@@ -345,7 +341,7 @@ class Codex(agents.Adapter):
                 self.models[level] = own
                 own_models.append(level)
         self.own_models = tuple(own_models)
-        self._ids = {}
+        self._ids, self._meta = {}, {}
 
     @property
     def executable(self):
@@ -371,11 +367,11 @@ class Codex(agents.Adapter):
         """Nothing to write: the hook goes on the command line. It refuses a
         work folder whose project layers bring hooks of their own: the trust
         bypass would run them unreviewed."""
-        found = project_hooks(root)
+        found = project_layers(root)
         if found:
-            raise ItmError("Codex would run the hooks of %s without anyone trusting them (the session bypasses the "
-                           "trust for the hook of itm): nothing is launched. Take them out of the work folder."
-                           % ", ".join(str(path) for path in found))
+            raise ItmError("Codex would read the project configuration of %s, and with the trust bypassed for the "
+                           "hook of itm it would run any hook it brings: nothing is launched. Take it out of the work "
+                           "folder and the folders above it up to the one with .git." % ", ".join(map(str, found)))
         return None
 
     def options(self, root, model, effort):
@@ -392,6 +388,8 @@ class Codex(agents.Adapter):
                 "--enable", "hooks",
                 "-c", "hooks.PreToolUse=%s" % hooks, "-c", "hooks.PermissionRequest=%s" % hooks,
                 "-c", "mcp_servers={}",
+                # The project layers are the ones prepare() checked.
+                "-c", "project_root_markers=[%s]" % toml_string(ROOT_MARKER),
                 # The work folder trusted for this run only: the interactive
                 # Codex would otherwise stop asking the person.
                 "-c", "projects={%s={trust_level=\"trusted\"}}" % toml_string(str(Path(root).resolve()))]
@@ -417,25 +415,36 @@ class Codex(agents.Adapter):
     def home_folder(self):
         return self.home or codex_home()
 
+    def meta(self, path):
+        """meta(path), read once: the first line of a rollout never changes."""
+        key = str(path)
+        if key not in self._meta:
+            self._meta[key] = meta(path)
+        return self._meta[key]
+
     def codex_id(self, session_id):
         """The id Codex gave the session with the tag of session_id, or None."""
         if session_id in self._ids:
-            return self._ids[session_id]
+            return self._ids[session_id][0]
         for path in rollouts(self.home_folder()):
             if tagged(path, session_id):
-                self._ids[session_id] = meta(path)[0]
-                return self._ids[session_id]
+                self._ids[session_id] = (self.meta(path)[0], path.name)
+                return self._ids[session_id][0]
         return None
 
     def files(self, session_id):
         """The rollouts of the session: its own and its subagents'; a resumed
-        one may add another with the same id."""
+        one may add another with the same id. Only those named from its own
+        on (the name starts with the time): an older one is never opened."""
         codex_id = self.codex_id(session_id)
         if codex_id is None:
             return []
+        first = self._ids[session_id][1]
         found = []
         for path in rollouts(self.home_folder()):
-            ids = meta(path)
+            if path.name < first:
+                break  # newest first: the rest are older than the session
+            ids = self.meta(path)
             if ids is not None and codex_id in ids:
                 found.append(path)
         return found
@@ -479,7 +488,7 @@ class Codex(agents.Adapter):
         task_complete (not task_started); the last activity is when a rollout
         of the session was last written."""
         files = self.files(session_id)
-        own = [path for path in files if meta(path) == (self.codex_id(session_id),) * 2]
+        own = [path for path in files if self.meta(path) == (self.codex_id(session_id),) * 2]
         if not own:
             return None
         try:
