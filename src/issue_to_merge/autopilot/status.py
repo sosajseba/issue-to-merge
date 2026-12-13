@@ -39,7 +39,8 @@ separated by TAB:
               (roles: manual, on-hold, in-progress, needs-person, revert)
 
 And in itm.env: ITM_AUTOPILOT_SESSIONS (in total, 2), ITM_AUTOPILOT_HOURS
-(2), ITM_AUTOPILOT_QUIET (minutes, 20), ITM_AUTOPILOT_DAILY (issues
+(2), ITM_AUTOPILOT_WARN (minutes before the hours cap at which a session is
+warned, 20), ITM_AUTOPILOT_QUIET (minutes, 20), ITM_AUTOPILOT_DAILY (issues
 launched per day, 10) and ITM_AUTOPILOT_STALE (hours, 24). A malformed row
 or value stops the autopilot.
 
@@ -162,8 +163,9 @@ def execute(args):
              % autopilot_settings.CATALOG)
         info("Nothing would launch.")
         return 0
-    info("Autopilot: at most %d session%s in total, %g h each, quiet for %g min at most, %d issues launched a day."
-         % (current.sessions, "" if current.sessions == 1 else "s", current.hours, current.quiet, current.daily))
+    info("Autopilot: at most %d session%s in total, %g h each (warned %g min before the cut), quiet for %g min at "
+         "most, %d issues launched a day." % (current.sessions, "" if current.sessions == 1 else "s", current.hours,
+                                              current.warn, current.quiet, current.daily))
     cfg = config.load(root)
     show_sessions(root, cfg)
     gh = github.client(cfg)

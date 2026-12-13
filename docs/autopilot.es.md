@@ -46,6 +46,7 @@ repo que no pusiste en `catalog/autopilot.tsv`.
    | --- | --- | --- |
    | `ITM_AUTOPILOT_SESSIONS` | 2 | Sesiones a la vez, en total |
    | `ITM_AUTOPILOT_HOURS` | 2 | Horas que puede correr una sesión antes de cortarla |
+   | `ITM_AUTOPILOT_WARN` | 20 | Minutos antes del corte en los que se le avisa a la sesión, una vez ([su tiempo](#frenarlo-y-mirarlo)) |
    | `ITM_AUTOPILOT_QUIET` | 20 | Minutos que puede quedar quieta una sesión cuyo turno terminó sin `finish` |
    | `ITM_AUTOPILOT_DAILY` | 10 | Issues lanzados por día, como mucho |
    | `ITM_AUTOPILOT_STALE` | 24 | Horas sin actividad tras las que una pasada avisa de un issue en curso en otro lado |
@@ -133,7 +134,9 @@ si el pull request está mergeado y el issue cerrado.
 ## Lanzadores
 
 Un lanzador abre una sesión, dice si está viva y la cierra; solo el lanzador
-por comandos puede además leer su pantalla. Todos arrancan `itm autopilot _run <repo>@<n>` (un envoltorio
+por comandos puede además leer su pantalla; tmux, y el lanzador por comandos con
+su plantilla de escribir, pueden escribirle una línea a la sesión (el aviso
+antes del tope de horas). Todos arrancan `itm autopilot _run <repo>@<n>` (un envoltorio
 interno, que no se corre a mano) que pone la marca de sesión
 `ITM_AUTOPILOT_SESSION=<repo>@<n>` y arranca el agente con una lista de
 argumentos, sin shell.
@@ -170,6 +173,7 @@ contestar.
 | `ITM_AUTOPILOT_COMMAND_ALIVE_KEY` | no | Para una aplicación cuya plantilla de mirar sale con 0 también para una ventana ya cerrada y dice dentro de su respuesta JSON si sigue: dónde, con claves separadas por puntos (`result.terminal.connected`); la ventana sigue solo si el valor ahí es `true`. Una respuesta que no es JSON, o sin esa clave, es una ventana que no está | |
 | `ITM_AUTOPILOT_COMMAND_CLOSE` | sí | Cierra la ventana | 0: cerró; otro: un aviso (la de una ventana que quedó para la persona se reintenta en la pasada siguiente) |
 | `ITM_AUTOPILOT_COMMAND_READ` | no | Escribe en su salida el texto de la pantalla de la ventana | 0: la leyó; otro: no |
+| `ITM_AUTOPILOT_COMMAND_SEND` | no | Escribe una línea en la ventana, como si se tipeara, y Enter: el aviso antes del tope de horas | 0: la escribió; otro: la próxima pasada lo intenta de nuevo |
 | `ITM_AUTOPILOT_COMMAND_HANDLE` | no | Dónde está el handle en el JSON que contesta la plantilla de abrir: claves separadas por puntos (`result.terminal.handle`) | |
 | `ITM_AUTOPILOT_COMMAND_READY` | no | Dice si la aplicación puede abrir ventanas ahora (está abierta), con hasta 20 segundos para contestar | 0: lista; otro, o sin respuesta a tiempo: no está lista |
 | `ITM_AUTOPILOT_COMMAND_READY_KEY` | no | Para una aplicación que sale con 0 y dice dentro de su respuesta JSON si está lista: dónde, con claves separadas por puntos (`result.runtime.reachable`); el valor ahí tiene que ser `true` | |
@@ -182,7 +186,8 @@ Los marcadores, dentro de cualquier argumento:
 | `{folder}` | todas | La carpeta de trabajo |
 | `{command}` | abrir | El envoltorio en una línea: con las comillas del shell POSIX, o en Windows con las de los argumentos de un programa (`subprocess.list2cmdline`), que no protegen `& \| ^ %` de `cmd.exe`: ahí, mejor `{argv}` |
 | `{argv}` | abrir | El envoltorio en argumentos separados; tiene que ser un argumento entero |
-| `{handle}` | mirar, cerrar, leer | Lo que contestó la plantilla de abrir (sin espacios a los lados: una línea, no vacía, que no empieza con `-`), o el valor en `ITM_AUTOPILOT_COMMAND_HANDLE` |
+| `{text}` | escribir | La línea a escribir, un argumento |
+| `{handle}` | mirar, cerrar, leer, escribir | Lo que contestó la plantilla de abrir (sin espacios a los lados: una línea, no vacía, que no empieza con `-`), o el valor en `ITM_AUTOPILOT_COMMAND_HANDLE` |
 
 El programa (el primer argumento) es un nombre o una ruta, sin marcadores. Un
 marcador que la plantilla no toma, una plantilla que no es una lista de
@@ -240,6 +245,7 @@ ITM_AUTOPILOT_COMMAND_ALIVE=["orca-ide", "terminal", "show", "--terminal", "{han
 ITM_AUTOPILOT_COMMAND_ALIVE_KEY=result.terminal.connected
 ITM_AUTOPILOT_COMMAND_CLOSE=["orca-ide", "terminal", "close", "--terminal", "{handle}", "--tab", "--json"]
 ITM_AUTOPILOT_COMMAND_READ=["orca-ide", "terminal", "read", "--terminal", "{handle}", "--screen"]
+ITM_AUTOPILOT_COMMAND_SEND=["orca-ide", "terminal", "send", "--terminal", "{handle}", "--text", "{text}", "--enter", "--json"]
 ITM_AUTOPILOT_COMMAND_READY=["orca-ide", "status", "--json"]
 ITM_AUTOPILOT_COMMAND_READY_KEY=result.runtime.reachable
 ```
@@ -337,6 +343,15 @@ Dos pasadas nunca se superponen: una toma el candado del autopiloto o termina.
   plantilla de lista del lanzador por comandos fallando (y entonces tampoco
   retoma). Una sesión que pasa `ITM_AUTOPILOT_HOURS` se corta y su issue queda
   `needs-person`.
+- Una sesión sabe cuánto tiempo tiene, para dosificar el trabajo y terminar
+  con un traspaso limpio en lugar de cortarse a mitad de camino: su prompt
+  (y el que la retoma) dice cuándo empezó y cuándo se corta, cada comando
+  `itm` que corre dice en stderr cuánto le queda (`autopilot session demo@7:
+  35 min left of 2 hours (cut at 15:30)`), y cuando le quedan
+  `ITM_AUTOPILOT_WARN` minutos o menos (la mitad de las horas, si es menos) la pasada le
+  escribe un aviso, una vez: con tmux, o con la plantilla de escribir del lanzador por comandos.
+  A una sesión sin pantalla no se le puede escribir, y ve solo la línea de
+  sus comandos. El corte sigue como freno final.
 - Una sesión que termina como `needs-person` con su proceso vivo (corrió
   `finish --needs-person`, el merge que dijo no es tal, o terminó su turno y
   quedó quieta) no se corta, con los lanzadores tmux y por comandos: su

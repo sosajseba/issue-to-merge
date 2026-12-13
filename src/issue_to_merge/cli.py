@@ -71,6 +71,29 @@ def _usage(prog):
     return "\n".join(lines)
 
 
+# What the agent and the launcher run inside a session, not the session itself.
+_INTERNAL = (["autopilot", "permission"], ["autopilot", "_run"])
+
+
+def _session_time(argv):
+    """Inside an autopilot session, how much of its hours cap is left, on
+    stderr before the command runs: the session paces its work to it. Only
+    information: anything that fails here is silent and the command runs."""
+    from .session import current
+    mark = current()
+    if not mark or list(argv[:2]) in _INTERNAL:
+        return
+    try:
+        from .autopilot.rounds import time_left
+        from .config import find_root
+        root = find_root()
+        line = time_left(root, mark) if root else None
+    except Exception:  # noqa: BLE001 - it never stops a command
+        return
+    if line:
+        print(line, file=sys.stderr)
+
+
 def main(argv):
     prepare_output()
     prog = _prog()
@@ -96,6 +119,7 @@ def main(argv):
     )
     module.configure(parser)
     args = parser.parse_args(argv[1:])
+    _session_time(argv)
     try:
         return module.execute(args)
     except ItmError as error:

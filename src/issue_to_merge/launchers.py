@@ -1,7 +1,9 @@
 """The launchers of the autopilot: how a session is started, found and cut.
 
 A launcher opens a session, says whether it is alive and closes it; only
-the command launcher can also read its screen. There are three:
+the command launcher can also read its screen. tmux, and the command launcher
+with its send template, can also write a line to the session (`send`: the
+warning before the hours cap). There are three:
 
   tmux      Linux and macOS, the default where tmux is installed. One window
             per session in the tmux session `itm-autopilot`: the person
@@ -14,8 +16,9 @@ the command launcher can also read its screen. There are three:
   command   Any terminal application with a command line (an IDE with
             terminal tabs, another multiplexer), defined in the configuration
             by templates: ITM_AUTOPILOT_COMMAND_OPEN, _ALIVE, _CLOSE and,
-            optionally, _READ (the screen) and _READY (whether the
-            application can open windows now); _READY_KEY and _ALIVE_KEY,
+            optionally, _READ (the screen), _SEND (write a line to the
+            session) and _READY (whether the application can open windows
+            now); _READY_KEY and _ALIVE_KEY,
             for an application that exits with 0 and says inside its JSON
             answer whether it is ready or the window is there. Each one is
             a JSON list of arguments, run without a shell; a template that is missing or
@@ -59,11 +62,11 @@ NAME_RE = re.compile(r"^([A-Za-z0-9._-]+)@([0-9]+)$")
 GRACE = 30
 # The command launcher: its templates, the placeholders each one takes, how
 # long a template may run and how long the wrapper has to start.
-TEMPLATES = ("open", "alive", "close", "read", "ready")
+TEMPLATES = ("open", "alive", "close", "read", "send", "ready")
 REQUIRED_TEMPLATES = ("open", "alive", "close")
 PLACEHOLDERS = {"open": ("title", "folder", "command", "argv"), "alive": ("title", "folder", "handle"),
                 "close": ("title", "folder", "handle"), "read": ("title", "folder", "handle"),
-                "ready": ("folder",)}
+                "send": ("title", "folder", "handle", "text"), "ready": ("folder",)}
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 TEMPLATE_TIMEOUT = 60
 READ_TIMEOUT = 15
@@ -165,7 +168,7 @@ def log_path(root, name):
 
 TEMPLATE_VARIABLES = {"open": "ITM_AUTOPILOT_COMMAND_OPEN", "alive": "ITM_AUTOPILOT_COMMAND_ALIVE",
                       "close": "ITM_AUTOPILOT_COMMAND_CLOSE", "read": "ITM_AUTOPILOT_COMMAND_READ",
-                      "ready": "ITM_AUTOPILOT_COMMAND_READY"}
+                      "send": "ITM_AUTOPILOT_COMMAND_SEND", "ready": "ITM_AUTOPILOT_COMMAND_READY"}
 READY_KEY = "ITM_AUTOPILOT_COMMAND_READY_KEY"
 ALIVE_KEY = "ITM_AUTOPILOT_COMMAND_ALIVE_KEY"
 
@@ -323,12 +326,14 @@ def _command_line(argv):
     return " ".join(shlex.quote(a) for a in argv)
 
 
-def _run_template(session, which, timeout=TEMPLATE_TIMEOUT):
+def _run_template(session, which, timeout=TEMPLATE_TIMEOUT, text=""):
     """Run a template of the session, without a shell: the CompletedProcess,
-    or ItmError if it could not run."""
+    or ItmError if it could not run. `text` is the {text} of the send
+    template."""
     from .commands.test import CMD_METACHARACTERS, find_program
     values = {"title": session["title"], "folder": session["folder"], "handle": session.get("target") or "",
-              "argv": session.get("argv") or [], "command": _command_line(session.get("argv") or [])}
+              "argv": session.get("argv") or [], "command": _command_line(session.get("argv") or []),
+              "text": text}
     argv = _fill(session["templates"][which], values)
     program = find_program(argv[0], session["folder"])
     if os.path.splitext(program)[1].lower() in (".cmd", ".bat"):
@@ -712,6 +717,34 @@ def read_screen(session):
         raise ItmError("%s exited with %d: %s" % (template_variable("read"), completed.returncode, _said(completed)))
     # A terminal on Windows may end its lines with \r\n.
     return completed.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+
+
+def send(session, text):
+    """Write one line to the session, as if typed, and Enter: through tmux,
+    or the send template of the command launcher. True if it was written,
+    False if this session cannot be written to (headless, a command launcher
+    without the send template, or a session that is not alive). ItmError if
+    the launcher failed, or tmux does not find its window now: whoever sends
+    may try again."""
+    text = " ".join((text or "").split())
+    if not text or not alive(session):
+        return False
+    if session.get("launcher") == "tmux" and session.get("target"):
+        if not _tmux_is_session(session):
+            raise ItmError("tmux does not find the window of %s" % session.get("name"))
+        for keys in (["-l", text], ["Enter"]):
+            sent = _tmux(["send-keys", "-t", session["target"]] + keys)
+            if sent.returncode != 0:
+                raise ItmError("tmux did not write to %s: %s" % (session.get("name"), sent.stderr.decode(
+                    "utf-8", "replace").strip() or "exit %d" % sent.returncode))
+        return True
+    if session.get("launcher") == "command" and "send" in (session.get("templates") or {}):
+        completed = _run_template(session, "send", text=text)
+        if completed.returncode != 0:
+            raise ItmError("%s exited with %d: %s" % (template_variable("send"), completed.returncode,
+                                                      _said(completed)))
+        return True
+    return False
 
 
 # --- `itm autopilot _run`

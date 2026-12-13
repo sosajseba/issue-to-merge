@@ -351,6 +351,18 @@ class LaunchTest(PassCase):
         self.assertIn("--needs-person", self.adapter.prompts[0])
         self.assertIn("do not merge", self.adapter.prompts[0])
 
+    def test_the_prompt_says_its_time_limit(self):
+        """The session knows when it is cut, and what to do before (#157)."""
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        started = self.record(7)["started"]
+        prompt = self.adapter.prompts[0]
+        self.assertIn("started at %s and is cut at %s, after 2 hours" % (
+            rounds._clock(started), rounds._clock(started + 2 * 3600)), prompt)
+        self.assertIn('itm autopilot finish 7 --needs-person "<what is done and what is missing>"', prompt)
+        self.assertIn("Every itm command you run says how much is left", prompt)
+
     def test_the_prompt_says_how_to_report_without_stopping(self):
         """The session learns that the command exists and when to use it (#156)."""
         self.issue(7)
@@ -529,6 +541,55 @@ class EndTest(PassCase):
         self.assertEqual(self.labels(7), ["needs-person"])
         self.assertIn("more than 2 hours", self.comments[-1][1])
 
+    def test_warned_once_before_the_cut_and_cut_after(self):
+        """Headless: nothing can be written to it, so it is not asked again;
+        the session sees the time in its itm commands (#157)."""
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.started(7)
+        self.run_pass()
+        self.assertNotIn("warned", self.record(7), "far from the cut: no warning")
+        self.edit_record(7, started=int(time.time()) - 2 * 3600 + 15 * 60)
+        self.run_pass()
+        record = self.record(7)
+        self.assertTrue(record.get("warned") and record.get("warned_unsent"))
+        self.assertIn("its launcher cannot write to it", self.pass_output[-1])
+        self.run_pass()
+        self.assertNotIn("cannot write to it", self.pass_output[-1], "only once")
+        self.assertEqual(self.labels(7), ["in-progress"], "the warning does not end it")
+        self.edit_record(7, started=int(time.time()) - 3 * 3600)
+        self.run_pass()
+        self.assertEqual(self.labels(7), ["needs-person"], "the cut stays as the backstop")
+
+    def test_the_warning_minutes_are_a_setting(self):
+        with open(str(self.root / "itm.env"), "a", encoding="utf-8") as handle:
+            handle.write("\nITM_AUTOPILOT_WARN=5\n")
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.started(7)
+        self.edit_record(7, started=int(time.time()) - 2 * 3600 + 15 * 60)
+        self.run_pass()
+        self.assertNotIn("warned", self.record(7), "15 minutes left, it warns at 5")
+        self.edit_record(7, started=int(time.time()) - 2 * 3600 + 4 * 60)
+        self.run_pass(dry_run=True)
+        self.assertIn("would warn demo@7: it is cut in 3 min", self.pass_output[-1])
+        self.assertNotIn("warned", self.record(7), "a dry run changes nothing")
+
+    def test_a_short_cap_is_not_warned_at_launch(self):
+        with open(str(self.root / "itm.env"), "a", encoding="utf-8") as handle:
+            handle.write("\nITM_AUTOPILOT_HOURS=0.5\n")
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.started(7)
+        self.run_pass()
+        self.assertNotIn("warned", self.record(7), "20 minutes of 30 left: warned at half the hours, not now")
+        self.edit_record(7, started=int(time.time()) - 16 * 60)
+        self.run_pass()
+        self.assertIn("warned", self.record(7))
+
     def test_a_close_that_failed_goes_on_with_what_it_decided(self):
         self.issue(7)
         self.agent_does(7, "work")
@@ -610,6 +671,29 @@ class CommandLauncherPassTest(PassCase):
         self.assertIn(["close", session["target"]], calls(self.state))
         self.assertIn(["alive", session["target"]], calls(self.state))
         self.assertEqual(self.history()[-1]["end"], "merged")
+
+    def test_warned_through_the_send_template_once(self):
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.started(7)
+        handle = self.session(7)["target"]
+        self.edit_record(7, started=int(time.time()) - 2 * 3600 + 10 * 60)
+        (self.state / "fail-send").touch()
+        self.run_pass()
+        self.assertNotIn("warned", self.record(7))
+        self.assertIn("could not be warned of its cut; the next pass tries again", self.pass_output[-1])
+        (self.state / "fail-send").unlink()
+        self.run_pass()
+        self.assertIn("warned: demo@7 is cut in", self.pass_output[-1])
+        sent = [c for c in calls(self.state) if c[0] == "send"]
+        self.assertEqual([c[1] for c in sent], [handle, handle], "the failed one, and the one that was written")
+        self.assertIn("This session is cut in", sent[-1][2])
+        self.assertIn("itm autopilot finish 7 --needs-person", sent[-1][2])
+        self.assertNotIn("\n", sent[-1][2], "one line: Enter would send it halfway")
+        self.assertNotIn("warned_unsent", self.record(7))
+        self.run_pass()
+        self.assertEqual(len([c for c in calls(self.state) if c[0] == "send"]), 2, "only once")
 
     def test_a_template_that_fails_leaves_it_not_launched_with_the_reason(self):
         self.issue(7)
@@ -951,6 +1035,9 @@ class ResumeTest(PassCase):
         self.assertIn("--resume", second["argv"])
         self.assertEqual(second["argv"][0], self.record(7)["session_id"], "the same conversation")
         self.assertIn("resumes it once", self.adapter.prompts[-1])
+        started = self.record(7)["started"]
+        self.assertIn("is cut at %s, after 2 hours" % rounds._clock(started + 2 * 3600), self.adapter.prompts[-1],
+                      "the resume does not add time, and says so")
         self.assertEqual(self.labels(7), ["in-progress"])
         self.dead(7)
         self.run_pass()
@@ -1330,6 +1417,33 @@ class TaskInSessionTest(PassCase):
         with mock.patch.dict(os.environ, {"ITM_AUTOPILOT_SESSION": "demo@8"}):
             code, out, err = self.itm("autopilot", "task", "7")
         self.assertEqual(code, 1)
+
+    def test_every_command_in_a_session_says_the_time_left(self):
+        """#157: the session can read how much is left at any moment."""
+        self.issue(7, labels=["in-progress"])
+        started = int(time.time()) - 75 * 60
+        write(rounds.record_file(self.root, "demo@7"), json.dumps({
+            "repo": "%s/demo" % OWNER, "name": "demo@7", "number": 7, "kind": "issue", "session_id": "x",
+            "started": started}))
+        code, out, err = self.itm("autopilot", "task", "7")
+        self.assertNotIn("autopilot session", err, "outside a session, nothing")
+        with mock.patch.dict(os.environ, {"ITM_AUTOPILOT_SESSION": "demo@7"}):
+            code, out, err = self.itm("autopilot", "task", "7")
+            self.assertEqual(code, 0, err)
+            self.assertRegex(err, r"autopilot session demo@7: (44|45) min left of 2 hours \(cut at %s\)"
+                             % rounds._clock(started + 2 * 3600))
+            self.assertNotIn("autopilot session", out, "on stderr: the output of the command stays its own")
+            code, out, err = self.itm("autopilot", "permission")
+            self.assertNotIn("autopilot session", err, "the permission hook of the agent says nothing extra")
+            line = rounds.time_left(self.root, "demo@7")
+            self.edit_record(7, started=int(time.time()) - 3 * 3600)
+            self.assertIn("past its limit of 2 hours", rounds.time_left(self.root, "demo@7"))
+            self.edit_record(7, started=int(time.time()) - 30)
+            self.assertIn("1 h 59 min left", rounds.time_left(self.root, "demo@7") or "")
+            write(self.root / "itm.env", "ITM_AUTOPILOT_HOURS=lots\n")
+            self.assertIsNone(rounds.time_left(self.root, "demo@7"), "a setting it cannot read: no line")
+        self.assertIn("min left", line)
+        self.assertIsNone(rounds.time_left(self.root, "demo@9"), "no record of that session: no line")
 
     def test_the_task_of_a_revert_asks_for_the_retro(self):
         self.fake.pull(20, labels=["revert"])

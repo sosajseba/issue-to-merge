@@ -178,7 +178,12 @@ person, who may write to you there, until the issue is closed or loses
 - the fix asks to leave the issue: another repo, the work folder, more than one
   pull request;
 - `itm merge` refuses because a person merges it, or the repo is in mode `pr`
-  and the pull request is green.
+  and the pull request is green;
+- what is left of the work does not fit in the time left. The session is cut
+  `ITM_AUTOPILOT_HOURS` after it started (a resume adds no time), and work
+  cut midway is lost: your prompt says when, every `itm` command says how
+  much is left, and you are warned once shortly before. Commit and push what
+  is done and say in the reason what is missing.
 
 Before stopping leave what is done in view: the pull request open if there is
 code (its link in the reason) and the worktree as it is. The person who gives
