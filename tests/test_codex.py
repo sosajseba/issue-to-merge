@@ -285,7 +285,8 @@ class CommandTest(Folder):
         projects = tomllib.loads(values[-1])["projects"]
         self.assertEqual(list(projects), [str(root.resolve())])
         hook = tomllib.loads(values[0].replace("hooks.PreToolUse=", "h="))["h"][0]["hooks"][0]["command"]
-        self.assertIn(str(root.resolve()), hook)
+        # The command line takes the path as the agent's shell does (forward slashes on Windows).
+        self.assertIn(agents._portable(root.resolve()), hook)
 
     def test_a_work_folder_with_codex_hooks_of_its_own_is_not_launched(self):
         adapter = codex.Codex(home=self.home)
