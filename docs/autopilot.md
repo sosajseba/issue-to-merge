@@ -46,6 +46,7 @@ a repo you did not put in `catalog/autopilot.tsv`.
    | --- | --- | --- |
    | `ITM_AUTOPILOT_SESSIONS` | 2 | Sessions at the same time, in total |
    | `ITM_AUTOPILOT_HOURS` | 2 | Hours a session may run before it is cut |
+   | `ITM_AUTOPILOT_WARN` | 20 | Minutes before the cut at which the session is warned, once ([its time limit](#stopping-it-and-watching-it)) |
    | `ITM_AUTOPILOT_QUIET` | 20 | Minutes a session may stay quiet after its turn ended without `finish` |
    | `ITM_AUTOPILOT_DAILY` | 10 | Issues launched per day, at most |
    | `ITM_AUTOPILOT_STALE` | 24 | Hours without activity after which a pass reports an issue in progress elsewhere |
@@ -132,7 +133,9 @@ the pull request is merged and the issue is closed.
 ## Launchers
 
 A launcher opens a session, says whether it is alive and closes it; only the
-command launcher can also read its screen. All of them start `itm autopilot _run <repo>@<n>` (an internal
+command launcher can also read its screen; tmux, and the command launcher
+with its send template, can write a line to the session (the warning before
+the hours cap). All of them start `itm autopilot _run <repo>@<n>` (an internal
 wrapper, never run by hand) that sets the session marker
 `ITM_AUTOPILOT_SESSION=<repo>@<n>` and starts the agent with an argument list,
 without a shell.
@@ -168,6 +171,7 @@ through a shell, from the work folder, with up to 60 seconds to answer.
 | `ITM_AUTOPILOT_COMMAND_ALIVE_KEY` | no | For an application whose alive template exits with 0 also for a window already closed and says inside its JSON answer whether it is there: where, with keys separated by dots (`result.terminal.connected`); the window is there only if the value there is `true`. An answer that is not JSON, or without that key, is a window that is not there | |
 | `ITM_AUTOPILOT_COMMAND_CLOSE` | yes | Closes the window | 0: closed; anything else: a warning (a window kept for the person is tried again by the next pass) |
 | `ITM_AUTOPILOT_COMMAND_READ` | no | Writes the text on the screen of the window to its output | 0: read; anything else: not read |
+| `ITM_AUTOPILOT_COMMAND_SEND` | no | Writes a line to the window, as if typed, and Enter: the warning before the hours cap | 0: written; anything else: the next pass tries again |
 | `ITM_AUTOPILOT_COMMAND_HANDLE` | no | Where the handle is in the JSON that the open template answers: keys separated by dots (`result.terminal.handle`) | |
 | `ITM_AUTOPILOT_COMMAND_READY` | no | Says whether the application can open windows now (it is open), with up to 20 seconds to answer | 0: ready; anything else, or no answer in time: not ready |
 | `ITM_AUTOPILOT_COMMAND_READY_KEY` | no | For an application that exits with 0 and says inside its JSON answer whether it is ready: where, with keys separated by dots (`result.runtime.reachable`); the value there must be `true` | |
@@ -180,7 +184,8 @@ The placeholders, inside any argument:
 | `{folder}` | all | The work folder |
 | `{command}` | open | The wrapper as one line: with POSIX shell quoting, or on Windows with the quoting of a program's arguments (`subprocess.list2cmdline`), which does not protect `& \| ^ %` from `cmd.exe`: there, prefer `{argv}` |
 | `{argv}` | open | The wrapper as separate arguments; it must be a whole argument |
-| `{handle}` | alive, close, read | What the open template answered (trimmed: one line, not empty, not starting with `-`), or the value at `ITM_AUTOPILOT_COMMAND_HANDLE` |
+| `{text}` | send | The line to write, one argument |
+| `{handle}` | alive, close, read, send | What the open template answered (trimmed: one line, not empty, not starting with `-`), or the value at `ITM_AUTOPILOT_COMMAND_HANDLE` |
 
 The program (the first argument) is a plain name or path, without
 placeholders. A placeholder a template does not take, a template that is not
@@ -237,6 +242,7 @@ ITM_AUTOPILOT_COMMAND_ALIVE=["orca-ide", "terminal", "show", "--terminal", "{han
 ITM_AUTOPILOT_COMMAND_ALIVE_KEY=result.terminal.connected
 ITM_AUTOPILOT_COMMAND_CLOSE=["orca-ide", "terminal", "close", "--terminal", "{handle}", "--tab", "--json"]
 ITM_AUTOPILOT_COMMAND_READ=["orca-ide", "terminal", "read", "--terminal", "{handle}", "--screen"]
+ITM_AUTOPILOT_COMMAND_SEND=["orca-ide", "terminal", "send", "--terminal", "{handle}", "--text", "{text}", "--enter", "--json"]
 ITM_AUTOPILOT_COMMAND_READY=["orca-ide", "status", "--json"]
 ITM_AUTOPILOT_COMMAND_READY_KEY=result.runtime.reachable
 ```
@@ -334,6 +340,15 @@ Two passes never overlap: a pass takes the lock of the autopilot or ends.
   reached, or with the ready template of the command launcher failing (nor
   does it resume then). A session that passes `ITM_AUTOPILOT_HOURS` is cut and its
   issue becomes `needs-person`.
+- A session knows its time limit, so it can pace its work and end with a
+  clean handoff instead of being cut midway: its prompt (and the one that
+  resumes it) says when it started and when it is cut, every `itm` command
+  it runs says on stderr how much is left (`autopilot session demo@7: 35 min
+  left of 2 hours (cut at 15:30)`), and once it has `ITM_AUTOPILOT_WARN`
+  minutes or less left the pass writes it a warning, once: with tmux, or
+  with the send template of the command launcher. A headless session cannot
+  be written to, and sees only the line of its commands. The cut stays as
+  the hard backstop.
 - A session that ends as `needs-person` with its process alive (it ran
   `finish --needs-person`, the merge it claimed is not one, or it ended its
   turn and stayed quiet) is not cut, with the tmux and the command

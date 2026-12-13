@@ -35,6 +35,8 @@ Global settings, in itm.env (or .itm/config.env):
 
   ITM_AUTOPILOT_SESSIONS  sessions at the same time, in total (default 2)
   ITM_AUTOPILOT_HOURS     hours a session may run (default 2)
+  ITM_AUTOPILOT_WARN      minutes before the hours cap at which the
+                          session is warned, once (default 20)
   ITM_AUTOPILOT_QUIET     minutes a session may stay quiet (default 20)
   ITM_AUTOPILOT_DAILY     issues launched per day, at most (default 10)
   ITM_AUTOPILOT_STALE     hours without activity after which an issue in
@@ -85,6 +87,7 @@ _LABEL = re.compile(r"^[^,\s][^,\n]{0,49}$")
 GLOBALS = (
     ("sessions", "ITM_AUTOPILOT_SESSIONS", "2"),
     ("hours", "ITM_AUTOPILOT_HOURS", "2"),
+    ("warn", "ITM_AUTOPILOT_WARN", "20"),
     ("quiet", "ITM_AUTOPILOT_QUIET", "20"),
     ("daily", "ITM_AUTOPILOT_DAILY", "10"),
     ("stale", "ITM_AUTOPILOT_STALE", "24"),
@@ -242,14 +245,18 @@ def _number(cfg, key, default, integer):
     return int(value) if integer else float(value)
 
 
+def global_values(cfg):
+    """The global settings, {attribute: value}, from the configuration. Any
+    value it cannot read stops it."""
+    return {attribute: _number(cfg, key, default, attribute in ("sessions", "daily"))
+            for attribute, key, default in GLOBALS}
+
+
 def load(root):
     """The settings of the work folder at root. Any value it cannot read
     stops it."""
     cfg = config.load(root)
-    values = {}
-    for attribute, key, default in GLOBALS:
-        values[attribute] = _number(cfg, key, default, attribute in ("sessions", "daily"))
-    return Settings(root, load_catalog(root, cfg.github_owner), values)
+    return Settings(root, load_catalog(root, cfg.github_owner), global_values(cfg))
 
 
 def has_worktree(root, settings, number):

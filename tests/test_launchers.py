@@ -20,7 +20,8 @@ from tests.helpers import run_itm, write
 # The fake agent: writes its arguments, its marker and its pid, says hello
 # on its output, and waits. A Ctrl+C (SIGINT, or SIGBREAK on Windows) is
 # written down before it ends; with --stubborn it ignores it, and only the
-# cut of the tree ends it.
+# cut of the tree ends it. With --typed it writes down the first line typed
+# to it.
 FAKE_AGENT = r'''
 import json, os, signal, sys, time
 out = os.environ["FAKE_AGENT_OUT"]
@@ -40,6 +41,11 @@ with open(os.path.join(out, "args.json.tmp"), "w", encoding="utf-8") as handle:
                "cwd": os.getcwd(), "pid": os.getpid()}, handle)
 os.replace(os.path.join(out, "args.json.tmp"), os.path.join(out, "args.json"))
 print("hello from the fake agent", flush=True)
+if "--typed" in sys.argv:
+    typed = sys.stdin.readline()
+    with open(os.path.join(out, "typed.tmp"), "w", encoding="utf-8") as handle:
+        handle.write(typed)
+    os.replace(os.path.join(out, "typed.tmp"), os.path.join(out, "typed"))
 for _ in range(600):
     time.sleep(0.1)
 '''
@@ -51,7 +57,7 @@ ODD = ["plain", 'with "double" quotes', "with 'single' quotes", "with  spaces", 
 # The fake terminal application of the command launcher: `open <state>
 # <title> <folder> <argv...>` starts the command apart and answers JSON with
 # the handle of its window (a file in <state>); `alive`, `close` and `read`
-# take the handle; `ready` answers JSON with whether its runtime is reachable
+# take the handle, and `send` the handle and the text; `ready` answers JSON with whether its runtime is reachable
 # (not while a file unreachable is in <state>); `show` takes the handle and,
 # like Orca, exits with 0 for a window already closed and answers JSON with
 # whether it is connected (text, not JSON, while a file not-json is in
@@ -106,7 +112,8 @@ def command_launcher(folder, extra=None):
     templates = {"OPEN": base + ["open", str(state), "{title}", "{folder}", "{argv}"],
                  "ALIVE": base + ["alive", str(state), "{handle}"],
                  "CLOSE": base + ["close", str(state), "{handle}"],
-                 "READ": base + ["read", str(state), "{handle}"]}
+                 "READ": base + ["read", str(state), "{handle}"],
+                 "SEND": base + ["send", str(state), "{handle}", "{text}"]}
     templates.update(extra or {})
     lines = ["ITM_AUTOPILOT_LAUNCHER=command", "ITM_AUTOPILOT_COMMAND_HANDLE=result.terminal.handle"]
     lines += ["ITM_AUTOPILOT_COMMAND_%s=%s" % (key, json.dumps(value)) for key, value in templates.items()
@@ -208,6 +215,7 @@ class HeadlessTest(Folder):
         code, out, err = run_itm("autopilot", "logs", "9", cwd=str(self.root))
         self.assertEqual(code, 0, err)
         self.assertIn("hello from the fake agent", out)
+        self.assertFalse(launchers.send(session, "nobody can write here"), "a headless session has no window")
         launchers.close(session, grace=20)
         # --follow ends when the session ends.
         code, out, err = run_itm("autopilot", "logs", "demo@9", "--follow", cwd=str(self.root))
@@ -270,6 +278,17 @@ class TmuxTest(Folder):
         self.assertTrue(launchers.alive(other))
         launchers.close(other, grace=20)
 
+    def test_a_line_is_written_to_the_session(self):
+        session = self.launch("demo@6", ["--typed"], "tmux")
+        self.assertTrue(wait_for(lambda: (self.out / "args.json").is_file()))
+        self.assertTrue(launchers.send(session, "the autopilot:  cut in\n20 min"))
+        typed = self.out / "typed"
+        self.assertTrue(wait_for(typed.is_file), "the line did not reach the agent")
+        self.assertEqual(typed.read_text(encoding="utf-8").strip(), "the autopilot: cut in 20 min",
+                         "one line, as typed, and Enter")
+        launchers.close(session, grace=20)
+        self.assertFalse(launchers.send(session, "too late"), "a session that ended is not written to")
+
     def test_logs_point_to_tmux(self):
         session = self.launch("demo@3", [], "tmux")
         code, out, err = run_itm("autopilot", "logs", "demo@3", cwd=str(self.root))
@@ -296,6 +315,20 @@ class CommandLauncherTest(Folder):
 
     def test_a_stubborn_agent_is_cut_with_its_tree(self):
         self.stubborn_is_cut("command")
+
+    def test_a_line_is_written_through_the_send_template(self):
+        session = self.launch("demo@8", [], "command")
+        self.seen()
+        self.assertTrue(launchers.send(session, "cut in 20 min; finish with \"needs-person\""))
+        self.assertIn(["send", session["target"], 'cut in 20 min; finish with "needs-person"'], calls(self.state),
+                      "{text} is one argument, as it is")
+        (self.state / "fail-send").touch()
+        with self.assertRaises(ItmError) as caught:
+            launchers.send(session, "again")
+        self.assertIn("ITM_AUTOPILOT_COMMAND_SEND exited with 3", str(caught.exception))
+        del session["templates"]["send"]
+        self.assertFalse(launchers.send(session, "without the template"))
+        launchers.close(session, grace=20)
 
     def test_a_window_gone_before_the_end_is_not_closed_again(self):
         session = self.launch("demo@9", [], "command")
@@ -429,7 +462,7 @@ class CommandTemplatesTest(unittest.TestCase):
     def test_chosen_with_its_templates(self):
         write(self.tmp / "itm.env", self.text)
         self.assertEqual(launchers.choose(self.tmp), "command")
-        self.assertEqual(sorted(launchers.templates(self.tmp)), ["alive", "close", "open", "read"])
+        self.assertEqual(sorted(launchers.templates(self.tmp)), ["alive", "close", "open", "read", "send"])
 
     def test_a_missing_template_is_refused(self):
         for which in ("OPEN", "ALIVE", "CLOSE"):

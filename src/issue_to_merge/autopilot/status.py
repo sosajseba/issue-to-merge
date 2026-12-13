@@ -39,7 +39,8 @@ separated by TAB:
               (roles: manual, on-hold, in-progress, needs-person, revert)
 
 And in itm.env: ITM_AUTOPILOT_SESSIONS (in total, 2), ITM_AUTOPILOT_HOURS
-(2), ITM_AUTOPILOT_QUIET (minutes, 20), ITM_AUTOPILOT_DAILY (issues
+(2), ITM_AUTOPILOT_WARN (minutes before the hours cap at which a session is
+warned, 20), ITM_AUTOPILOT_QUIET (minutes, 20), ITM_AUTOPILOT_DAILY (issues
 launched per day, 10) and ITM_AUTOPILOT_STALE (hours, 24). A malformed row
 or value stops the autopilot.
 

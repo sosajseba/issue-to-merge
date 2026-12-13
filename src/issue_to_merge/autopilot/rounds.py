@@ -37,6 +37,13 @@ A pass, in order, holding the lock of the autopilot (two passes never overlap):
    it and write to it. It does not count in ITM_AUTOPILOT_SESSIONS nor in
    ITM_AUTOPILOT_HOURS, and the quiet check does not apply to it. One cut by
    the hours cap or by `itm autopilot stop` is cut and closed, as before.
+   The session knows its cap: its prompt (and the one that resumes it) says
+   when it started and when it is cut, every itm command it runs says how
+   much is left, and once it has ITM_AUTOPILOT_WARN minutes or less left the
+   pass writes it a warning, once, through its launcher (tmux, or the send
+   template of the command launcher; a headless session cannot be written
+   to). A warning the launcher failed to write is tried again by the next
+   pass. The cut stays as the hard backstop.
    Each pass looks at the kept ones again: once the issue is closed or loses
    needs-person, the session is cut (Ctrl+C first) and its window closed; a
    close that fails (the terminal does not answer) is tried again by the
@@ -124,6 +131,42 @@ def now():
 
 def _stamp(seconds):
     return datetime.datetime.fromtimestamp(seconds).strftime("%Y-%m-%d %H:%M")
+
+
+def _clock(seconds):
+    return datetime.datetime.fromtimestamp(seconds).strftime("%H:%M")
+
+
+def _span(seconds):
+    """Minutes as a person says them: `45 min`, `1 h 05 min`."""
+    minutes = max(0, int(seconds // 60))
+    return "%d h %02d min" % divmod(minutes, 60) if minutes >= 60 else "%d min" % minutes
+
+
+def deadline(record, hours):
+    """When the session of a record is cut: its launch plus the hours cap (a
+    resume does not give it more time)."""
+    return record["started"] + hours * 3600
+
+
+def time_left(root, mark):
+    """The line every itm command prints inside the autopilot session `mark`:
+    how much of its hours cap is left. None when it cannot be told (no
+    record of that session, a setting that cannot be read): it is only
+    information, and it never stops a command."""
+    try:
+        record = records(root).get(mark)
+        if not record or not isinstance(record.get("started"), (int, float)):
+            return None
+        hours = autopilot_settings.global_values(config.load(root))["hours"]
+    except (ItmError, OSError, ValueError):
+        return None
+    end = deadline(record, hours)
+    left = end - now()
+    if left <= 0:
+        return ("autopilot session %s: past its limit of %g hours (cut at %s): the next pass cuts it"
+                % (mark, hours, _clock(end)))
+    return "autopilot session %s: %s left of %g hours (cut at %s)" % (mark, _span(left), hours, _clock(end))
 
 
 def state_dir(root):
@@ -323,10 +366,28 @@ def post_comment(gh, root, repo, number, body):
 
 # --- the prompt ----------------------------------------------------------------
 
-def prompt(repo, kind, number):
+def time_limit(number, hours, started):
+    """What the prompts say about the hours cap of a session."""
+    return ("Your time limit: this session started at %s and is cut at %s, after %g hours; work cut midway is "
+            "lost. Every itm command you run says how much is left, and shortly before the cut you are warned once. "
+            "Pace the work to that: when what is left of it does not fit in the time left, leave your state written "
+            "(commit and push what is done) and end with `itm autopilot finish %d --needs-person \"<what is done "
+            "and what is missing>\"` instead of starting it." % (_clock(started), _clock(started + hours * 3600),
+                                                                hours, number))
+
+
+def warning(number, hours, left):
+    """The one line the pass writes to a session shortly before its cut."""
+    return ("[itm autopilot] This session is cut in %s, when it reaches its limit of %g hours. If what is left does "
+            "not fit, stop starting new work: commit and push what is done and end with `itm autopilot finish %d "
+            "--needs-person \"<what is done and what is missing>\"`." % (_span(left), hours, number))
+
+
+def prompt(repo, kind, number, hours, started):
     """The fixed prompt of a session. Without the title of the issue: someone
     else wrote it, and in the prompt it would look like an instruction; the
-    session reads the task with `itm autopilot task`."""
+    session reads the task with `itm autopilot task`. It says its hours cap:
+    `hours`, from `started`."""
     name = "%s@%d" % (repo.repo, number)
     if kind == "revert":
         task = ("Revert the merged pull request %s#%d: an approver asked for it with the label %s."
@@ -352,16 +413,20 @@ def prompt(repo, kind, number):
             "credential that answered strangely, a tool that failed without an error, a test you had to run "
             "twice): report it with `itm autopilot report %d \"<what happened, in one line>\"` and go on. It does "
             "not end the session nor change the issue.\n\n"
+            "%s\n\n"
             "Nobody answers questions here: what you cannot decide or do on your own ends the session with "
             "`itm autopilot finish %d --needs-person \"<the reason, in one line>\"`. A person may write to you in "
             "this session: what they write counts as in a manual session. Your last step is always "
-            "`itm autopilot finish`." % (task, name, repo.repo, name, number, end, number, number))
+            "`itm autopilot finish`." % (task, name, repo.repo, name, number, end, number,
+                                         time_limit(number, hours, started), number))
 
 
-def resume_prompt(repo, number):
+def resume_prompt(repo, number, hours, started):
     return ("Your session was cut (its process died) and the autopilot resumes it once. Go on with %s#%d from where "
             "you were, with the same task as before: look first at the state of your worktree (what you changed is "
-            "still there). Your last step is still `itm autopilot finish`." % (repo.full_name, number))
+            "still there). Your last step is still `itm autopilot finish`.\n\n"
+            "%s It is now %s: the resume does not add time." % (repo.full_name, number,
+                                                               time_limit(number, hours, started), _clock(now())))
 
 
 def request_type(kind, item, catalog=None):
@@ -506,6 +571,7 @@ class Pass:
                 self.cut(session)
                 return ("close", finish.NEEDS_PERSON, "it ran more than %g hours and was cut" % hours, None, False,
                         False)
+            self.warn_time(record, session)
             activity = self.activity(record)
             if activity is not None:
                 turn_ended, last = activity
@@ -530,6 +596,36 @@ class Pass:
         if why:
             return "close", finish.NEEDS_PERSON, "its process died without finishing, and %s" % why, None, fast, False
         return "resume", "its process died without finishing", fast
+
+    def warn_time(self, record, session):
+        """Once the session has ITM_AUTOPILOT_WARN minutes or less before the
+        hours cap, write it a warning, once. A launcher that cannot write to
+        it (headless, no send template) is not asked again; one that failed
+        is tried again by the next pass."""
+        if record.get("warned"):
+            return
+        hours = self.current.hours
+        left = deadline(record, hours) - now()
+        if left > self.current.warn * 60:
+            return
+        name = record["name"]
+        if self.dry_run:
+            info("would warn %s: it is cut in %s" % (name, _span(left)))
+            return
+        try:
+            sent = launchers.send(session, warning(record["number"], hours, left))
+        except ItmError as error:
+            warn("%s could not be warned of its cut; the next pass tries again: %s" % (name, error))
+            return
+        record["warned"] = int(now())
+        if not sent:
+            record["warned_unsent"] = True
+        self.save(record)
+        if sent:
+            info("warned: %s is cut in %s" % (name, _span(left)))
+        else:
+            info("%s is cut in %s and its launcher cannot write to it: it sees the time left in each itm command"
+                 % (name, _span(left)))
 
     def activity(self, record):
         if self.adapter is None or not record.get("session_id"):
@@ -673,7 +769,8 @@ class Pass:
         record["resumed"] = int(now())
         self.save(record)  # before opening it: a session is never resumed twice
         try:
-            self.open(record, resume_prompt(repo, record["number"]), resume=True)
+            self.open(record, resume_prompt(repo, record["number"], self.current.hours, record["started"]),
+                      resume=True)
         except ItmError as error:
             record["launch_error"] = "it could not be resumed: %s" % error
             self.save(record)
@@ -852,7 +949,7 @@ class Pass:
                 pass
             raise
         try:
-            self.open(record, prompt(repo, candidate.kind, number))
+            self.open(record, prompt(repo, candidate.kind, number, self.current.hours, stamp))
         except ItmError as error:
             record["launch_error"] = "the session could not be opened: %s" % error
             self.save(record)
