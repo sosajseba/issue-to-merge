@@ -914,9 +914,12 @@ class ClaudeCode(Adapter):
             return None, None
         if not isinstance(data, dict) or data.get("is_error") or data.get("subtype") != "success":
             return None, None
-        used = [name for name in (data.get("modelUsage") or {}) if isinstance(name, str)] \
-            if isinstance(data.get("modelUsage"), dict) else []
-        return data.get("structured_output"), used[0] if len(used) == 1 else None
+        # Exactly one entry, with a name: a blank one next to another is a
+        # second model, not one fewer.
+        usage = data.get("modelUsage")
+        used = list(usage) if isinstance(usage, dict) else []
+        named = len(used) == 1 and isinstance(used[0], str) and used[0].strip()
+        return data.get("structured_output"), used[0] if named else None
 
     def command(self, root, session_id, prompt, model, effort, resume=False):
         if not isinstance(session_id, str) or not UUID_RE.match(session_id):

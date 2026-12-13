@@ -33,8 +33,9 @@ session, and why).
 Each pull request of the history is marked by whether it touches a reserved
 path: one that itm merge gives to the person today, by the built-in list or
 by a row of catalog/reserved.tsv of the work folder for that repo (person or
-kind). The rows a repo carries in its own .itm/catalog/reserved.tsv are not
-read here. Those are the ones the classifier changes: what touches no reserved
+kind) or of the repo's own .itm/catalog/reserved.tsv on its head, as itm merge
+reads them (one whose catalog cannot be read is counted on neither side).
+Those are the ones the classifier changes: what touches no reserved
 path itm merge already merges alone, without a classifier. The verdict shows
 them apart, and decides on them apart.
 
@@ -50,7 +51,9 @@ compared and the counts. It passes if:
     than among all those that touch none (what itm merge merges alone);
     with fewer it does not pass: it would be comparing noise;
   - the classifier failed (no answer, an answer it could not read) in at most
-    a tenth of them.
+    a tenth of them;
+  - every decision it read carries the same model id: kept decisions of a
+    model that an alias no longer names are not summed with fresh ones.
 
 The verdict is recorded in .itm/classify/evaluations.jsonl, with the digest of
 the instructions and the model that answered. Passing approves nothing: it
@@ -75,7 +78,7 @@ from ..base import ItmError, info, warn
 from ..github import GitHubError
 from ..published import number
 from ..repos import REPO_NAME_RE, WORK_FOLDER
-from .merge import WORK_FOLDER_RESERVED, load_reserved, reserved_paths
+from .merge import WORK_FOLDER_RESERVED, load_reserved, repo_catalog, reserved_paths
 
 LABELS = "catalog/classify-labels.tsv"
 EVALUATIONS = "classify/evaluations.jsonl"
@@ -241,23 +244,43 @@ def verdict(results, min_bad=MIN_BAD):
     return not reasons, reasons, counts, checks
 
 
-def reserved_of(root, full_name):
+def reserved_of(root, full_name, own=None):
     """The reserved patterns that itm merge applies to the repo `full_name`
     besides the built-in list: those of catalog/reserved.tsv of the work
-    folder (person or kind) and, if it is the work folder's own repo, its own.
-    A malformed catalog is an ItmError, as in itm merge."""
+    folder (person or kind), those of the repo's own .itm/catalog/reserved.tsv
+    (`own`: its text on the head, or None) and, if it is the work folder's own
+    repo, its own (whose catalog is catalog/, as in itm merge). A malformed
+    catalog is an ItmError, as in itm merge."""
     name = full_name.rpartition("/")[2]
     names = [name]
+    extra = []
+    if is_work_folder(root, full_name):
+        names.append(WORK_FOLDER)
+        extra = list(WORK_FOLDER_RESERVED)
+        own = None
+    return extra + load_reserved(root, names, own=own)
+
+
+def is_work_folder(root, full_name):
+    """True if `full_name` is the work folder's own repo."""
     try:
         mine = "%s/%s" % github.repo_slug(str(root))
     except ItmError as error:
-        mine = None
         warn("the work folder's own repo could not be told (%s): its own reserved paths are not counted" % error)
-    extra = []
-    if mine and mine.lower() == full_name.lower():
-        names.append(WORK_FOLDER)
-        extra = list(WORK_FOLDER_RESERVED)
-    return extra + load_reserved(root, names)
+        return False
+    return mine.lower() == full_name.lower()
+
+
+def own_reserved(gh, full_name, sha):
+    """(True, text or None) of the repo's own .itm/catalog/reserved.tsv on
+    `sha`, or (False, None) if it cannot be read."""
+    if not sha:
+        return False, None
+    try:
+        return True, repo_catalog(gh, "repos/%s" % full_name, sha, "reserved.tsv")
+    except ItmError as error:
+        warn(str(error))
+        return False, None
 
 
 def touched_reserved(files, extra):
@@ -334,17 +357,22 @@ def evaluate(root, cfg, gh, agent, part, days, sample, given, out=info, run=None
         results.append({"kind": "label", "name": "%s#%d" % (full_name.rpartition("/")[2], num),
                         "expected": expected, "decision": decision})
         out(line(results[-1]))
-    reserved = {}
+    mine = {}
     for full_name, pr in chosen:
-        if full_name not in reserved:
-            reserved[full_name] = reserved_of(root, full_name)
         seen = []
         decision = classify_pull(root, gh, agent, full_name, pr["number"], pr=pr, seen=seen, **kwargs)
         outcome = outcomes[(full_name, pr["number"])]
         result = {"kind": "history", "name": "%s#%d" % (full_name.rpartition("/")[2], pr["number"]),
                   "reverted": outcome["reverted"], "bugs": outcome["bugs"], "decision": decision}
-        if seen:
-            result["reserved"] = touched_reserved(seen[0], reserved[full_name])
+        # The work folder's own repo has its catalog in catalog/, as in itm
+        # merge: nothing of the head is read.
+        read, own = (True, None) if mine.setdefault(full_name, is_work_folder(root, full_name)) else \
+            own_reserved(gh, full_name, (pr.get("head") or {}).get("sha"))
+        if seen and read:
+            try:
+                result["reserved"] = touched_reserved(seen[0], reserved_of(root, full_name, own))
+            except ItmError as error:
+                warn("%s: %s" % (result["name"], error))
         results.append(result)
         out(line(results[-1]))
     passed, reasons, counts, checks = verdict(results)
@@ -356,7 +384,17 @@ def evaluate(root, cfg, gh, agent, part, days, sample, given, out=info, run=None
     unread = [r["name"] for r in results if r["kind"] == "history" and "reserved" not in r]
     if unread:
         out("Files not read, counted on neither side: %s" % ", ".join(unread))
-    used = next((r["decision"].model for r in results if not r["decision"].error and r["decision"].model), model)
+    # Every decision summed into the verdict comes from one model: the
+    # approval row names it.
+    answered = {r["decision"].model for r in results if not r["decision"].error}
+    used = next(iter(answered)) if len(answered) == 1 else None
+    one_model = (used is not None, "every decision read carries the same model id: %s" % (
+        ", ".join(sorted(str(m) for m in answered)) or "none was read"))
+    checks.append(one_model)
+    if not one_model[0]:
+        passed = False
+        reasons.append(one_model[1])
+        used = model
     if part == "tune":
         out("Tune part: it decides nothing and approves nothing. %s" % json.dumps(counts, sort_keys=True))
         return results
@@ -397,6 +435,8 @@ def classify_pull(root, gh, agent, full_name, num, pr=None, seen=None, **kwargs)
                                  digest=classify.digest(), error="GitHub does not list all its files")
     if seen is not None:
         seen.append(files)
+    files = classify.with_previous_blobs(gh, full_name, (pr.get("base") or {}).get("sha"),
+                                         (pr.get("head") or {}).get("sha"), files)
     return classify.classify(root, agent, full_name, num, (pr.get("head") or {}).get("sha"), pr.get("title"),
                              pr.get("body"), files, **kwargs)
 
@@ -419,13 +459,17 @@ def execute(args):
     full_name = args.target if "/" in args.target else "%s/%s" % (owner, args.target.split("@")[0])
     decision = classify_pull(root, gh, agent, full_name, num)
     try:
-        approved = (decision.digest, decision.model) in classify.approvals(root)
+        models = classify.approved_models(root)
     except ItmError as error:
-        approved = False
+        models = set()
         warn(str(error))
+    approved = decision.digest == classify.digest() and decision.model in models
     info("%s#%d: %s" % (full_name, num, decision.text()))
-    info("It %s (instructions %s, model %s)." % (
-        "decides: catalog/classify.tsv approves it" if approved else
-        "would only be shadow: catalog/classify.tsv does not approve these instructions and model",
-        decision.digest, decision.model))
+    if models and decision.error:
+        state = "could not judge it, and catalog/classify.tsv approves these instructions: itm merge would stop it"
+    elif approved:
+        state = "decides: catalog/classify.tsv approves it"
+    else:
+        state = "would only be shadow: catalog/classify.tsv does not approve these instructions and model"
+    info("It %s (instructions %s, model %s)." % (state, decision.digest, decision.model))
     return 0

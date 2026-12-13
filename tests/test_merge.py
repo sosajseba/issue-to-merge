@@ -390,6 +390,67 @@ class MergeTest(MergeCase):
         self.decide("person", "permissions")
         self.refused("the classifier gives it to the person: person (permissions): Because.")
 
+    def test_approved_a_classifier_that_could_not_judge_stops_it(self):
+        # A time limit, an answer without its model or a diff it cannot see
+        # carries the model asked for (an alias), which no approval names: it
+        # does not fall back to the shadow (itm#169).
+        from issue_to_merge import classify
+        self.approve(model="claude-sonnet-5-5")
+        for error in ("the classifier did not answer (timed out)", "the classifier did not say which model answered",
+                      "the diff of logo.png is not given by GitHub"):
+            self.lines = []
+            self.classification = classify.Decision(classify.PERSON, ["unclear"], error, "sonnet", classify.digest(),
+                                                    error=error)
+            self.refused("the approved classifier could not judge it: person (%s)" % error)
+
+    def test_in_shadow_a_classifier_that_could_not_judge_does_not_stop_it(self):
+        from issue_to_merge import classify
+        self.approve(digest="0" * 16)
+        self.classification = classify.Decision(classify.PERSON, model="sonnet", digest=classify.digest(),
+                                                error="the classifier did not answer (timed out)")
+        self.assertTrue(self.merge()["merged"])
+
+    def real_classifier(self, model="fake-model"):
+        """The classifier of itm merge with a fake model that gives the
+        session."""
+        import json
+        from issue_to_merge import agents, classify
+
+        class Done:
+            returncode = 0
+            stdout = json.dumps({"subtype": "success", "modelUsage": {model: {}}, "structured_output": {
+                "decision": "session", "kinds": ["code"], "reason": "Ordinary code."}}).encode("utf-8")
+
+        def classifier(root, full_name, num, pr, files):
+            return classify.classify(root, agents.ClaudeCode(), full_name, int(num), pr["head"]["sha"],
+                                     pr.get("title"), pr.get("body"), files, run=lambda *a, **k: Done())
+        self.merge_options["classifier"] = classifier
+
+    def test_approved_a_file_it_cannot_see_stops_it(self):
+        self.approve()
+        self.real_classifier()
+        self.pr["base"] = {"ref": "main", "sha": "b" * 40}
+        self.reserve("demo\tlib/**\tthe gate\tkind")
+        self.files = [{"filename": "lib/gate.bin", "status": "added", "changes": 0, "sha": "2" * 40}]
+        self.refused("the approved classifier could not judge it: person (the diff of lib/gate.bin")
+        self.refused("reserved in catalog/reserved.tsv (the gate): lib/gate.bin")
+        # A pure rename (the same blob under its previous name, on the merge
+        # base) is seen.
+        self.routes[("GET", BASE + "/compare/%s...%s" % ("b" * 40, HEAD))] = (
+            200, {"merge_base_commit": {"sha": "e" * 40}})
+        refs = []
+
+        def old(request):
+            refs.append(request.query.get("ref", [None])[0])
+            return 200, {"type": "file", "sha": "2" * 40}
+        self.routes[("GET", BASE + "/contents/lib/old.py")] = old
+        self.files = [{"filename": "lib/gate.py", "previous_filename": "lib/old.py", "status": "renamed",
+                       "changes": 0, "sha": "2" * 40}]
+        self.lines = []
+        self.assertTrue(self.merge()["merged"], self.lines)
+        self.assertTrue(any("the classifier lets it go" in line for line in self.notes("OK")), self.lines)
+        self.assertEqual(refs, ["e" * 40])
+
     def test_an_approval_of_other_instructions_or_model_is_shadow(self):
         self.reserve("demo\tsrc/app.py\tthe controls\tkind")
         self.approve(digest="0" * 16)

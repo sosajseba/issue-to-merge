@@ -3,10 +3,11 @@ reads its diff with fixed instructions (classify.md, next to this file, read
 from the package and never from the copy of the rules in the work folder) and
 answers person or session, with the kinds of change and why.
 
-It fails closed: any answer it cannot read, a kind that is not in the list, a
-diff it cannot see whole (a file without its patch, more than MAX_DIFF
-characters), an agent without a classifier, a time limit or an error gives
-person.
+It fails closed: any answer it cannot read, a kind that is not in the list, an
+answer that does not say which model gave it, a diff it cannot see whole (a
+file without its patch that is not provably empty or a pure rename, more than
+MAX_DIFF characters), an agent without a classifier, a time limit or an error
+gives person. With an approval, itm merge stops on any of them.
 
 It decides only with an approval: catalog/classify.tsv of the work folder (the
 person merges it) has a row with the digest of these instructions and the
@@ -125,10 +126,63 @@ def judge(answer, model=None, sign=None):
     return Decision(PERSON, kinds, reason, model, sign)
 
 
+# The id git gives an empty file.
+EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+
+
+def unseen(item):
+    """Why a file that GitHub lists without its patch cannot be seen, or None
+    if there is nothing to see: an empty file added or removed (its blob is
+    the empty one), or a pure rename (the blob of its previous name, which
+    with_previous_blobs reads, is the same). GitHub gives no patch and no
+    changes for a binary file, so anything else is not seen."""
+    status, sha = item.get("status"), item.get("sha")
+    if status in ("added", "removed") and not item.get("changes") and sha == EMPTY_BLOB:
+        return None
+    if status == "renamed" and item.get("previous_filename") and not item.get("changes") and sha and \
+            item.get("previous_sha") == sha:
+        return None
+    return "the diff of %s is not given by GitHub (binary, too large, or a rename that may change it)" % (
+        item.get("filename") or "?")
+
+
+def with_previous_blobs(gh, full_name, base_sha, head_sha, files):
+    """The files, each rename without a patch with previous_sha: the blob of
+    its previous name on the merge base of `base_sha` and `head_sha` (what
+    GitHub lists the files against, not the tip of the base branch, which may
+    have changed it since), so that a pure rename can be told. What cannot be
+    read stays without it, and the file is not seen."""
+    from .github import GitHubError, quote
+    wanted = [item for item in files if item.get("status") == "renamed" and item.get("previous_filename")
+              and item.get("patch") is None]
+    if not wanted or not base_sha or not head_sha:
+        return list(files)
+    try:
+        compared = gh.get("repos/%s/compare/%s...%s" % (full_name, base_sha, head_sha)) or {}
+        merge_base = (compared.get("merge_base_commit") or {}).get("sha")
+    except (GitHubError, AttributeError):
+        merge_base = None
+    if not isinstance(merge_base, str) or not merge_base:
+        return list(files)
+    found = []
+    for item in files:
+        before = item.get("previous_filename")
+        if any(item is other for other in wanted):
+            try:
+                data = gh.get("repos/%s/contents/%s" % (full_name, quote(before)), {"ref": merge_base})
+            except GitHubError:
+                data = None
+            if isinstance(data, dict) and data.get("type") == "file" and isinstance(data.get("sha"), str):
+                item = dict(item, previous_sha=data["sha"])
+        found.append(item)
+    return found
+
+
 def diff_of(files, max_chars=MAX_DIFF):
     """(text, problem): the diff of the pull request from its files as GitHub
-    lists them, or None and why it cannot be seen whole. A file with changes
-    and without its patch (binary, or too large for GitHub) is not seen."""
+    lists them, or None and why it cannot be seen whole. A file without its
+    patch is not seen (see unseen) unless it is provably empty or a pure
+    rename."""
     parts = []
     for item in files:
         name = item.get("filename") or "?"
@@ -138,8 +192,9 @@ def diff_of(files, max_chars=MAX_DIFF):
         if item.get("status") == "renamed" and before:
             head = "renamed: %s -> %s\n" % (before, name) + head
         if patch is None:
-            if item.get("changes") or item.get("status") not in ("added", "removed", "renamed"):
-                return None, "the diff of %s is not given by GitHub (binary or too large)" % name
+            problem = unseen(item)
+            if problem:
+                return None, problem
             parts.append(head + "(no lines)\n")
             continue
         parts.append(head + patch + "\n")
@@ -179,7 +234,14 @@ def ask(adapter, model, title, body, diff, sign, run=None, timeout=TIMEOUT * 60)
     if getattr(done, "returncode", 1) != 0:
         return Decision(PERSON, model=model, digest=sign, error="the classifier ended with %s" % done.returncode)
     answer, used = adapter.classify_answer(output)
-    return judge(answer, used or model, sign)
+    if not isinstance(used, str) or not used.strip():
+        used = None
+    decision = judge(answer, used or model, sign)
+    if used is None and not decision.error:
+        # Which model answered is not known: an approval names one.
+        return Decision(PERSON, decision.kinds, decision.reason, model, sign,
+                        error="the classifier did not say which model answered")
+    return decision
 
 
 # --- the decisions kept and the approvals ---------------------------------------------
@@ -188,8 +250,14 @@ def decisions_file(root):
     return Path(root) / config.STATE_DIR / DECISIONS
 
 
+# The version of the key of a kept decision: 2 since itm#169, when an
+# answer without its model and a file without its patch stopped being
+# decisions. A row of before is not read: it asks again.
+KEPT = 2
+
+
 def _key(repo, number, head, sign, model):
-    return [str(repo).lower(), int(number), head, sign, model]
+    return [KEPT, str(repo).lower(), int(number), head, sign, model]
 
 
 def kept(root, repo, number, head, sign, model):
@@ -250,6 +318,13 @@ def approvals(root):
     return found
 
 
+def approved_models(root, sign=None):
+    """The models that catalog/classify.tsv approves for the instructions
+    `sign` (these, by default). An ItmError if it cannot be read."""
+    sign = digest() if sign is None else sign
+    return {model for found, model in approvals(root) if found == sign}
+
+
 def model_of(adapter):
     return adapter.models.get(LEVEL)
 
@@ -258,13 +333,14 @@ def classify(root, adapter, repo, number, head, title, body, files, run=None, us
     """The Decision for the head of a pull request: kept, or asked."""
     sign = digest()
     model = model_of(adapter)
+    # What it cannot see is never judged, kept decision or not.
+    diff, problem = diff_of(files)
+    if diff is None:
+        return Decision(PERSON, ["unclear"], problem, model, sign, error=problem)
     if use_kept:
         found = kept(root, repo, number, head, sign, model)
         if found is not None:
             return found
-    diff, problem = diff_of(files)
-    if diff is None:
-        return Decision(PERSON, ["unclear"], problem, model, sign, error=problem)
     decision = ask(adapter, model, title, body, diff, sign, run=run)
     keep(root, repo, number, head, sign, model, decision)
     return decision
