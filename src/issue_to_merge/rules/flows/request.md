@@ -115,15 +115,14 @@ wants to understand or evaluate.
 
 A new feature, a change of behavior, a technical improvement.
 
-1. Narrow it down: result, scope and out of scope, repos.
-2. Analyze: impact, options and the recommended one.
-3. Propose the plan: what changes, in what order and in how many pull
-   requests.
-4. If the analysis decides something no test controls, it gets a second look
-   before the person sees it (below).
-5. With the go-ahead, develop ([development](development.md)) up to the
-   merge, without asking for a separate "open the PR"; stop in the cases of
-   [the base rules](../AGENTS.md) ("Confirmation before acting outside").
+The person approves a plan before anything changes, so the plan has to be
+enough to decide on: the result, the scope and what stays out, the repos, the
+impact, the options with the one you recommend, and what changes in how many
+pull requests. If the analysis decides something no test controls, it gets a
+second look before the person sees it (below). With the go-ahead, develop
+([development](development.md)) up to the merge, without asking for a
+separate "open the PR"; stop in the cases of [the base rules](../AGENTS.md)
+("Confirmation before acting outside").
 
 **The second look at an analysis.** An analysis that decides texts someone
 will read, which consequence stays in view, which tests read the files, a
@@ -186,8 +185,12 @@ The journal is its own git repository (`itm journal init`) and, if the person
 wants a copy off the machine, it has a private remote. Commit the entry with
 `itm journal commit` when you create it, when a decision is noted and when
 the request closes: it commits only the files you name and pushes them at
-once. If the journal has no remote, the command says so: propose a private
-repository to the person once and, with their confirmation,
+once, and needs no confirmation. With other sessions writing the journal at
+the same time, each one commits only its own files, and never with plain
+`git commit` or `git push` in `journal/`: a commit made by hand stops every
+push until someone names it by its sha. If the journal has no remote, the
+command says so: propose a private repository to the person once and, with
+their confirmation,
 `itm journal remote --create <name>` (it audits the history before the first
 push). If a push does not go out, the commit stays confirmed and the next
 `itm journal commit` pushes it; `itm journal push --list` shows what is left.
@@ -233,11 +236,7 @@ chained: each one goes with its confirmation.
 When it is done (or paused):
 
 - update the status and the pending items of the journal entry and commit
-  only the files of this request: `itm journal commit <file>... -m "<message>"`.
-  It pushes them at once and needs no confirmation; with other sessions
-  writing the journal at the same time, each one commits only its own files,
-  and never with plain `git commit` or `git push` in `journal/` (a commit
-  made by hand stops every push until someone names it by its sha);
+  it: `itm journal commit <file>... -m "<message>"` ("Record", above);
 - list what was applied and what was only proposed;
 - if something was left halfway (a refused push, a merge with conflicts),
   write down the exact point to resume from;

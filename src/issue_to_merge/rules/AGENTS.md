@@ -47,10 +47,9 @@ Everything goes through one command, `itm` (long form `issue-to-merge`), run
 from the work folder. `itm --help` lists the commands and `itm <command>
 --help` explains each one.
 
-issue-to-merge is being ported, one piece at a time. A command marked
-*coming* is not in the package yet: do not run it, and do not imitate it by
-hand. Do what it would do only if the person asks, with plain git, and with
-the same confirmations.
+A command marked *coming* is not in the package yet, and imitating it by hand
+would skip the checks it will have: do what it would do only if the person
+asks, with plain git and the same confirmations.
 
 | Command | What for | Status |
 | --- | --- | --- |
@@ -101,8 +100,8 @@ hooks that another tool may have overwritten.
 1. **Bring it up to date, before anything else:** `itm update`. It brings the
    latest of the work folder (its rules) and of the journal: what the person
    changed from another machine and the pull requests already merged.
-   - Run it when the session opens and when each new request starts, without
-     thinking about it: it asks the remote at most once every 30 minutes
+   - Run it when the session opens and when each new request starts. It is
+     cheap to repeat: it asks the remote at most once every 30 minutes
      (`ITM_UPDATE_MINUTES`) and within that interval it does not go to the
      network, unless the work folder is on a branch with commits that are not
      on its default branch.
@@ -164,7 +163,11 @@ follows its steps from the diagnosis, without fixing it on the way.
 Do not invent base branches, versions, repo names or data that cannot be
 read: what cannot be read or asked stays as pending.
 
-## Rules that are not negotiable
+## Boundaries
+
+What the agent does not decide alone. The tools enforce much of it (hooks,
+`itm merge`, the agent's permissions); where they do not, these lines are the
+control.
 
 ### Read, change, publish
 
@@ -199,7 +202,8 @@ read: what cannot be read or asked stays as pending.
   `catalog/mutations.tsv`, the mutations on the head; if one check fails,
   it does not merge and says which. Pull requests that touch `.github/`,
   infrastructure, permissions, secrets or a path reserved in
-  `catalog/reserved.tsv` are merged by the person: `itm merge` refuses them.
+  `catalog/reserved.tsv` or in the repo's own `.itm/catalog/`, or that change
+  that catalog, are merged by the person: `itm merge` refuses them.
   On top, a classifier reads the diff and says who merges it by what it
   changes (`itm classify --help`): once the person approves it in
   `catalog/classify.tsv`, a person decision stops any pull request, and a
@@ -214,12 +218,13 @@ left goes.
 
 - the change went outside the approved plan (another repo, another piece,
   more pull requests than agreed);
-- a control refused something: a hook, the dry run, a conflict with the
-  default branch;
-- something is not verified yet: a red test;
+- a control refused something: a hook, the dry run, `itm merge`, a conflict
+  with the default branch;
+- something is not verified yet: a red test, or the mutations the repo asks
+  for;
 - the pull request touches permissions, secrets, `.github/workflows/`, the
-  infrastructure or a reserved path (and that pull request is merged by the
-  person);
+  infrastructure, a reserved path or the repo's own catalog (and that pull
+  request is merged by the person);
 - it is a bug and the person has not confirmed the diagnosis yet.
 
 **Explicit confirmation, for that specific operation, before:**

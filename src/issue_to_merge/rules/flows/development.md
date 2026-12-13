@@ -21,8 +21,6 @@ itm clone <repo>          # confirm with the person before cloning
 ```
 
 If it was already cloned, `itm clone` only puts identity and hooks in order.
-Read the repo's README, its `.editorconfig` and how it runs its tests before
-changing anything.
 
 ## 2. Create the branch
 
@@ -39,9 +37,8 @@ itm branch <repo> --branch feature/<slug> --task "<what is done>"
 
 ## 3. Implement
 
-- Follow the repo's conventions (style, structure, tests). If `knowledge/`
-  has something on the subject, read it.
-- Minimal change: do not reformat or reorder what you do not touch.
+- If `knowledge/` has something on the subject, read it: it holds what a
+  previous request had to discover about the repo.
 - **Test first when the request is a rule:** a test that is red without the
   change and green with it. A test meant to catch a bug has to fail without
   the fix.
@@ -60,7 +57,6 @@ itm branch <repo> --branch feature/<slug> --task "<what is done>"
 - A long output (the whole suite, a CI log) does not go into the
   conversation: it goes to a temporary file, and from there you read what
   failed and the summary, or a reader does ([models](models.md), "Readers").
-  Say that it passed with the summary in view, not without looking.
 - To prove that a test catches what it is meant to catch, `itm mutate`: it
   changes an exact text, runs the test and restores the file. A mutation that
   survives is covered with a test on the same branch. In a repo of
@@ -83,7 +79,6 @@ itm commit <repo> --stage-all -m "feat: <what changes>"
 
 - Conventional commits (`feat:`, `fix:`, `chore:`, `docs:`, `refactor:`,
   `test:`), in the language of the repo's history.
-- Commits go out with the person's identity.
 - `itm commit` and `itm push` go in separate calls. Chained with `&&`, the ask
   rule for pushes stops the whole line, the commit included.
 - If a hook refuses the commit, **fix the cause**. Never `--no-verify`. The
@@ -115,18 +110,9 @@ or calling the API, so a refused text is fixed before publishing:
 itm push <repo> --pr --title "<title>" --body-file <file.md> --dry-run
 ```
 
-Stop and ask the person, instead of going on, if:
-
-- the change went outside the approved plan (another repo, another piece,
-  more pull requests);
-- the dry run, a hook or a control refused something, or there is a conflict
-  with the default branch;
-- something is not verified: a red test, or the mutations the repo asks for;
-- the pull request touches permissions, secrets, `.github/workflows/`, the
-  infrastructure, a path reserved in `catalog/reserved.tsv` or the repo's
-  own catalog (`.itm/catalog/`).
-
-If none of that happens, the same without `--dry-run`.
+Then the same without `--dry-run`, unless one of the stops of
+[the base rules](../AGENTS.md) ("Even with the go-ahead, stop and ask if")
+applies.
 
 - The title and the body of the pull request go through the same policy as a
   commit. The body explains what changes, why and how it was verified. If
@@ -175,7 +161,7 @@ rerun it from GitHub.
 
 If it fails because of something outside that the change does not touch (a
 new vulnerability in a dependency, a container image that disappeared), the
-fix goes in THIS pull request: a separate commit, with its own message, and a
+fix goes in this pull request: a separate commit, with its own message, and a
 section in the pull request body that explains it. A separate pull request
 leaves the first one red until the other is merged. It goes in its own pull
 request only if the person asks.

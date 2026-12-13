@@ -4,7 +4,7 @@ description: Develop a change in a repo of the work folder - clone if missing, w
 ---
 
 From the root of the work folder, follow `.itm/rules/flows/development.md`
-step by step, with the base rules (`.itm/rules/AGENTS.md`) and the local
+with the base rules (`.itm/rules/AGENTS.md`) and the local
 rules (`AGENTS.md`).
 
 - Before touching code, the person approved the plan. If the request is a
@@ -15,8 +15,7 @@ rules (`AGENTS.md`).
   `itm push --dry-run` first, `itm ci`, `itm merge`) carry it to the merge.
 - Stop where the base rules say so ("Confirmation before acting outside").
 - A long output or a second look at the diff can go to the `output-reader`
-  and `reviewer` helper agents (`.itm/rules/flows/models.md`, "Readers"): what
-  they return is verified before stating it.
+  and `reviewer` helper agents (`.itm/rules/flows/models.md`, "Readers").
 
 This skill only points to the flows: where it and they differ, the flows
 win.
