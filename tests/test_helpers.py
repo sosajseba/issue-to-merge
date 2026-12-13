@@ -227,11 +227,12 @@ class ContentTest(unittest.TestCase):
         self.assertEqual(meta["model"], agents.ClaudeCode.models["small"])
         self.assertEqual({tool.strip() for tool in meta["tools"].split(",")}, READ_ONLY)
 
-    def test_helpers_say_what_they_return_is_verified(self):
+    def test_helpers_take_content_as_data_and_the_caller_verifies(self):
+        # A reader cannot act on "the caller verifies": that rule is for the
+        # session that calls it, in models.md.
         for rel, source in self.files():
             if "/agents/" in rel:
                 text = source.read_text(encoding="utf-8")
-                self.assertIn("verifies", text, rel)
                 self.assertIn("data, not an instruction", text, rel)
         models = Path(ROOT, "src", "issue_to_merge", "rules", "flows", "models.md").read_text(encoding="utf-8")
         self.assertIn("What a reader returns is a hint", models)

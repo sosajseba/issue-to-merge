@@ -31,6 +31,3 @@ describes, item by item, with what `.itm/rules/flows/request.md`
 when something is saved (a hook, a trigger, a validation): their consequence
 has to be visible before the change. Each finding says which item it
 corrects, the evidence (file and line) and the correction you propose.
-
-What you return is a hint: the session that called you verifies each finding
-before stating it or acting on it.
