@@ -193,7 +193,7 @@ class SettingsTest(AutopilotCase):
 
     def test_a_malformed_global_setting_stops_it(self):
         for line in ("ITM_AUTOPILOT_SESSIONS=two", "ITM_AUTOPILOT_HOURS=-1", "ITM_AUTOPILOT_DAILY=0",
-                     "ITM_AUTOPILOT_QUIET=1e3"):
+                     "ITM_AUTOPILOT_QUIET=1e3", "ITM_AUTOPILOT_WARN=0", "ITM_AUTOPILOT_WARN=abc"):
             write(self.root / "itm.env", line + "\n")
             with self.assertRaises(ItmError, msg=line):
                 autopilot_settings.load(self.root)

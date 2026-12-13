@@ -286,6 +286,8 @@ class TmuxTest(Folder):
         self.assertTrue(wait_for(typed.is_file), "the line did not reach the agent")
         self.assertEqual(typed.read_text(encoding="utf-8").strip(), "the autopilot: cut in 20 min",
                          "one line, as typed, and Enter")
+        with self.assertRaises(ItmError, msg="a window tmux does not find now is tried again"):
+            launchers.send(dict(session, target="@99999"), "elsewhere")
         launchers.close(session, grace=20)
         self.assertFalse(launchers.send(session, "too late"), "a session that ended is not written to")
 
@@ -475,6 +477,10 @@ class CommandTemplatesTest(unittest.TestCase):
                                 ('["x", "{handle}"]', "uses {handle}"), ('["x", "{nope}"]', "uses {nope}"),
                                 ('["x", "--args={argv}"]', "{argv} is a whole argument")):
             self.refused(self.text + "ITM_AUTOPILOT_COMMAND_OPEN=%s\n" % value, "ITM_AUTOPILOT_COMMAND_OPEN", expected)
+        self.refused(self.text + 'ITM_AUTOPILOT_COMMAND_CLOSE=["x", "{text}"]\n', "ITM_AUTOPILOT_COMMAND_CLOSE",
+                     "uses {text}")
+        self.refused(self.text + 'ITM_AUTOPILOT_COMMAND_SEND=["x", "{argv}"]\n', "ITM_AUTOPILOT_COMMAND_SEND",
+                     "uses {argv}")
 
     def test_the_command_placeholder_is_one_line_for_a_shell(self):
         argv = ["/usr/bin/python3", "with space", "it's", "$(x)"]

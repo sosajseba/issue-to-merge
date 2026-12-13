@@ -39,8 +39,9 @@ A pass, in order, holding the lock of the autopilot (two passes never overlap):
    the hours cap or by `itm autopilot stop` is cut and closed, as before.
    The session knows its cap: its prompt (and the one that resumes it) says
    when it started and when it is cut, every itm command it runs says how
-   much is left, and once it has ITM_AUTOPILOT_WARN minutes or less left the
-   pass writes it a warning, once, through its launcher (tmux, or the send
+   much is left, and once it has ITM_AUTOPILOT_WARN minutes or less left
+   (half the hours, if that is less) the pass writes it a warning, once,
+   through its launcher (tmux, or the send
    template of the command launcher; a headless session cannot be written
    to). A warning the launcher failed to write is tried again by the next
    pass. The cut stays as the hard backstop.
@@ -369,7 +370,8 @@ def post_comment(gh, root, repo, number, body):
 def time_limit(number, hours, started):
     """What the prompts say about the hours cap of a session."""
     return ("Your time limit: this session started at %s and is cut at %s, after %g hours; work cut midway is "
-            "lost. Every itm command you run says how much is left, and shortly before the cut you are warned once. "
+            "lost. Every itm command you run says how much is left and, if your window can be written to, you are warned once "
+            "shortly before the cut. "
             "Pace the work to that: when what is left of it does not fit in the time left, leave your state written "
             "(commit and push what is done) and end with `itm autopilot finish %d --needs-person \"<what is done "
             "and what is missing>\"` instead of starting it." % (_clock(started), _clock(started + hours * 3600),
@@ -606,7 +608,8 @@ class Pass:
             return
         hours = self.current.hours
         left = deadline(record, hours) - now()
-        if left > self.current.warn * 60:
+        # Never earlier than half the hours: a short cap is not warned at launch.
+        if left > min(self.current.warn * 60, hours * 1800):
             return
         name = record["name"]
         if self.dry_run:

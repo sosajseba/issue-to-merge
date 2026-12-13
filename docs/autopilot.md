@@ -345,7 +345,8 @@ Two passes never overlap: a pass takes the lock of the autopilot or ends.
   resumes it) says when it started and when it is cut, every `itm` command
   it runs says on stderr how much is left (`autopilot session demo@7: 35 min
   left of 2 hours (cut at 15:30)`), and once it has `ITM_AUTOPILOT_WARN`
-  minutes or less left the pass writes it a warning, once: with tmux, or
+  minutes or less left (half the hours, if that is less) the pass
+  writes it a warning, once: with tmux, or
   with the send template of the command launcher. A headless session cannot
   be written to, and sees only the line of its commands. The cut stays as
   the hard backstop.

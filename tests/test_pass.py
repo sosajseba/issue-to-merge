@@ -556,7 +556,7 @@ class EndTest(PassCase):
         self.assertTrue(record.get("warned") and record.get("warned_unsent"))
         self.assertIn("its launcher cannot write to it", self.pass_output[-1])
         self.run_pass()
-        self.assertNotIn("demo@7", self.pass_output[-1], "only once")
+        self.assertNotIn("cannot write to it", self.pass_output[-1], "only once")
         self.assertEqual(self.labels(7), ["in-progress"], "the warning does not end it")
         self.edit_record(7, started=int(time.time()) - 3 * 3600)
         self.run_pass()
@@ -576,6 +576,19 @@ class EndTest(PassCase):
         self.run_pass(dry_run=True)
         self.assertIn("would warn demo@7: it is cut in 3 min", self.pass_output[-1])
         self.assertNotIn("warned", self.record(7), "a dry run changes nothing")
+
+    def test_a_short_cap_is_not_warned_at_launch(self):
+        with open(str(self.root / "itm.env"), "a", encoding="utf-8") as handle:
+            handle.write("\nITM_AUTOPILOT_HOURS=0.5\n")
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.started(7)
+        self.run_pass()
+        self.assertNotIn("warned", self.record(7), "20 minutes of 30 left: warned at half the hours, not now")
+        self.edit_record(7, started=int(time.time()) - 16 * 60)
+        self.run_pass()
+        self.assertIn("warned", self.record(7))
 
     def test_a_close_that_failed_goes_on_with_what_it_decided(self):
         self.issue(7)
@@ -1420,6 +1433,8 @@ class TaskInSessionTest(PassCase):
             self.assertRegex(err, r"autopilot session demo@7: (44|45) min left of 2 hours \(cut at %s\)"
                              % rounds._clock(started + 2 * 3600))
             self.assertNotIn("autopilot session", out, "on stderr: the output of the command stays its own")
+            code, out, err = self.itm("autopilot", "permission")
+            self.assertNotIn("autopilot session", err, "the permission hook of the agent says nothing extra")
             line = rounds.time_left(self.root, "demo@7")
             self.edit_record(7, started=int(time.time()) - 3 * 3600)
             self.assertIn("past its limit of 2 hours", rounds.time_left(self.root, "demo@7"))

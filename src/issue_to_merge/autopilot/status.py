@@ -163,8 +163,9 @@ def execute(args):
              % autopilot_settings.CATALOG)
         info("Nothing would launch.")
         return 0
-    info("Autopilot: at most %d session%s in total, %g h each, quiet for %g min at most, %d issues launched a day."
-         % (current.sessions, "" if current.sessions == 1 else "s", current.hours, current.quiet, current.daily))
+    info("Autopilot: at most %d session%s in total, %g h each (warned %g min before the cut), quiet for %g min at "
+         "most, %d issues launched a day." % (current.sessions, "" if current.sessions == 1 else "s", current.hours,
+                                              current.warn, current.quiet, current.daily))
     cfg = config.load(root)
     show_sessions(root, cfg)
     gh = github.client(cfg)

@@ -724,13 +724,14 @@ def send(session, text):
     or the send template of the command launcher. True if it was written,
     False if this session cannot be written to (headless, a command launcher
     without the send template, or a session that is not alive). ItmError if
-    the launcher failed: whoever sends may try again."""
+    the launcher failed, or tmux does not find its window now: whoever sends
+    may try again."""
     text = " ".join((text or "").split())
     if not text or not alive(session):
         return False
     if session.get("launcher") == "tmux" and session.get("target"):
         if not _tmux_is_session(session):
-            return False
+            raise ItmError("tmux does not find the window of %s" % session.get("name"))
         for keys in (["-l", text], ["Enter"]):
             sent = _tmux(["send-keys", "-t", session["target"]] + keys)
             if sent.returncode != 0:

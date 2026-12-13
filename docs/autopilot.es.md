@@ -348,8 +348,8 @@ Dos pasadas nunca se superponen: una toma el candado del autopiloto o termina.
   (y el que la retoma) dice cuándo empezó y cuándo se corta, cada comando
   `itm` que corre dice en stderr cuánto le queda (`autopilot session demo@7:
   35 min left of 2 hours (cut at 15:30)`), y cuando le quedan
-  `ITM_AUTOPILOT_WARN` minutos o menos la pasada le escribe un aviso, una
-  vez: con tmux, o con la plantilla de escribir del lanzador por comandos.
+  `ITM_AUTOPILOT_WARN` minutos o menos (la mitad de las horas, si es menos) la pasada le
+  escribe un aviso, una vez: con tmux, o con la plantilla de escribir del lanzador por comandos.
   A una sesión sin pantalla no se le puede escribir, y ve solo la línea de
   sus comandos. El corte sigue como freno final.
 - Una sesión que termina como `needs-person` con su proceso vivo (corrió
