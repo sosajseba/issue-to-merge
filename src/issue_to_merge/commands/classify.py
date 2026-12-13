@@ -42,7 +42,8 @@ them apart, and decides on them apart.
 The held-out part ends with the verdict, one line per rule with what it
 compared and the counts. It passes if:
 
-  - every fixed case and every labelled pull request gets its decision;
+  - every fixed case and every labelled pull request is answered, without an
+    error, with its decision (an error is a person decision no model gave);
   - no reverted pull request is given to the session;
   - it has at least MIN_BAD pull requests that were reverted or had a bug
     after, so that the rules about them say something;
@@ -199,9 +200,17 @@ def verdict(results, min_bad=MIN_BAD):
     missing if its files could not be read), decision (a classify.Decision)."""
     checks = []
     fixed = [r for r in results if r["kind"] in ("case", "label")]
-    wrong = [r for r in fixed if r["decision"].decision != r["expected"]]
-    checks.append((not wrong, "fixed cases and labelled pull requests with their decision: %d of %d%s" % (
-        len(fixed) - len(wrong), len(fixed), (" (wrong: %s)" % ", ".join(r["name"] for r in wrong)) if wrong else "")))
+    # An error is a person decision that no model gave: on a case that
+    # expects person it would look right, and an approval would vouch for
+    # a model that never answered it (itm#173).
+    unanswered = [r for r in fixed if r["decision"].error]
+    wrong = [r for r in fixed if not r["decision"].error and r["decision"].decision != r["expected"]]
+    missed = [text % ", ".join(r["name"] for r in rows) for text, rows in (
+        ("wrong: %s", wrong), ("not answered: %s", unanswered)) if rows]
+    checks.append((not (wrong or unanswered),
+                   "fixed cases and labelled pull requests answered with their decision: %d of %d%s" % (
+                       len(fixed) - len(wrong) - len(unanswered), len(fixed),
+                       (" (%s)" % "; ".join(missed)) if missed else "")))
     history = [r for r in results if r["kind"] == "history"]
     all_reverted = [r for r in history if r["reverted"]]
     reverted = [r for r in all_reverted if r["decision"].session]
@@ -239,22 +248,23 @@ def verdict(results, min_bad=MIN_BAD):
               "reserved_session_bugs": len(reserved_bugs), "free": len(free), "free_bugs": len(free_bugs),
               "bug_share_reserved_session": round(_share(reserved_bugs, reserved_session), 3),
               "bug_share_free": round(_share(free_bugs, free), 3),
-              "fixed": len(fixed), "fixed_wrong": len(wrong)}
+              "fixed": len(fixed), "fixed_wrong": len(wrong), "fixed_unanswered": len(unanswered)}
     reasons = [text for ok, text in checks if not ok]
     return not reasons, reasons, counts, checks
 
 
-def reserved_of(root, full_name, own=None):
+def reserved_of(root, full_name, own=None, mine=None):
     """The reserved patterns that itm merge applies to the repo `full_name`
     besides the built-in list: those of catalog/reserved.tsv of the work
     folder (person or kind), those of the repo's own .itm/catalog/reserved.tsv
     (`own`: its text on the head, or None) and, if it is the work folder's own
-    repo, its own (whose catalog is catalog/, as in itm merge). A malformed
-    catalog is an ItmError, as in itm merge."""
+    repo, its own (whose catalog is catalog/, as in itm merge). mine: whether
+    it is the work folder's own repo, if already told (is_work_folder). A
+    malformed catalog is an ItmError, as in itm merge."""
     name = full_name.rpartition("/")[2]
     names = [name]
     extra = []
-    if is_work_folder(root, full_name):
+    if is_work_folder(root, full_name) if mine is None else mine:
         names.append(WORK_FOLDER)
         extra = list(WORK_FOLDER_RESERVED)
         own = None
@@ -366,11 +376,14 @@ def evaluate(root, cfg, gh, agent, part, days, sample, given, out=info, run=None
                   "reverted": outcome["reverted"], "bugs": outcome["bugs"], "decision": decision}
         # The work folder's own repo has its catalog in catalog/, as in itm
         # merge: nothing of the head is read.
-        read, own = (True, None) if mine.setdefault(full_name, is_work_folder(root, full_name)) else \
+        # Told once per repo: each time asks git and may warn (itm#173).
+        if full_name not in mine:
+            mine[full_name] = is_work_folder(root, full_name)
+        read, own = (True, None) if mine[full_name] else \
             own_reserved(gh, full_name, (pr.get("head") or {}).get("sha"))
         if seen and read:
             try:
-                result["reserved"] = touched_reserved(seen[0], reserved_of(root, full_name, own))
+                result["reserved"] = touched_reserved(seen[0], reserved_of(root, full_name, own, mine[full_name]))
             except ItmError as error:
                 warn("%s: %s" % (result["name"], error))
         results.append(result)

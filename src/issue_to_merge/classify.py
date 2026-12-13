@@ -152,7 +152,7 @@ def with_previous_blobs(gh, full_name, base_sha, head_sha, files):
     GitHub lists the files against, not the tip of the base branch, which may
     have changed it since), so that a pure rename can be told. What cannot be
     read stays without it, and the file is not seen."""
-    from .github import GitHubError, quote
+    from .github import quote
     wanted = [item for item in files if item.get("status") == "renamed" and item.get("previous_filename")
               and item.get("patch") is None]
     if not wanted or not base_sha or not head_sha:
@@ -160,7 +160,9 @@ def with_previous_blobs(gh, full_name, base_sha, head_sha, files):
     try:
         compared = gh.get("repos/%s/compare/%s...%s" % (full_name, base_sha, head_sha)) or {}
         merge_base = (compared.get("merge_base_commit") or {}).get("sha")
-    except (GitHubError, AttributeError):
+    except (ItmError, AttributeError):
+        # Not only GitHubError: a 2xx answer that is not JSON is an ItmError,
+        # and the file is then not seen, as any other it cannot read (itm#173).
         merge_base = None
     if not isinstance(merge_base, str) or not merge_base:
         return list(files)
@@ -170,7 +172,7 @@ def with_previous_blobs(gh, full_name, base_sha, head_sha, files):
         if any(item is other for other in wanted):
             try:
                 data = gh.get("repos/%s/contents/%s" % (full_name, quote(before)), {"ref": merge_base})
-            except GitHubError:
+            except ItmError:
                 data = None
             if isinstance(data, dict) and data.get("type") == "file" and isinstance(data.get("sha"), str):
                 item = dict(item, previous_sha=data["sha"])
