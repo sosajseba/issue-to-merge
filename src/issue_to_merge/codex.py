@@ -1,0 +1,587 @@
+"""The Codex CLI adapter (agents.Adapter): launch, resume and follow Codex
+sessions with the guarantees of a Claude Code session.
+
+The command of a session is the interactive Codex (`codex [PROMPT]`, and
+`codex resume <id> [PROMPT]`), with:
+
+  --model and model_reasoning_effort   the level and effort of the request
+  --sandbox danger-full-access         a session commits, pushes and installs
+  --ask-for-approval never             like Claude Code's auto mode: nobody
+                                       answers a question; what must not run is
+                                       denied by the hook
+  -c hooks.PreToolUse / PermissionRequest
+                                       the permission hook,
+                                       `itm autopilot permission --agent codex`,
+                                       on every tool call: it denies with the
+                                       same rules as the Claude Code hook
+  --dangerously-bypass-hook-trust      the hook is itm's own, written on that
+                                       command line: Codex would otherwise wait
+                                       for the person to trust it
+  -c projects={<root>={trust_level="trusted"}}
+                                       the work folder trusted for this run:
+                                       otherwise Codex asks the person
+  -c mcp_servers={} and --disable apps, plugins, ...
+                                       no MCP server, connector or plugin: the
+                                       hook also denies any mcp__ tool
+
+Codex does not take a session id up front. itm keeps its own id (a UUID, the
+record's session_id) and writes it in the first prompt as a tag; the Codex id
+is the one of the rollout (~/.codex/sessions, or $CODEX_HOME/sessions) whose
+first message carries that tag. Resuming, the cost and the activity go
+through that rollout and those of its subagents (same session_id).
+
+What it does not do (docs/autopilot.md): a price in USD (only tokens), the
+weekly cap (ITM_AUTOPILOT_WEEKLY_CAP set stops the launches), the catch-up
+figures, the classifier of itm merge (an agent that cannot classify gives
+every pull request to the person), permission settings for a manual session,
+and the helper agents and skills.
+"""
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+from . import agents
+from .base import ItmError
+
+# The tag of the first prompt: how itm finds the rollout of the session.
+TAG = "[itm session %s]"
+TAG_RE = re.compile(r"\[itm session ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]")
+# How much of a rollout is read looking for its first message.
+HEAD_LINES = 400
+HEAD_BYTES = 4 * 1024 * 1024
+
+# What a session never has: connectors (apps), plugins, a browser or the
+# computer. unified_exec keeps terminals open that take input later: without
+# it, each shell call is one command the hook reads whole. Code mode
+# (code_mode_host) stays: in Codex 0.177 every tool call, the shell and
+# apply_patch included, goes through it, and without it a session has no tool.
+DISABLED_FEATURES = ("apps", "plugins", "remote_plugin", "browser_use", "browser_use_external", "in_app_browser",
+                     "computer_use", "unified_exec")
+
+
+def codex_home(environ=None):
+    environ = os.environ if environ is None else environ
+    own = environ.get("CODEX_HOME")
+    return Path(os.path.expanduser(own)) if own else Path(os.path.expanduser("~")) / ".codex"
+
+
+def rollouts(home=None):
+    """The rollout files of every session, the newest first (their names
+    start with the time)."""
+    folder = (home or codex_home()) / "sessions"
+    if not folder.is_dir():
+        return []
+    return sorted(folder.rglob("rollout-*.jsonl"), key=lambda path: path.name, reverse=True)
+
+
+def _lines(path, limit=None):
+    """The JSON entries of a rollout, skipping a line half written."""
+    read = 0
+    try:
+        with open(str(path), "rb") as handle:
+            for number, raw in enumerate(handle):
+                read += len(raw)
+                if limit is not None and (number >= limit or read > HEAD_BYTES):
+                    return
+                try:
+                    entry = json.loads(raw.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if isinstance(entry, dict):
+                    yield entry
+    except OSError:
+        return
+
+
+def meta(path):
+    """(id, session_id) of a rollout from its first line, or None."""
+    for entry in _lines(path, limit=1):
+        payload = entry.get("payload") if entry.get("type") == "session_meta" else None
+        if isinstance(payload, dict) and isinstance(payload.get("id"), str):
+            return payload["id"], payload.get("session_id") or payload["id"]
+    return None
+
+
+def _user_texts(entry):
+    """The texts of a user message of a rollout line."""
+    payload = entry.get("payload") if isinstance(entry.get("payload"), dict) else {}
+    if entry.get("type") == "event_msg" and payload.get("type") == "user_message":
+        if isinstance(payload.get("message"), str):
+            yield payload["message"]
+    if entry.get("type") == "response_item" and payload.get("type") == "message" and payload.get("role") == "user":
+        for block in payload.get("content") if isinstance(payload.get("content"), list) else ():
+            if isinstance(block, dict) and isinstance(block.get("text"), str):
+                yield block["text"]
+
+
+# The context Codex records as user messages before the task, each in its
+# envelope: the instructions of AGENTS.md, and tags such as
+# <environment_context> or <user_instructions>. A task that starts with
+# other markup is still the task.
+CONTEXT = re.compile(r"^(?:# AGENTS\.md instructions for |<(?:[a-z_]+_)?(?:context|instructions)>)")
+
+
+def tagged(path, session_id):
+    """Whether a session's own rollout (not a subagent's) started with the
+    task of the itm session: its first user message that is not context ends
+    with the tag. A later message that quotes the tag does not count."""
+    found = meta(path)
+    if found is None or found[0] != found[1]:
+        return False
+    for entry in _lines(path, limit=HEAD_LINES):
+        for text in _user_texts(entry):
+            if CONTEXT.match(text.lstrip()):
+                continue
+            return text.rstrip().endswith(TAG % session_id)
+    return False
+
+
+def toml_string(text):
+    """A TOML basic string: backslash, quote and control characters escaped,
+    every other character as it is (TOML is UTF-8; json.dumps would write a
+    character outside the BMP as a surrogate pair, which TOML refuses)."""
+    out = []
+    for char in text:
+        if char in ('"', "\\"):
+            out.append("\\" + char)
+        elif ord(char) < 0x20 or ord(char) == 0x7F:
+            out.append("\\u%04X" % ord(char))
+        else:
+            out.append(char)
+    return '"' + "".join(out) + '"'
+
+
+# The root marker of a project, fixed on the command line of every session
+# (project_root_markers): the folders Codex reads as project layers are then
+# the ones project_folders() names, whatever the person's configuration says.
+ROOT_MARKER = ".git"
+
+
+def project_folders(root):
+    """The folders whose .codex/ Codex reads as project layers for a session
+    started in root: from the project root (the first folder up with .git)
+    down to root. Without a .git anywhere up, every folder up to the root of
+    the disk: it never guesses fewer."""
+    root = Path(root).resolve()
+    chain = [root] + list(root.parents)
+    for index, folder in enumerate(chain):
+        if os.path.lexists(str(folder / ROOT_MARKER)):
+            return list(reversed(chain[:index + 1]))
+    return list(reversed(chain))
+
+
+def project_layers(root):
+    """The .codex/ folders of the project layers of a session started in
+    root, except the person's own Codex home. Any of them refuses the launch,
+    without reading it: with the trust bypass Codex would run whatever hooks
+    it brings, and a hook is a command with effects whatever itm decides."""
+    home = codex_home().resolve()
+    found = []
+    for folder in project_folders(root):
+        layer = folder / ".codex"
+        if os.path.lexists(str(layer)) and layer.resolve() != home:
+            found.append(layer)
+    return found
+
+
+# --- the permission hook -----------------------------------------------------------
+
+# The beginning of each file a patch of apply_patch touches.
+# Codex trims each line of a patch: a header indented, or with spaces after
+# its colon, still counts.
+# A file header of a patch, on a line already stripped of every space.
+PATCH_FILE = re.compile(r"\*\*\*\s*(?:Add File|Update File|Delete File|Move to):\s*(.+)\Z")
+# What looks like one, however it is spaced or written: Codex trims any
+# space around its headers, so a line like this that is not read as a header
+# could still name a file.
+PATCH_LIKE = re.compile(r"\*\s*\*\s*\*.*\b(?:add|update|delete|move)\b", re.IGNORECASE)
+
+
+def patch_files(text):
+    """The files a patch names, or [] if a line looks like a header and was
+    not read as one: then nothing can be told and the edit is denied."""
+    files = []
+    # Only \n ends a line, as for Codex: splitlines() would cut at other
+    # separators Codex keeps inside a name.
+    for line in (text or "").split("\n"):
+        stripped = line.strip()
+        found = PATCH_FILE.match(stripped)
+        if found:
+            files.append(found.group(1).strip())
+        elif PATCH_LIKE.match(stripped):
+            return []
+    return files
+
+
+# The shell tools of Codex: a request of one of them is always a Bash request,
+# and without a command it can read, it is denied.
+SHELL_TOOLS = ("Bash", "exec_command", "shell", "shell_command", "local_shell", "container.exec", "write_stdin")
+# The keys under which a tool may carry a command or input for a shell.
+COMMAND_KEYS = ("command", "cmd", "chars", "script", "argv", "input")
+
+
+def _text(value):
+    """A command as a text: a string, or a list of strings joined; None for
+    anything else (the rule "unreadable" denies it)."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list) and all(isinstance(word, str) for word in value):
+        return " ".join(value)
+    return None
+
+
+def requests_of(request):
+    """The Codex hook input as the requests the rules of agents.py read
+    (tool_name, tool_input, cwd): a shell call is one Bash request; a patch,
+    one Edit request per file it touches; an MCP call keeps its mcp__ name.
+    Any other tool is checked as a command when it carries one."""
+    tool = request.get("tool_name") if isinstance(request.get("tool_name"), str) else ""
+    data = request.get("tool_input")
+    cwd = request.get("cwd") if isinstance(request.get("cwd"), str) else ""
+    base = {"cwd": cwd} if cwd else {}
+    if not tool:
+        # A request without a tool: the rule "unreadable" denies it.
+        return [dict(base, tool_name="Bash", tool_input={"command": None})]
+    if tool.startswith("mcp__"):
+        return [dict(base, tool_name=tool, tool_input=data if isinstance(data, dict) else {})]
+    if tool in ("apply_patch", "Edit", "Write"):
+        patch = data.get("command") if isinstance(data, dict) else data
+        if not isinstance(patch, str) and isinstance(data, dict):
+            patch = data.get("patch") or data.get("input")
+        files = patch_files(patch) if isinstance(patch, str) else []
+        if not files:
+            # A patch whose files cannot be named: the rule "unreadable"
+            # denies an edit whose path is not a text.
+            return [dict(base, tool_name="Edit", tool_input={"file_path": {"unnamed": True}})]
+        return [dict(base, tool_name="Edit", tool_input={"file_path": name}) for name in files]
+    if tool in SHELL_TOOLS:
+        command = None
+        if isinstance(data, dict):
+            command = next((_text(data[key]) for key in COMMAND_KEYS if key in data), None)
+        elif data is not None:
+            command = _text(data)
+        return [dict(base, tool_name="Bash", tool_input={"command": command})]
+    if not isinstance(data, dict):
+        data = {}
+    for key in COMMAND_KEYS:
+        if key in data:
+            command = _text(data.get(key)) if key in data else None
+            return [dict(base, tool_name="Bash", tool_input={"command": command})]
+    return [dict(base, tool_name=tool, tool_input=data)]
+
+
+def decide(request, root, session):
+    """The decision of the Codex hook: the event's own answer, a deny with the
+    first rule of agents.PERMISSION_RULES that denies, or {} (Codex goes on as
+    it would). The hook is only on the command line of an autopilot session:
+    without the marker it still decides (session (`?`, 0)), it never lets a
+    request through for lack of it."""
+    if not isinstance(request, dict):
+        return _deny("PreToolUse", "The permission hook of the autopilot could not read the request: denied.")
+    event = request.get("hook_event_name") if request.get("hook_event_name") in ("PreToolUse", "PermissionRequest") \
+        else "PreToolUse"
+    for each in requests_of(request):
+        answer = agents.decide_permission(each, root, session or ("?", 0))
+        decision = (answer.get("hookSpecificOutput") or {}).get("decision") or {}
+        if decision.get("behavior") != "allow":
+            return _deny(event, decision.get("message") or "The permission hook of the autopilot denied it.")
+    if event == "PermissionRequest":
+        return {"hookSpecificOutput": {"hookEventName": event, "decision": {"behavior": "allow"}}}
+    return {}
+
+
+def _deny(event, message):
+    if event == "PermissionRequest":
+        return {"hookSpecificOutput": {"hookEventName": event, "decision": {"behavior": "deny", "message": message}}}
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": message}}
+
+
+# --- the screen --------------------------------------------------------------------
+
+# The approval dialog: its question alone at the start of a line (with the
+# border of the box), or its footer. Anywhere else it is text.
+CODEX_PERMISSION = re.compile(
+    "^[ \\t\u2502\u258c]*(?:Would you like to (?:run the following command|make the following edits)\\?"
+    "|Press enter to confirm or esc to cancel)", re.MULTILINE)
+# A turn running: the status line "Working (12s \u2022 esc to interrupt)", whatever
+# its header says.
+CODEX_WORKING = re.compile(r"\(\d+[smh][^)\n]*esc to interrupt\)", re.IGNORECASE)
+# Terminals or subagents of its own in the background.
+CODEX_BACKGROUND = re.compile(r"\b\d+ background (?:terminals?|agents?) running\b|\bWaiting for \d+ (?:background )?agents?\b",
+                              re.IGNORECASE)
+# The composer and the person's messages start with \u203a; the session's own
+# messages with the bullet \u2022.
+CODEX_BULLET = re.compile("^[ \\t]*\u2022", re.MULTILINE)
+CODEX_PROMPT = re.compile("^[ \\t\u258c]*\u203a[ \\t]*\\S", re.MULTILINE)
+
+
+def _waits_for_person(text, marks):
+    """The last line for the person, at the start of a line (after the
+    bullet), if nothing answered it: a new message of the session, or a
+    message of the person (a prompt line with text that is not the last one:
+    the last one is the composer, with its placeholder)."""
+    line = re.compile("^[ \\t\u2022]*(?:%s)" % "|".join(re.escape(m) for m in marks), re.MULTILINE)
+    last = None
+    for last in line.finditer(text):
+        pass
+    if last is None:
+        return False
+    end = text.find("\n", last.end())
+    if end < 0:
+        return True
+    if CODEX_BULLET.search(text, end + 1):
+        return False
+    prompts = list(CODEX_PROMPT.finditer(text, end + 1))
+    return len(prompts) < 2
+
+
+class Codex(agents.Adapter):
+    name = "codex"
+    helpers = None
+    # The default models of each level, overridable by ITM_AUTOPILOT_CODEX_<LEVEL>
+    # and by the levels of catalog/models.tsv.
+    models = {"small": "gpt-6-luna", "medium": "gpt-6.2-sol", "large": "gpt-6.3-astra"}
+    watches = True
+
+    def __init__(self, cfg=None, home=None):
+        super().__init__(cfg)
+        self.home = home
+        # Its hook runs the same rules as Claude Code's.
+        self.denials = tuple(name for name, _ in agents.PERMISSION_RULES)
+        self.models = dict(self.models)
+        own_models = []
+        for level in agents.LEVELS:
+            own = self.setting("ITM_AUTOPILOT_CODEX_%s" % level.upper())
+            if own:
+                self.models[level] = own
+                own_models.append(level)
+        self.own_models = tuple(own_models)
+        self._ids, self._meta = {}, {}
+
+    @property
+    def executable(self):
+        return self.setting("ITM_AUTOPILOT_CODEX_COMMAND", "codex")
+
+    def hook_command(self, root):
+        """The hook, and exit code 2 with a reason if it fails to run at all
+        (the interpreter, the package, a crash): Codex blocks the call on 2,
+        so a hook that breaks denies instead of letting the call through."""
+        line = agents._shell_line([agents._portable(sys.executable), "-m", "issue_to_merge", "autopilot",
+                                   "permission", "--agent", "codex", "--root",
+                                   agents._portable(Path(root).resolve())])
+        if sys.platform.startswith("win"):
+            return line + " || (echo the permission hook of the autopilot failed: denied 1>&2 & exit /b 2)"
+        return line + " || { echo 'the permission hook of the autopilot failed: denied' >&2; exit 2; }"
+
+    def hooks_value(self, root):
+        """The hook as a TOML value for -c: one handler with no matcher, so it
+        runs on every tool call."""
+        return '[{hooks=[{type="command",command=%s,timeout=60}]}]' % toml_string(self.hook_command(root))
+
+    def not_launchable(self, root, launcher=None):
+        """A work folder with a project layer (.codex/) of Codex: the trust
+        bypass would run any hook it brings, unreviewed. The headless
+        launcher: the interactive Codex needs a terminal."""
+        found = project_layers(root)
+        if found:
+            return ("Codex would read the project configuration of %s, and with the trust bypassed for the hook of "
+                    "itm it would run any hook it brings; take it out of the work folder and the folders above it up "
+                    "to the one with .git" % ", ".join(map(str, found)))
+        if launcher == "headless":
+            return ("the interactive Codex needs a terminal and the headless launcher gives it none; use tmux or "
+                    "command (ITM_AUTOPILOT_LAUNCHER)")
+        return None
+
+    def prepare(self, root):
+        """Nothing to write: the hook goes on the command line. It refuses
+        what not_launchable refuses (a resume goes through here too)."""
+        reason = self.not_launchable(root)
+        if reason:
+            raise ItmError("%s: nothing is launched." % reason)
+        return None
+
+    def options(self, root, model, effort):
+        if not isinstance(model, str) or not agents._MODEL_RE.match(model):
+            raise ItmError("%r is not a model name" % (model,))
+        if effort not in agents.EFFORTS:
+            raise ItmError("%r is not an effort (%s)" % (effort, ", ".join(agents.EFFORTS)))
+        hooks = self.hooks_value(root)
+        argv = ["--model", model, "-c", 'model_reasoning_effort="%s"' % effort,
+                "--sandbox", "danger-full-access", "--ask-for-approval", "never",
+                "--dangerously-bypass-hook-trust",
+                # The hooks on even if the person's configuration turns them
+                # off (features.hooks=false): without them there is no gate.
+                "--enable", "hooks",
+                "-c", "hooks.PreToolUse=%s" % hooks, "-c", "hooks.PermissionRequest=%s" % hooks,
+                "-c", "mcp_servers={}",
+                # The project layers are the ones prepare() checked.
+                "-c", "project_root_markers=[%s]" % toml_string(ROOT_MARKER),
+                # The work folder trusted for this run only: the interactive
+                # Codex would otherwise stop asking the person.
+                "-c", "projects={%s={trust_level=\"trusted\"}}" % toml_string(str(Path(root).resolve()))]
+        for feature in DISABLED_FEATURES:
+            argv += ["--disable", feature]
+        return argv
+
+    def command(self, root, session_id, prompt, model, effort, resume=False):
+        if not isinstance(session_id, str) or not agents.UUID_RE.match(session_id):
+            raise ItmError("The id of a session is a UUID: %r." % session_id)
+        if not isinstance(prompt, str) or not prompt.strip() or prompt.lstrip().startswith("-"):
+            raise ItmError("The prompt of a session is a text that does not start with '-'.")
+        options = self.options(root, model, effort)
+        if resume:
+            codex_id = self.codex_id(session_id)
+            if codex_id is None:
+                raise ItmError("the Codex session of %s is not among its rollouts (%s): it cannot be resumed"
+                               % (session_id, self.home_folder() / "sessions"))
+            return [self.executable, "resume"] + options + [codex_id, prompt]
+        # The tag goes last: the prompt is still the task.
+        return [self.executable] + options + [prompt + "\n\n" + TAG % session_id]
+
+    def home_folder(self):
+        return self.home or codex_home()
+
+    def meta(self, path):
+        """meta(path), read once: the first line of a rollout never changes."""
+        key = str(path)
+        if key in self._meta:
+            return self._meta[key]
+        found = meta(path)
+        if found is not None:
+            # A rollout just created may not have its first line yet: read again next time.
+            self._meta[key] = found
+        return found
+
+    def codex_id(self, session_id):
+        """The id Codex gave the session with the tag of session_id, or None."""
+        if session_id in self._ids:
+            return self._ids[session_id][0]
+        found = None
+        for path in rollouts(self.home_folder()):
+            ids = self.meta(path)
+            if found is None:
+                if ids is not None and tagged(path, session_id):
+                    found, first = ids[0], path.name
+            elif ids is not None and found in ids:
+                # A resume may copy the first task into a rollout of its own:
+                # the session starts at the oldest rollout with its id, read
+                # once (its first line only) and then the bound of files().
+                first = path.name
+        if found is None:
+            return None
+        self._ids[session_id] = (found, first)
+        return found
+
+    def files(self, session_id):
+        """The rollouts of the session: its own and its subagents'; a resumed
+        one may add another with the same id. Only those named from its own
+        on (the name starts with the time): an older one is never opened."""
+        codex_id = self.codex_id(session_id)
+        if codex_id is None:
+            return []
+        first = self._ids[session_id][1]
+        found = []
+        for path in rollouts(self.home_folder()):
+            if path.name < first:
+                break  # newest first: the rest are older than the session
+            ids = self.meta(path)
+            if ids is not None and codex_id in ids:
+                found.append(path)
+        return found
+
+    def cost(self, session_id):
+        """Tokens per model, from the token_usage_record lines (each response
+        once, even if a resume copied it). Codex records no price: cost_usd is
+        None, and the history and the summary show only the tokens."""
+        files = self.files(session_id)
+        if not files:
+            return None
+        models, seen = {}, set()
+        for path in files:
+            for entry in _lines(path):
+                payload = entry.get("payload") if entry.get("type") == "token_usage_record" else None
+                if not isinstance(payload, dict) or not isinstance(payload.get("usage"), dict):
+                    continue
+                # A copied line keeps its response id, or its turn and time.
+                key = payload.get("response_id") or (payload.get("turn_id"), entry.get("timestamp"),
+                                                     json.dumps(payload["usage"], sort_keys=True))
+                if key in seen:
+                    continue
+                seen.add(key)
+                usage = payload["usage"]
+                number = {name: value if isinstance(value, int) and not isinstance(value, bool) else 0
+                          for name, value in usage.items()}
+                cached = number.get("cached_input_tokens", 0)
+                written = number.get("cache_write_input_tokens", 0)
+                counts = models.setdefault(payload.get("model") or "?", {
+                    "input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0,
+                    "output_tokens": 0})
+                counts["input_tokens"] += max(0, number.get("input_tokens", 0) - cached - written)
+                counts["cache_creation_input_tokens"] += written
+                counts["cache_read_input_tokens"] += cached
+                counts["output_tokens"] += number.get("output_tokens", 0)
+        total = sum(sum(counts.values()) for counts in models.values())
+        return {"models": models, "tokens": total, "cost_usd": None}
+
+    def activity(self, session_id):
+        """The turn ended when the last turn event of its own rollout is
+        task_complete (not task_started); the last activity is when a rollout
+        of the session was last written."""
+        files = self.files(session_id)
+        own = [path for path in files if self.meta(path) == (self.codex_id(session_id),) * 2]
+        if not own:
+            return None
+        try:
+            last = max(path.stat().st_mtime for path in files)
+        except OSError:
+            return None
+        ended = False
+        for entry in _lines(sorted(own, key=lambda path: path.name)[-1]):
+            payload = entry.get("payload") if entry.get("type") == "event_msg" else None
+            kind = payload.get("type") if isinstance(payload, dict) else None
+            if kind == "task_started":
+                ended = False
+            elif kind in ("task_complete", "turn_aborted"):
+                ended = kind == "task_complete"
+        return ended, last
+
+    def budget(self, state_dir=None):
+        """Codex has no call that reads the week's usage before launching: with
+        ITM_AUTOPILOT_WEEKLY_CAP set, nothing launches (fail closed)."""
+        if not self.setting("ITM_AUTOPILOT_WEEKLY_CAP").strip():
+            return None
+        return False, ("ITM_AUTOPILOT_WEEKLY_CAP is not read for Codex: nothing is launched; take it out of the "
+                       "configuration to launch Codex sessions without a weekly cap")
+
+    def screen(self, text):
+        if not isinstance(text, str) or not text.strip():
+            return None
+        if CODEX_PERMISSION.search(text):
+            return agents.SCREEN_PERMISSION
+        if CODEX_WORKING.search(text):
+            return agents.SCREEN_WORKING
+        return agents.SCREEN_PERSON
+
+    def watch(self, text, marks=(agents.PERSON_MARK,)):
+        """The same order as Claude Code: the approval dialog, a turn running,
+        the line for the person not answered, terminals or agents of its own,
+        idle."""
+        if not isinstance(text, str):
+            return None
+        if CODEX_PERMISSION.search(text):
+            return agents.WATCH_PERMISSION
+        if CODEX_WORKING.search(text):
+            return agents.WATCH_WORKING
+        if _waits_for_person(text, marks):
+            return agents.WATCH_PERSON
+        if CODEX_BACKGROUND.search(text):
+            return agents.WATCH_OWN
+        return agents.WATCH_IDLE
+
+
+# Registered here, so importing either module first works (agents.py imports
+# this one at its end).
+agents.ADAPTERS["codex"] = Codex

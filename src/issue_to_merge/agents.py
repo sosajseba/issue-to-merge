@@ -1,5 +1,5 @@
 """What the autopilot needs from a coding agent, and the first adapter:
-Claude Code.
+Claude Code (the second, Codex, is in codex.py).
 
 An adapter gives the autopilot five things:
 
@@ -227,6 +227,12 @@ class Adapter:
     def prepare(self, root):
         """Write what the permission gate needs before a launch."""
         raise NotImplementedError
+
+    def not_launchable(self, root, launcher=None):
+        """Why no session of this agent can be launched from this work folder
+        with this launcher (None: not chosen yet), or None. The pass asks it
+        before taking any issue: a launch that would fail never takes one."""
+        return None
 
     def classify_command(self, model, system, schema):
         """The argument list that asks the model, once and without tools,
@@ -1100,6 +1106,10 @@ class ClaudeCode(Adapter):
 
 ADAPTERS = {"claude": ClaudeCode}
 
+# The Codex adapter lives in codex.py, on top of this module, and registers
+# itself in ADAPTERS.
+from . import codex  # noqa: E402,F401
+
 
 def adapter(name, cfg=None):
     """The adapter of an agent, with its gate checked."""
@@ -1112,16 +1122,41 @@ def adapter(name, cfg=None):
 
 def configure_permission(parser):
     parser.add_argument("--root", required=True, help="the work folder of the session")
+    parser.add_argument("--agent", choices=("claude", "codex"), default="claude",
+                        help="the agent whose request it reads and answers (default: claude)")
+
+
+def _execute_codex(args, stdin, stdout):
+    """The hook of a Codex session (codex.py): it is only on the command line
+    of an autopilot session, so it always decides, and if anything fails it
+    denies."""
+    from . import codex
+    try:
+        try:
+            session = current_session()
+        except ItmError:
+            session = None
+        answer = codex.decide(json.loads(stdin.read() or "{}"), args.root, session)
+    except Exception as error:  # noqa: BLE001 - the hook never breaks the session
+        # Exit code 2 blocks the call for either event, with the reason on
+        # the standard error: no answer of the wrong event's shape.
+        sys.stderr.write("The permission hook of the autopilot could not decide (%s): denied.\n" % error)
+        return 2
+    stdout.write(json.dumps(answer) + "\n")
+    return 0
 
 
 def execute_permission(args, stdin=None, stdout=None):
-    """The PermissionRequest hook: reads Claude Code's request from the
-    standard input and writes the decision. Outside an autopilot session it
-    decides nothing ({}). Inside one, if anything fails (a request it cannot
-    read, a marker that is not <repo>@<n>), it denies: an approval it cannot
-    give is never left to another mode of the agent."""
+    """The permission hook: reads the agent's request from the standard
+    input and writes the decision. Claude Code (PermissionRequest): outside
+    an autopilot session it decides nothing ({}). Inside one, if anything
+    fails (a request it cannot read, a marker that is not <repo>@<n>), it
+    denies: an approval it cannot give is never left to another mode of the
+    agent. Codex (--agent codex, PreToolUse): see codex.decide."""
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
+    if getattr(args, "agent", "claude") == "codex":
+        return _execute_codex(args, stdin, stdout)
     if not os.environ.get(SESSION_VARIABLE):
         answer = {}
     else:

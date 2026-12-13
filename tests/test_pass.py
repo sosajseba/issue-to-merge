@@ -314,6 +314,19 @@ class LaunchTest(PassCase):
         self.assertTrue(attention)
         self.assertIn("catalog/models.tsv, line 1", text)
 
+    def test_an_agent_that_cannot_launch_takes_no_issue(self):
+        # Asked before taking any: the issue keeps no in-progress, no comment and no needs-person.
+        self.issue(7)
+        self.issue(8)
+        self.agent_does(7, "work")
+        with mock.patch.object(self.adapter, "not_launchable", return_value="no terminal for it") as asked:
+            self.run_pass()
+        self.assertEqual(asked.call_args[0][1], self.launcher)
+        self.assertFalse(rounds.record_file(self.root, "demo@7").exists())
+        self.assertFalse(rounds.record_file(self.root, "demo@8").exists())
+        self.assertEqual(self.writes(), [])
+        self.assertIn("nothing is launched: no terminal for it", self.pass_output[-1])
+
     def test_a_label_github_does_not_take_is_tried_again(self):
         self.issue(7)
         self.agent_does(7, "work")
@@ -1074,6 +1087,25 @@ class ResumeTest(PassCase):
         self.assertEqual(self.labels(7), ["in-progress"])
         self.assertEqual([row["end"] for row in self.history()], ["resumed"])
         self.assertIsNone(self.history()[0]["catch_up"], "read once, when the session is closed")
+
+    def test_not_resumed_while_the_agent_cannot_launch_or_the_budget_is_closed(self):
+        # The same check as a launch, and the one resume is not spent.
+        self.issue(7)
+        self.agent_does(7, "die", "work")
+        self.run_pass()
+        self.started(7)
+        self.dead(7)
+        for blocked in ({"not_launchable": "no terminal for it"}, {"budget": (False, "the week is spent")}):
+            name, value = next(iter(blocked.items()))
+            with mock.patch.object(self.adapter, name, return_value=value):
+                self.run_pass()
+            self.assertIn("is not resumed: %s" % (value if name == "not_launchable" else value[1]),
+                          self.pass_output[-1])
+            self.assertFalse((self.out / "7.started-1").exists())
+            self.assertIsNone(self.record(7)["resumed"])
+            self.assertEqual(self.labels(7), ["in-progress"])
+        self.run_pass()
+        self.assertIn("--resume", self.started(7, 1)["argv"])
 
     def test_not_resumed_with_manual(self):
         self.issue(7)
