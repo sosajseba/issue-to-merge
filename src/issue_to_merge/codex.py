@@ -136,6 +136,58 @@ def tagged(path, session_id):
     return False
 
 
+def toml_string(text):
+    """A TOML basic string: backslash, quote and control characters escaped,
+    every other character as it is (TOML is UTF-8; json.dumps would write a
+    character outside the BMP as a surrogate pair, which TOML refuses)."""
+    out = []
+    for char in text:
+        if char in ('"', "\\"):
+            out.append("\\" + char)
+        elif ord(char) < 0x20 or ord(char) == 0x7F:
+            out.append("\\u%04X" % ord(char))
+        else:
+            out.append(char)
+    return '"' + "".join(out) + '"'
+
+
+def project_folders(root):
+    """The folders whose .codex/ Codex reads as project layers for a session
+    started in root: from the project root (the first folder up with .git,
+    its project_root_markers) down to root."""
+    root = Path(root).resolve()
+    chain = [root]
+    for folder in [root] + list(root.parents):
+        if folder != root:
+            chain.append(folder)
+        if os.path.lexists(str(folder / ".git")):
+            return list(reversed(chain))
+    return [root]
+
+
+def project_hooks(root):
+    """The files of a project layer that bring hooks of their own: with the
+    trust bypass Codex would run them, and a hook is a command with effects
+    whatever itm decides. A file it cannot read counts (fail closed)."""
+    found = []
+    home = codex_home().resolve()
+    for folder in project_folders(root):
+        layer = folder / ".codex"
+        if layer.resolve() == home:
+            continue  # the person's own Codex home, not a project layer
+        if os.path.lexists(str(layer / "hooks.json")):
+            found.append(layer / "hooks.json")
+        config_file = layer / "config.toml"
+        if os.path.lexists(str(config_file)):
+            try:
+                text = config_file.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                text = "hooks"
+            if re.search(r"\bhooks\b", text):
+                found.append(config_file)
+    return found
+
+
 # --- the permission hook -----------------------------------------------------------
 
 # The beginning of each file a patch of apply_patch touches.
@@ -312,11 +364,18 @@ class Codex(agents.Adapter):
 
     def hooks_value(self, root):
         """The hook as a TOML value for -c: one handler with no matcher, so it
-        runs on every tool call. A JSON string is a TOML basic string."""
-        return '[{hooks=[{type="command",command=%s,timeout=60}]}]' % json.dumps(self.hook_command(root))
+        runs on every tool call."""
+        return '[{hooks=[{type="command",command=%s,timeout=60}]}]' % toml_string(self.hook_command(root))
 
     def prepare(self, root):
-        """Nothing to write: the hook goes on the command line."""
+        """Nothing to write: the hook goes on the command line. It refuses a
+        work folder whose project layers bring hooks of their own: the trust
+        bypass would run them unreviewed."""
+        found = project_hooks(root)
+        if found:
+            raise ItmError("Codex would run the hooks of %s without anyone trusting them (the session bypasses the "
+                           "trust for the hook of itm): nothing is launched. Take them out of the work folder."
+                           % ", ".join(str(path) for path in found))
         return None
 
     def options(self, root, model, effort):
@@ -335,7 +394,7 @@ class Codex(agents.Adapter):
                 "-c", "mcp_servers={}",
                 # The work folder trusted for this run only: the interactive
                 # Codex would otherwise stop asking the person.
-                "-c", "projects={%s={trust_level=\"trusted\"}}" % json.dumps(str(Path(root).resolve()))]
+                "-c", "projects={%s={trust_level=\"trusted\"}}" % toml_string(str(Path(root).resolve()))]
         for feature in DISABLED_FEATURES:
             argv += ["--disable", feature]
         return argv

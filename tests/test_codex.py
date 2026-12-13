@@ -172,19 +172,25 @@ class HookTest(Folder):
             if denied:
                 self.assertIn("itm", answer["hookSpecificOutput"]["permissionDecisionReason"])
 
-    def test_the_hook_denies_when_it_fails(self):
-        for marker, request in (("demo@7", "{not json"), ("demo@x", json.dumps(shell("ls")))):
-            out = io.StringIO()
-            with mock.patch.dict(os.environ, {agents.SESSION_VARIABLE: marker}), \
-                    mock.patch("sys.stderr", io.StringIO()):
-                agents.execute_permission(SimpleNamespace(root=str(self.root), agent="codex"),
-                                          io.StringIO(request), out)
-            answer = json.loads(out.getvalue())
-            if request.startswith("{not"):
-                self.assertEqual(answer["hookSpecificOutput"]["permissionDecision"], "deny")
-            else:
-                # A marker it cannot read does not stop it deciding: ls is allowed.
-                self.assertEqual(answer, {})
+    def run_hook(self, marker, request):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {agents.SESSION_VARIABLE: marker}), mock.patch("sys.stderr", err):
+            code = agents.execute_permission(SimpleNamespace(root=str(self.root), agent="codex"),
+                                             io.StringIO(request), out)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_hook_blocks_with_exit_code_2_when_it_fails(self):
+        # Exit code 2 blocks either event: never an answer of the wrong event's shape.
+        code, out, err = self.run_hook("demo@7", "{not json")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("denied", err)
+        request = json.dumps(dict(shell("ls", self.worktree), hook_event_name="PermissionRequest"))
+        with mock.patch.object(codex, "decide", side_effect=RuntimeError("boom")):
+            code, out, err = self.run_hook("demo@7", request)
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("boom", err)
+        # A marker it cannot read does not stop it deciding: ls is allowed.
+        self.assertEqual(self.run_hook("demo@x", json.dumps(shell("ls")))[:2], (0, "{}\n"))
 
 
 class GateTest(unittest.TestCase):
@@ -262,6 +268,51 @@ class CommandTest(Folder):
         with mock.patch.object(adapter, "hook_command", return_value='py "a b" \\x'):
             value = adapter.hooks_value(self.root)
         self.assertEqual(value, '[{hooks=[{type="command",command="py \\"a b\\" \\\\x",timeout=60}]}]')
+
+    def test_a_path_outside_the_bmp_is_valid_toml(self):
+        root = self.tmp / "work \U0001F600 \"q\""
+        root.mkdir()
+        argv = codex.Codex(home=self.home).command(root, SID, "x", "m", "low")
+        values = [word for word in argv if word.startswith(("hooks.", "projects="))]
+        self.assertEqual(len(values), 3)
+        for word in values:
+            self.assertNotIn("\\ud83d", word.lower())
+        try:
+            import tomllib
+        except ImportError:  # Python before 3.11: the escapes above are what is checked
+            return
+        projects = tomllib.loads(values[-1])["projects"]
+        self.assertEqual(list(projects), [str(root.resolve())])
+        hook = tomllib.loads(values[0].replace("hooks.PreToolUse=", "h="))["h"][0]["hooks"][0]["command"]
+        self.assertIn(str(root.resolve()), hook)
+
+    def test_a_work_folder_with_codex_hooks_of_its_own_is_not_launched(self):
+        adapter = codex.Codex(home=self.home)
+        self.assertIsNone(adapter.prepare(self.root))
+        # A repo of repos/ is not a project layer of a session started at the root.
+        write(self.worktree / ".codex" / "hooks.json", "{}")
+        write(self.root / ".codex" / "config.toml", "model = \"x\"\n")
+        self.assertIsNone(adapter.prepare(self.root))
+        write(self.root / ".codex" / "config.toml", "[[hooks.PreToolUse]]\n")
+        with self.assertRaisesRegex(ItmError, "nothing is launched"):
+            adapter.prepare(self.root)
+        os.remove(str(self.root / ".codex" / "config.toml"))
+        write(self.root / ".codex" / "hooks.json", "{}")
+        with self.assertRaisesRegex(ItmError, "hooks.json"):
+            adapter.prepare(self.root)
+
+    def test_the_project_layers_go_up_to_the_git_root(self):
+        write(self.tmp / ".codex" / "hooks.json", "{}")
+        (self.root / ".git").mkdir()
+        self.assertIsNone(codex.Codex(home=self.home).prepare(self.root))
+        os.rmdir(str(self.root / ".git"))
+        (self.tmp / ".git").mkdir()
+        self.assertEqual(codex.project_folders(self.root), [self.tmp, self.root])
+        with self.assertRaises(ItmError):
+            codex.Codex(home=self.home).prepare(self.root)
+        # The person's own Codex home is not a project layer.
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.tmp / ".codex")}):
+            self.assertIsNone(codex.Codex().prepare(self.root))
 
     def test_a_resumed_session_takes_the_codex_id(self):
         rollout(self.home, "rollout-2026-12-13T10-00-00-%s.jsonl" % CODEX_ID, CODEX_ID,

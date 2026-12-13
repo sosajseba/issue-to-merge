@@ -1132,9 +1132,10 @@ def _execute_codex(args, stdin, stdout):
             session = None
         answer = codex.decide(json.loads(stdin.read() or "{}"), args.root, session)
     except Exception as error:  # noqa: BLE001 - the hook never breaks the session
-        warn("the permission hook of the autopilot did not decide: %s" % error)
-        answer = codex._deny("PreToolUse", "The permission hook of the autopilot could not decide (%s): denied."
-                             % error)
+        # Exit code 2 blocks the call for either event, with the reason on
+        # the standard error: no answer of the wrong event's shape.
+        sys.stderr.write("The permission hook of the autopilot could not decide (%s): denied.\n" % error)
+        return 2
     stdout.write(json.dumps(answer) + "\n")
     return 0
 
