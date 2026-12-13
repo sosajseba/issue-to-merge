@@ -267,6 +267,11 @@ class Adapter:
         adapter follows that one from then on (see agent_id)."""
         return None
 
+    def resume_blocked(self, session_id):
+        """Why the session cannot be resumed now but may be later (the pass
+        does not spend its one resume), or None."""
+        return None
+
     def budget(self, state_dir=None):
         """None if there is no budget, or (allowed, reason). Without the figure
         nothing launches. state_dir: where a call may leave its files."""

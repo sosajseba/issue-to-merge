@@ -532,19 +532,27 @@ class Pass:
                 catch_up = adapter.catch_up(record["session_id"])
             except (ItmError, OSError, NotImplementedError) as error:
                 warn("what catching up cost %s could not be read: %s" % (record["name"], error))
-        tokens = (cost or {}).get("tokens")
+        tokens, usd = (cost or {}).get("tokens"), (cost or {}).get("cost_usd")
+        usd = usd if isinstance(usd, (int, float)) and not isinstance(usd, bool) else None
         if end == RESUMED:
-            # The agent's figure is the whole session's, the resumed part
+            # The agent's figures are the whole session's, the resumed part
             # included: the row of the close counts only what came after.
             record["counted_tokens"] = tokens if isinstance(tokens, int) else None
-        elif isinstance(tokens, int) and isinstance(record.get("counted_tokens"), int):
-            tokens = max(0, tokens - record["counted_tokens"])
+            record["counted_usd"] = usd
+        else:
+            if isinstance(tokens, int) and isinstance(record.get("counted_tokens"), int):
+                tokens = max(0, tokens - record["counted_tokens"])
+            counted = record.get("counted_usd")
+            # A figure below the one counted started again with the resumed
+            # process: it is already only what came after.
+            if usd is not None and isinstance(counted, (int, float)) and usd >= counted:
+                usd = round(usd - counted, 6)
         _append(history_file(self.root), {
             "at": round(now(), 3), "repo": record["repo"], "number": record["number"], "kind": record.get("kind"),
             "title": record.get("title"), "end": end, "reason": reason, "pr": record.get("pr"),
             "minutes": int(max(0, now() - started) // 60), "fast_death": bool(fast),
             "agent": record.get("agent"), "model": record.get("model"), "session_id": record.get("session_id"),
-            "cost_usd": (cost or {}).get("cost_usd"), "tokens": tokens,
+            "cost_usd": usd, "tokens": tokens,
             "version": record.get("version"), "merged_at": record.get("merged_at"),
             "hours_to_merge": record.get("hours_to_merge"), "catch_up": catch_up})
 
@@ -887,12 +895,14 @@ class Pass:
                         # next pass that can use its own resumes it.
                         warn("%s is not resumed: its agent %s cannot be used now" % (name, record.get("agent")))
                         self.running[name] = record
-                    elif unreadable_denials or self.launch_ready(adapter) or self.budget_reason(adapter):
+                    elif unreadable_denials or self.launch_ready(adapter) or self.budget_reason(adapter) \
+                            or adapter.resume_blocked(record["session_id"]):
                         # Its one resume is not spent: the next pass resumes
-                        # it, once the file, the launcher or the budget allow
-                        # it (the pass says why).
+                        # it, once the file, the launcher, the budget or the
+                        # agent's own session allow it (the pass says why).
                         warn("%s is not resumed: %s" % (name, unreadable_denials or self.launch_ready(adapter)
-                                                       or self.budget_reason(adapter)))
+                                                       or self.budget_reason(adapter)
+                                                       or adapter.resume_blocked(record["session_id"])))
                         self.running[name] = record
                     else:
                         try:

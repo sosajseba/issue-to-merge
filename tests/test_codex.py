@@ -455,6 +455,8 @@ class RolloutTest(Folder):
         with self.assertRaises(ItmError):
             loose.cost(SID)
         self.assertIsNone(loose.agent_id(SID))
+        self.assertIn("2 Codex sessions carry the tag", loose.resume_blocked(SID))
+        self.assertIsNone(bound.resume_blocked(SID))
         # Bound to an id whose rollouts are gone: not found, never the fork.
         gone = codex.Codex(home=self.home)
         gone.bind(SID, "01a27300-0000-7000-8000-00000000dead")

@@ -464,6 +464,16 @@ class Codex(agents.Adapter):
             self._bound[session_id] = agent_id
             self._ids.pop(session_id, None)
 
+    def resume_blocked(self, session_id):
+        """Which session is the one launched is not known (a fork, before
+        the session was bound): asked before the resume is spent, so a pass
+        after the person removes the fork can still resume it."""
+        try:
+            self.codex_id(session_id)
+        except ItmError as error:
+            return str(error)
+        return None
+
     def codex_id(self, session_id):
         """The id Codex gave the session with the tag of session_id, or None.
 
