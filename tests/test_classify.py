@@ -202,37 +202,69 @@ class ApprovalTest(unittest.TestCase):
 
 class VerdictTest(unittest.TestCase):
     @staticmethod
-    def history(name, decision, reverted=False, bugs=()):
+    def history(name, decision, reverted=False, bugs=(), reserved=False):
         return {"kind": "history", "name": name, "reverted": reverted, "bugs": list(bugs),
+                "reserved": ".github/workflows/ci.yml" if reserved else None,
                 "decision": classify.Decision(decision, ["code"], "r")}
 
     def good(self):
         rows = [self.history("r#%d" % n, "person", bugs=[100 + n]) for n in range(3)]
         rows += [self.history("r#%d" % n, "person", reverted=True) for n in range(3, 5)]
         rows += [self.history("r#%d" % n, "session") for n in range(5, 15)]
+        rows += [self.history("r#%d" % n, "session", reserved=True) for n in range(15, 20)]
         rows.append({"kind": "case", "name": "case a", "expected": "person",
                      "decision": classify.Decision("person", ["controls"], "r")})
         return rows
 
     def test_it_passes(self):
-        passed, reasons, counts = classify_command.verdict(self.good())
+        passed, reasons, counts, checks = classify_command.verdict(self.good())
         self.assertTrue(passed, reasons)
-        self.assertEqual((counts["bad"], counts["to_session"]), (5, 10))
+        self.assertEqual((counts["bad"], counts["to_session"], counts["reserved_to_session"]), (5, 15, 5))
+        self.assertEqual(len(checks), 5)
+        self.assertTrue(all(ok for ok, _ in checks))
+
+    def test_bugs_in_what_itm_merge_merges_alone_do_not_fail_it(self):
+        # The bugs come from ordinary code given to the session: more of them
+        # among the session than among all, but none among the reserved paths
+        # it lets go (itm#164).
+        rows = self.good()
+        for row in rows[:3]:
+            row["decision"] = classify.Decision("session", ["code"], "r")
+        passed, reasons, counts, _ = classify_command.verdict(rows)
+        self.assertTrue(passed, reasons)
+        self.assertGreater(counts["bug_share_session"], counts["bug_share_all"])
+
+    def test_more_bugs_among_the_reserved_ones_to_the_session_fails(self):
+        rows = self.good()
+        for n, row in enumerate(rows[15:17]):
+            row["bugs"] = [200 + n]
+        passed, reasons, counts, checks = classify_command.verdict(rows)
+        self.assertFalse(passed)
+        self.assertEqual((counts["reserved_session_bugs"], counts["free"], counts["free_bugs"]), (2, 15, 3))
+        self.assertTrue(any("2 of the 5" in text and "3 of the 15" in text for ok, text in checks if not ok),
+                        checks)
+
+    def test_too_few_reserved_ones_to_the_session_do_not_pass(self):
+        rows = [row for row in self.good() if not row.get("reserved")][:-1] + self.good()[15:19]
+        rows.append(self.good()[-1])
+        passed, reasons, counts, _ = classify_command.verdict(rows)
+        self.assertFalse(passed)
+        self.assertEqual(counts["reserved_to_session"], 4)
+        self.assertTrue(any("only 4" in reason and "at least 5" in reason for reason in reasons), reasons)
+
+    def test_the_reserved_ones_the_person_keeps_do_not_count(self):
+        rows = self.good()
+        rows.append(self.history("r#30", "person", bugs=[300], reserved=True))
+        passed, reasons, counts, _ = classify_command.verdict(rows)
+        self.assertTrue(passed, reasons)
+        self.assertEqual((counts["reserved"], counts["reserved_to_session"]), (6, 5))
 
     def test_a_reverted_one_to_the_session_fails(self):
         rows = self.good()
         rows[3]["decision"] = classify.Decision("session", ["code"], "r")
-        passed, reasons, _ = classify_command.verdict(rows)
+        passed, reasons, _, _ = classify_command.verdict(rows)
         self.assertFalse(passed)
-        self.assertIn("reverted pull requests given to the session: r#3", reasons)
-
-    def test_more_bugs_among_the_session_fails(self):
-        rows = self.good()
-        for row in rows[:3]:
-            row["decision"] = classify.Decision("session", ["code"], "r")
-        passed, reasons, _ = classify_command.verdict(rows)
-        self.assertFalse(passed)
-        self.assertTrue(any("more than" in reason for reason in reasons))
+        self.assertIn("reverted pull requests given to the session: 1 of 2 (r#3)", reasons)
 
     def test_a_fixed_case_wrong_fails(self):
         rows = self.good()
@@ -241,7 +273,7 @@ class VerdictTest(unittest.TestCase):
 
     def test_too_few_bad_ones_fail(self):
         rows = [row for row in self.good() if not row.get("reverted")]
-        passed, reasons, _ = classify_command.verdict(rows)
+        passed, reasons, _, _ = classify_command.verdict(rows)
         self.assertFalse(passed)
         self.assertTrue(any("at least" in reason for reason in reasons))
 
@@ -280,6 +312,7 @@ class EvaluateTest(GitHubCase):
     def setUp(self):
         super().setUp()
         write(self.root / "catalog" / "repos.tsv", "demo\tgroup\tthe demo\n")
+        write(self.root / "catalog" / "reserved.tsv", "demo\tlib/**\tthe gate\n")
         self.pulls = []
         for n in range(1, 41):
             reverted = n <= 5
@@ -287,8 +320,11 @@ class EvaluateTest(GitHubCase):
                   "merged_at": "2026-12-01T10:00:00Z", "head": {"sha": "%040x" % n}, "changed_files": 1}
             self.pulls.append(pr)
             self.routes[("GET", "%s/pulls/%d" % (BASE, n))] = lambda r, pr=pr: (200, pr)
+            # Every third touches the CI and every third after it a path of
+            # catalog/reserved.tsv: reserved paths, given to the person today.
+            path = (".github/workflows/ci.yml", "lib/gate.py", "a.py")[n % 3] if n > 5 else "a.py"
             self.routes[("GET", "%s/pulls/%d/files" % (BASE, n))] = (200, [
-                {"filename": "a.py", "status": "modified", "changes": 1, "patch": "@@ -1 +1 @@\n+x%d" % n}])
+                {"filename": path, "status": "modified", "changes": 1, "patch": "@@ -1 +1 @@\n+x%d" % n}])
             self.routes[("GET", "%s/issues/%d" % (BASE, n))] = (200, {
                 "number": n, "labels": [{"name": "revert"}] if reverted else []})
             self.routes[("GET", "%s/issues/%d/timeline" % (BASE, n))] = (200, [])
@@ -308,8 +344,17 @@ class EvaluateTest(GitHubCase):
         self.assertIn("[OK] it passes", out)
         self.assertIn("%s\tclaude-sonnet-5-5\theld-out" % classify.digest(), out)
         self.assertIn("demo#1  [reverted]  person (controls)", out)
+        # The reserved ones, by the built-in list and by catalog/reserved.tsv,
+        # shown apart and compared with what touches none.
+        self.assertIn("reserved: .github/workflows/ci.yml]", out)
+        self.assertIn("reserved: lib/gate.py]", out)
+        self.assertIn("Touch a reserved path (what the classifier changes): 9, 9 given to the session.", out)
+        self.assertIn("[OK] with a bug after: 0 of the 9 (0.0%) that touch a reserved path and go to the session, "
+                      "against 0 of the 11 (0.0%) that touch none", out)
+        self.assertIn("[OK] reverted pull requests given to the session: 0 of 5", out)
         rows = self.evaluations()
-        self.assertEqual((rows[0]["part"], rows[0]["passed"], rows[0]["counts"]["bad"]), ("held-out", True, 5))
+        self.assertEqual((rows[0]["part"], rows[0]["passed"], rows[0]["counts"]["bad"], rows[0]["rules"]),
+                         ("held-out", True, 5, 2))
         self.assertFalse((self.root / classify.APPROVALS).exists(), "passing approves nothing")
         self.assertNoWrites()
         asked = self.model.calls
@@ -330,7 +375,7 @@ class EvaluateTest(GitHubCase):
     def test_a_reverted_one_to_the_session_does_not_pass(self):
         self.pulls[0]["title"] = "change 1"
         code, out, err = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")
-        self.assertIn("[NO] reverted pull requests given to the session: demo#1", out)
+        self.assertIn("[NO] reverted pull requests given to the session: 1 of 5 (demo#1)", out)
         self.assertIn("stays in shadow", out)
         self.assertFalse(self.evaluations()[0]["passed"])
 
@@ -340,6 +385,17 @@ class EvaluateTest(GitHubCase):
         self.assertIn("demo#7  [expected person]  session (code)", out)
         self.assertIn("<-- WRONG", out)
         self.assertFalse(self.evaluations()[0]["passed"])
+
+    def test_the_work_folder_repo_reserves_its_own_paths(self):
+        write(self.root / "catalog" / "reserved.tsv", "work-folder\tAGENTS.md\tthe local rules\n")
+        files = lambda path: [{"filename": path}]  # noqa
+        with mock.patch.object(classify_command.github, "repo_slug", return_value=("octo", "work")):
+            mine = classify_command.reserved_of(self.root, "octo/work")
+            other = classify_command.reserved_of(self.root, "octo/demo")
+        self.assertEqual(classify_command.touched_reserved(files("AGENTS.md"), mine), "AGENTS.md")
+        self.assertEqual(classify_command.touched_reserved(files(".itm/state"), mine), ".itm/state")
+        self.assertIsNone(classify_command.touched_reserved(files("AGENTS.md"), other))
+        self.assertEqual(classify_command.touched_reserved(files(".github/x.yml"), other), ".github/x.yml")
 
     def test_refused_in_an_autopilot_session(self):
         with mock.patch.dict(os.environ, {"ITM_AUTOPILOT_SESSION": "demo@5"}):

@@ -439,7 +439,9 @@ credentials, permissions, the controls and what publishes are the person's
 whatever the file; a test, a retry, a message or a rename is the session's
 even inside a reserved file. It fails closed. It decides only after `itm
 classify evaluate --part held-out` passed over pull requests already merged,
-next to what happened to them, and the person added the row it prints to
+next to what happened to them (of those that touch a reserved path, the ones
+it gives to the session had no more bugs after than those that touch none,
+which `itm merge` already merges alone), and the person added the row it prints to
 `catalog/classify.tsv`: then a person decision stops the merge, and a session
 decision lets go the paths of `catalog/reserved.tsv` marked `kind`. Until
 then it runs in shadow: its decision shows in `itm merge` and in the log of
