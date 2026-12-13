@@ -305,6 +305,14 @@ class CommandTest(Folder):
         os.rmdir(str(self.root / ".codex"))
         self.assertIsNone(adapter.prepare(self.root))
 
+    def test_not_launchable(self):
+        adapter = codex.Codex(home=self.home)
+        for launcher in (None, "tmux", "command"):
+            self.assertIsNone(adapter.not_launchable(self.root, launcher))
+        self.assertIn("needs a terminal", adapter.not_launchable(self.root, "headless"))
+        write(self.root / ".codex" / "hooks.json", "{}")
+        self.assertIn("project configuration", adapter.not_launchable(self.root, "tmux"))
+
     def test_the_project_layers_go_up_to_the_git_root_fixed_on_the_command_line(self):
         argv = codex.Codex(home=self.home).command(self.root, SID, "x", "m", "low")
         self.assertIn('project_root_markers=[".git"]', argv)
@@ -405,6 +413,31 @@ class RolloutTest(Folder):
             self.adapter.files(SID)
         self.assertFalse([name for name in opened if name < self.own.name], opened)
         self.assertEqual(len(opened), len(set(opened)), "a first line read twice: %r" % opened)
+
+    def test_a_rollout_without_its_first_line_yet_is_read_again(self):
+        late = self.home / "sessions" / "2026" / "12" / "13" / "rollout-2026-12-13T12-00-00-late.jsonl"
+        write(late, "")
+        adapter = codex.Codex(home=self.home)
+        self.assertIsNone(adapter.meta(late))
+        self.assertIsNone(adapter.codex_id("3e9f6c8b-5a4d-4f1b-8c3e-6d8f9a0b1c2e"))
+        rollout(self.home, late.name, "01a27200-0000-7000-8000-000000000003",
+                [user("Resolve it\n\n[itm session 3e9f6c8b-5a4d-4f1b-8c3e-6d8f9a0b1c2e]")])
+        self.assertEqual(adapter.codex_id("3e9f6c8b-5a4d-4f1b-8c3e-6d8f9a0b1c2e"),
+                         "01a27200-0000-7000-8000-000000000003")
+
+    def test_a_task_in_markup_is_still_the_task(self):
+        tag = "[itm session 3e9f6c8b-5a4d-4f1b-8c3e-6d8f9a0b1c2e]"
+        rollout(self.home, "rollout-2026-12-13T12-30-00-xml.jsonl", "01a27200-0000-7000-8000-000000000004",
+                [{"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+                    {"type": "input_text", "text": "<environment_context>x</environment_context>"},
+                    {"type": "input_text", "text": "<user_instructions>y</user_instructions>"}]}},
+                 user("<task>Resolve it</task>\n\n" + tag),
+                 user("later: " + "[itm session 2d8e5b7a-4f3c-4e0a-9b2d-5c7f8a9b0c1d]")])
+        adapter = codex.Codex(home=self.home)
+        self.assertEqual(adapter.codex_id("3e9f6c8b-5a4d-4f1b-8c3e-6d8f9a0b1c2e"),
+                         "01a27200-0000-7000-8000-000000000004")
+        # The first task decides: a tag quoted later is not the session's.
+        self.assertIsNone(adapter.codex_id("2d8e5b7a-4f3c-4e0a-9b2d-5c7f8a9b0c1d"))
 
     def test_codex_home_from_the_environment(self):
         self.assertEqual(codex.codex_home({"CODEX_HOME": str(self.home)}), self.home)

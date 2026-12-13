@@ -228,6 +228,12 @@ class Adapter:
         """Write what the permission gate needs before a launch."""
         raise NotImplementedError
 
+    def not_launchable(self, root, launcher=None):
+        """Why no session of this agent can be launched from this work folder
+        with this launcher (None: not chosen yet), or None. The pass asks it
+        before taking any issue: a launch that would fail never takes one."""
+        return None
+
     def classify_command(self, model, system, schema):
         """The argument list that asks the model, once and without tools,
         connectors, settings or the rules of any folder, for an answer with

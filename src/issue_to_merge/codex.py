@@ -116,9 +116,11 @@ def _user_texts(entry):
                 yield block["text"]
 
 
-# The context Codex records as user messages before the task: the
-# instructions of AGENTS.md and the environment.
-CONTEXT_PREFIXES = ("<", "# AGENTS.md instructions")
+# The context Codex records as user messages before the task, each in its
+# envelope: the instructions of AGENTS.md, and tags such as
+# <environment_context> or <user_instructions>. A task that starts with
+# other markup is still the task.
+CONTEXT = re.compile(r"^(?:# AGENTS\.md instructions for |<(?:[a-z_]+_)?(?:context|instructions)>)")
 
 
 def tagged(path, session_id):
@@ -130,7 +132,7 @@ def tagged(path, session_id):
         return False
     for entry in _lines(path, limit=HEAD_LINES):
         for text in _user_texts(entry):
-            if text.lstrip().startswith(CONTEXT_PREFIXES):
+            if CONTEXT.match(text.lstrip()):
                 continue
             return text.rstrip().endswith(TAG % session_id)
     return False
@@ -363,15 +365,26 @@ class Codex(agents.Adapter):
         runs on every tool call."""
         return '[{hooks=[{type="command",command=%s,timeout=60}]}]' % toml_string(self.hook_command(root))
 
-    def prepare(self, root):
-        """Nothing to write: the hook goes on the command line. It refuses a
-        work folder whose project layers bring hooks of their own: the trust
-        bypass would run them unreviewed."""
+    def not_launchable(self, root, launcher=None):
+        """A work folder with a project layer (.codex/) of Codex: the trust
+        bypass would run any hook it brings, unreviewed. The headless
+        launcher: the interactive Codex needs a terminal."""
         found = project_layers(root)
         if found:
-            raise ItmError("Codex would read the project configuration of %s, and with the trust bypassed for the "
-                           "hook of itm it would run any hook it brings: nothing is launched. Take it out of the work "
-                           "folder and the folders above it up to the one with .git." % ", ".join(map(str, found)))
+            return ("Codex would read the project configuration of %s, and with the trust bypassed for the hook of "
+                    "itm it would run any hook it brings; take it out of the work folder and the folders above it up "
+                    "to the one with .git" % ", ".join(map(str, found)))
+        if launcher == "headless":
+            return ("the interactive Codex needs a terminal and the headless launcher gives it none; use tmux or "
+                    "command (ITM_AUTOPILOT_LAUNCHER)")
+        return None
+
+    def prepare(self, root):
+        """Nothing to write: the hook goes on the command line. It refuses
+        what not_launchable refuses (a resume goes through here too)."""
+        reason = self.not_launchable(root)
+        if reason:
+            raise ItmError("%s: nothing is launched." % reason)
         return None
 
     def options(self, root, model, effort):
@@ -418,18 +431,23 @@ class Codex(agents.Adapter):
     def meta(self, path):
         """meta(path), read once: the first line of a rollout never changes."""
         key = str(path)
-        if key not in self._meta:
-            self._meta[key] = meta(path)
-        return self._meta[key]
+        if key in self._meta:
+            return self._meta[key]
+        found = meta(path)
+        if found is not None:
+            # A rollout just created may not have its first line yet: read again next time.
+            self._meta[key] = found
+        return found
 
     def codex_id(self, session_id):
         """The id Codex gave the session with the tag of session_id, or None."""
         if session_id in self._ids:
             return self._ids[session_id][0]
         for path in rollouts(self.home_folder()):
-            if tagged(path, session_id):
-                self._ids[session_id] = (self.meta(path)[0], path.name)
-                return self._ids[session_id][0]
+            ids = self.meta(path)
+            if ids is not None and tagged(path, session_id):
+                self._ids[session_id] = (ids[0], path.name)
+                return ids[0]
         return None
 
     def files(self, session_id):

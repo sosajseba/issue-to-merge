@@ -973,6 +973,12 @@ class Pass:
             except ItmError as error:
                 info("nothing is launched: %s" % error)
                 return str(error)
+        # Before taking any issue: a launch the agent refuses would leave the
+        # issue taken and in needs-person, and the next one the same.
+        reason = self.adapter.not_launchable(self.root, self.launcher)
+        if reason:
+            info("nothing is launched: %s" % reason)
+            return reason
         budget_read = False
         for repo in self.current.repos:
             free = self.current.sessions - len(self.running)

@@ -314,6 +314,19 @@ class LaunchTest(PassCase):
         self.assertTrue(attention)
         self.assertIn("catalog/models.tsv, line 1", text)
 
+    def test_an_agent_that_cannot_launch_takes_no_issue(self):
+        # Asked before taking any: the issue keeps no in-progress, no comment and no needs-person.
+        self.issue(7)
+        self.issue(8)
+        self.agent_does(7, "work")
+        with mock.patch.object(self.adapter, "not_launchable", return_value="no terminal for it") as asked:
+            self.run_pass()
+        self.assertEqual(asked.call_args[0][1], self.launcher)
+        self.assertFalse(rounds.record_file(self.root, "demo@7").exists())
+        self.assertFalse(rounds.record_file(self.root, "demo@8").exists())
+        self.assertEqual(self.writes(), [])
+        self.assertIn("nothing is launched: no terminal for it", self.pass_output[-1])
+
     def test_a_label_github_does_not_take_is_tried_again(self):
         self.issue(7)
         self.agent_does(7, "work")
