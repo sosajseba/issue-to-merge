@@ -429,6 +429,37 @@ class RolloutTest(Folder):
         # The first session's tokens are still counted, with the resume's.
         self.assertEqual(adapter.cost(SID)["tokens"], 900 + 2100 + 130 + 500 + 30 + 300 + 5)
 
+    def test_a_fork_is_never_taken_for_the_session(self):
+        # Codex has bound the session (the pass keeps its id in the record),
+        # then the person forks it: the fork copies the first task, tag
+        # included, into a session with its own id.
+        self.assertEqual(self.adapter.codex_id(SID), CODEX_ID)
+        self.assertEqual(self.adapter.agent_id(SID), CODEX_ID)
+        fork_id = "01a27300-0000-7000-8000-000000000005"
+        fork = rollout(self.home, "rollout-2026-12-13T13-00-00-%s.jsonl" % fork_id, fork_id, [
+            user("Resolve it\n\n[itm session %s]" % SID), usage("f1", "gpt-6.2-sol", 7000, 0, 700)])
+        # Bound: the session it launched, followed, costed and resumed.
+        bound = codex.Codex(home=self.home)
+        bound.bind(SID, CODEX_ID)
+        self.assertEqual(bound.codex_id(SID), CODEX_ID)
+        self.assertNotIn(fork.name, [path.name for path in bound.files(SID)])
+        self.assertEqual(bound.cost(SID)["tokens"], 900 + 2100 + 130 + 500 + 30)
+        self.assertEqual(bound.command(self.root, SID, "Go on", "gpt-6.2-sol", "medium", resume=True)[-2:],
+                         [CODEX_ID, "Go on"])
+        # Not bound yet: two sessions carry the tag, and neither is taken.
+        loose = codex.Codex(home=self.home)
+        with self.assertRaisesRegex(ItmError, "2 Codex sessions carry the tag"):
+            loose.codex_id(SID)
+        with self.assertRaisesRegex(ItmError, "fork"):
+            loose.command(self.root, SID, "Go on", "gpt-6.2-sol", "medium", resume=True)
+        with self.assertRaises(ItmError):
+            loose.cost(SID)
+        self.assertIsNone(loose.agent_id(SID))
+        # Bound to an id whose rollouts are gone: not found, never the fork.
+        gone = codex.Codex(home=self.home)
+        gone.bind(SID, "01a27300-0000-7000-8000-00000000dead")
+        self.assertIsNone(gone.codex_id(SID))
+
     def test_the_history_is_read_once_and_files_stop_at_the_session(self):
         # codex_id reads each first line once (to find the oldest rollout of the
         # session); then no first line is read again, and files() looks at none

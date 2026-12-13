@@ -339,6 +339,11 @@ Two passes never overlap: a pass takes the lock of the autopilot or ends.
   reached, or with the ready template of the command launcher failing (nor
   does it resume then). A session that passes `ITM_AUTOPILOT_HOURS` is cut and its
   issue becomes `needs-person`.
+- A session is followed, costed and resumed by the agent it was launched
+  with (its record's), even if `ITM_AUTOPILOT_AGENT` changed meanwhile: if
+  that agent cannot be used, the resume waits and is not spent. Its usage is
+  counted once: the row of the resume has what it consumed until then, and
+  the row of the close only what came after.
 - A session knows its time limit, so it can pace its work and end with a
   clean handoff instead of being cut midway: its prompt (and the one that
   resumes it) says when it started and when it is cut, every `itm` command
@@ -522,7 +527,10 @@ taking any issue and before a resume, so a launch that would fail never
 takes one nor spends a resume), `activity(session_id)` (whether the turn ended and when the
 last activity was, so a quiet session is detected; without it only the hours
 cap ends it) and `environment()` (variables the session needs, never a
-credential).
+credential). An agent that names its sessions itself gives `agent_id(session_id)`
+(the id it gave the session, once found: the pass keeps it in the record) and
+`bind(session_id, agent_id)` (the pass gives it back on every later pass, and
+the adapter follows that session and no other).
 
 Outside the autopilot, an adapter may give the permission settings of a
 manual session: `manual_settings_path(root)` (the agent's own settings file in
@@ -563,7 +571,7 @@ over a `level` row of `catalog/models.tsv`). The effort goes as Codex's
 | The permission gate | `-c hooks.PreToolUse=...` and `hooks.PermissionRequest`, with no matcher: `itm autopilot permission --agent codex` runs before every tool call and denies with the same rules as Claude Code's hook (a shell command is read as a Bash command, each file of a patch as an edit, an `mcp__` tool as a connector). It is on the command line, never in a file of the person; `--enable hooks` turns the hooks on even if the person's configuration turns them off, and `--dangerously-bypass-hook-trust` runs it without waiting for the person to trust it. A request of a shell tool (`exec_command`, `shell`, `write_stdin`...) without a command it can read is denied. Without the session marker it still decides: it never lets a request through for lack of it, nor a request without a tool. If the hook fails or cannot run at all (the interpreter, the package), it ends with exit code 2, which Codex takes as a block for either event. The bypass of the trust would also run any hook of a project layer, so a work folder with a `.codex/` in a project layer is not launched or resumed, without reading what it holds: the layers are the folders from the first one up with `.git` down to the work folder (every folder up to the root of the disk without a `.git`), and the root marker is fixed on the command line (`-c project_root_markers=[".git"]`) so Codex reads those same ones. The person's own Codex home does not count. A repo in `repos/` is not a layer of a session started at the work folder |
 | No connectors | The hook denies any `mcp__` tool: that is what holds. On top, `-c mcp_servers={}` and `--disable` of `apps`, `plugins`, `remote_plugin`, the browser and computer use, so they are not offered |
 | Every call through the hook | In Codex 0.177 the model calls its tools from code mode (`exec`): the shell (`exec_command`) and `apply_patch` inside it still go through the hook one by one, checked on a real session. `--disable unified_exec` (terminals that take input later): each shell call is one command the hook reads whole |
-| The session id | Codex does not take one up front: itm writes its own id at the end of the first prompt (`[itm session <uuid>]`) and finds the rollout whose first task message (after the context Codex records) ends with it, in `~/.codex/sessions` (or `$CODEX_HOME/sessions`). A resume is `codex resume <Codex id> <prompt>`, with the same options |
+| The session id | Codex does not take one up front: itm writes its own id at the end of the first prompt (`[itm session <uuid>]`) and finds the rollout whose first task message (after the context Codex records) ends with it, in `~/.codex/sessions` (or `$CODEX_HOME/sessions`). The first time it is found, its Codex id goes to the record, and from then on only that session is followed: a fork (another session with a copy of the first task, tag included) is never followed, costed or resumed. Before that, with more than one session with the tag, none is taken (it fails closed). A resume is `codex resume <Codex id> <prompt>`, with the same options |
 | The cost | The tokens of the `token_usage_record` lines of the session's rollout and of its subagents' (each response once). Codex records no price: `cost_usd` is empty and `itm autopilot summary` shows only the tokens |
 | The activity | The turn ended when the last turn event of its rollout is `task_complete`; the last activity is when a rollout of the session was last written |
 | The screen | `itm sessions watch` and `itm autopilot status` know Codex's screen: the approval dialog, `Working (12s • esc to interrupt)`, the line for the person after the bullet `•` (answered by a new message of the session or by a message of the person, not by the composer's placeholder) and background terminals |

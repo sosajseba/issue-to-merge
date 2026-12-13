@@ -256,6 +256,17 @@ class Adapter:
         (see catch_up_of), or None if the agent cannot tell."""
         return None
 
+    def agent_id(self, session_id):
+        """The id the agent gave the session of session_id, once found, if
+        it is not session_id itself: the pass keeps it in the record. None
+        for an agent that takes the session's id up front."""
+        return None
+
+    def bind(self, session_id, agent_id):
+        """The id the agent gave the session, kept in its record: the
+        adapter follows that one from then on (see agent_id)."""
+        return None
+
     def budget(self, state_dir=None):
         """None if there is no budget, or (allowed, reason). Without the figure
         nothing launches. state_dir: where a call may leave its files."""
