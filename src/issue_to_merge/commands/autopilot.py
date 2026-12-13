@@ -12,8 +12,9 @@ same controls as a manual session.
   itm autopilot plan <n> --body-file <file>
                                   a session publishes its plan, with its ## Zone
   itm autopilot summary [--days N] [--quality]
-                                  what it did, what stopped it, the cost, and whether
-                                  what was merged got it right
+                                  what it did, what stopped it, the cost, whether
+                                  what was merged got it right, and what the sessions
+                                  reported without stopping
   itm autopilot loop [--every 10m]
                                   a pass every few minutes, in the foreground, on every system
   itm autopilot install [--every 10m] [--enable]
@@ -23,6 +24,9 @@ same controls as a manual session.
   itm autopilot finish <n> --merged <pr>     how a session ends: its pull request was merged
   itm autopilot finish <n> --needs-person "<reason>"
                                              or what it cannot decide or do on its own
+  itm autopilot report <n> "<what happened>" what was not right but did not stop it: the
+                                             session records it and goes on (itm report,
+                                             in a manual session)
   itm autopilot logs <repo>@<n> [--follow]  the output of a session without a screen
                                              (ITM_AUTOPILOT_LAUNCHER=headless); one in tmux
                                              is seen with `tmux attach -t itm-autopilot`, one of
@@ -59,6 +63,7 @@ SUBCOMMANDS = {
     "resume": ("autopilot.rounds", "launch again after a pause"),
     "stop": ("autopilot.rounds", "pause, and cut the sessions that run (Ctrl+C first)"),
     "plan": ("autopilot.rounds", "publish the plan of a running session on its issue, with its ## Zone"),
+    "report": ("reports", "what was not right but did not stop the session, in one line; it goes on"),
     "summary": ("autopilot.summary", "what it did: sessions merged, needing a person, resumed, the cost, and whether the merges got it right"),
     "loop": ("autopilot.schedulers", "a pass every few minutes, in the foreground, until Ctrl+C"),
     "install": ("autopilot.schedulers", "the system's scheduler runs the passes; --enable turns it on"),
@@ -69,7 +74,7 @@ SUBCOMMANDS = {
 
 
 # Subcommands of a shared module whose help is the module's docstring.
-LONG_HELP = ("pass", "loop", "install")
+LONG_HELP = ("pass", "loop", "install", "report")
 
 
 def _module(name):

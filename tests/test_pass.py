@@ -351,6 +351,14 @@ class LaunchTest(PassCase):
         self.assertIn("--needs-person", self.adapter.prompts[0])
         self.assertIn("do not merge", self.adapter.prompts[0])
 
+    def test_the_prompt_says_how_to_report_without_stopping(self):
+        """The session learns that the command exists and when to use it (#156)."""
+        self.issue(7)
+        self.agent_does(7, "work")
+        self.run_pass()
+        self.assertIn('itm autopilot report 7 "<what happened, in one line>"', self.adapter.prompts[0])
+        self.assertIn("did not stop the work but is not right", self.adapter.prompts[0])
+
 
 class BrakeTest(PassCase):
     def launched_nothing(self):

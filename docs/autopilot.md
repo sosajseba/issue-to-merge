@@ -348,8 +348,9 @@ Two passes never overlap: a pass takes the lock of the autopilot or ends.
   one cut by the hours cap or by `stop` is closed as before.
   `itm autopilot status` lists them apart from the running ones.
 - `itm autopilot status` (what would be taken), `itm autopilot summary
-  [--days N] [--quality]` (what it did, what stopped it, the cost, and
-  whether what was merged got it right) and the autopilot line of
+  [--days N] [--quality]` (what it did, what stopped it, the cost,
+  whether what was merged got it right and what the sessions reported
+  without stopping) and the autopilot line of
   `itm doctor`, which reads the last pass without the network.
 
 ### Whether the merges got it right
@@ -380,6 +381,38 @@ to compare against:
   per pull request: the revert label or a merged pull request titled
   "Revert" that names it marks it reverted, and an issue with the `bug`
   label, opened after the merge, that names it counts as a bug it caused.
+
+### What the sessions reported without stopping
+
+A session has two ways out: merged, or `needs-person`. What was not right but
+did not stop it (a file that should be there and is not, a credential that
+answered strangely, a tool that failed without an error, a test that had to
+be run twice) is reported in one line, and the session goes on:
+
+```
+itm autopilot report 7 "the instance of the worktree had no seed: ran itm seed again"
+itm report "itm ci --wait returned no runs twice before the first one" --repo app@42
+```
+
+The first is for an autopilot session (its prompt says the command exists and
+when to use it), the second for a manual one: `--repo <repo>@<n>` says which
+repo and issue it was about, if any. In an autopilot session the repo and the
+issue are the session's, and another one is refused. It does not end the
+session and does not touch the issue or its labels. The line passes the
+content policy (no credentials, no path of the work folder, no leak phrases:
+one that does not pass is refused and nothing is recorded)
+and goes to `.itm/reports.jsonl` with the repo, the issue, the time, the
+version and whether the session was the autopilot's or manual. Without
+network.
+
+`itm autopilot summary` lists the reports of the period, grouped when the same
+thing repeats across sessions (case, spacing and numbers do not count), the
+most repeated first, with the sessions that reported it: the same thing in
+several sessions is a broken environment, not a bad issue.
+
+`itm report` and `itm autopilot report` are allowed in the permissions of a
+manual session that `itm init` writes: a work folder from before gets them
+with the next `itm init`.
 
 ### Who merges, by what the change does
 

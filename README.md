@@ -189,7 +189,7 @@ verified by the main session before it states it. A helper you edit is kept;
 | **The circuit** | `branch`, `commit`, `push`, `sync-main`, `ci`, `merge` |
 | **GitHub** | `issue`, `comment`, `review`, `read`, `api` |
 | **Checks** | `audit`, `mutate`, `test`, `verify`, `measure` |
-| **Autopilot and sessions** | `autopilot`, `sessions` |
+| **Autopilot and sessions** | `autopilot`, `sessions`, `report` |
 | **Local environment** | `instance`, `seed`, `local` |
 | **Reading safely** | `show-config`, `terraform-state`, `pdf`, `usage` |
 

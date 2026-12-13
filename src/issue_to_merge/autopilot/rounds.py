@@ -348,10 +348,14 @@ def prompt(repo, kind, number):
             "changing code, publish your plan or your diagnosis with `itm autopilot plan %d --body-file <file>`, "
             "with a `## Zone` section that lists the paths you will touch; do not wait for an answer.\n\n"
             "%s\n\n"
+            "Something that did not stop the work but is not right (a file that should be there and is not, a "
+            "credential that answered strangely, a tool that failed without an error, a test you had to run "
+            "twice): report it with `itm autopilot report %d \"<what happened, in one line>\"` and go on. It does "
+            "not end the session nor change the issue.\n\n"
             "Nobody answers questions here: what you cannot decide or do on your own ends the session with "
             "`itm autopilot finish %d --needs-person \"<the reason, in one line>\"`. A person may write to you in "
             "this session: what they write counts as in a manual session. Your last step is always "
-            "`itm autopilot finish`." % (task, name, repo.repo, name, number, end, number))
+            "`itm autopilot finish`." % (task, name, repo.repo, name, number, end, number, number))
 
 
 def resume_prompt(repo, number):
