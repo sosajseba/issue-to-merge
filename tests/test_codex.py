@@ -270,7 +270,8 @@ class CommandTest(Folder):
         self.assertEqual(value, '[{hooks=[{type="command",command="py \\"a b\\" \\\\x",timeout=60}]}]')
 
     def test_a_path_outside_the_bmp_is_valid_toml(self):
-        root = self.tmp / "work \U0001F600 \"q\""
+        # A quote is covered by test_the_hook_value_is_toml_with_the_command_quoted: Windows refuses it in a name.
+        root = self.tmp / "work \U0001F600"
         root.mkdir()
         argv = codex.Codex(home=self.home).command(root, SID, "x", "m", "low")
         values = [word for word in argv if word.startswith(("hooks.", "projects="))]
