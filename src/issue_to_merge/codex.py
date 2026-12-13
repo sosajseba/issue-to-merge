@@ -359,7 +359,7 @@ class Codex(agents.Adapter):
                 self.models[level] = own
                 own_models.append(level)
         self.own_models = tuple(own_models)
-        self._ids, self._meta = {}, {}
+        self._ids, self._meta, self._bound = {}, {}, {}
 
     @property
     def executable(self):
@@ -455,25 +455,59 @@ class Codex(agents.Adapter):
             self._meta[key] = found
         return found
 
+    def agent_id(self, session_id):
+        found = self._ids.get(session_id)
+        return found[0] if found else None
+
+    def bind(self, session_id, agent_id):
+        if self._bound.get(session_id) != agent_id:
+            self._bound[session_id] = agent_id
+            self._ids.pop(session_id, None)
+
+    def resume_blocked(self, session_id):
+        """Which session is the one launched is not known (a fork, before
+        the session was bound): asked before the resume is spent, so a pass
+        after the person removes the fork can still resume it."""
+        try:
+            self.codex_id(session_id)
+        except ItmError as error:
+            return str(error)
+        return None
+
     def codex_id(self, session_id):
-        """The id Codex gave the session with the tag of session_id, or None."""
+        """The id Codex gave the session with the tag of session_id, or None.
+
+        Bound (bind(), from the record): that id, and no other. Not bound yet:
+        the one rollout of a session of its own whose first task carries the
+        tag. A fork copies the first task into a session with another id:
+        with more than one, the session is not taken for any of them (an
+        ItmError, failing closed), and once bound a later fork is never
+        followed, costed or resumed."""
         if session_id in self._ids:
             return self._ids[session_id][0]
-        found = None
+        bound = self._bound.get(session_id)
+        found, first = set(), {}
         for path in rollouts(self.home_folder()):
             ids = self.meta(path)
-            if found is None:
-                if ids is not None and tagged(path, session_id):
-                    found, first = ids[0], path.name
-            elif ids is not None and found in ids:
-                # A resume may copy the first task into a rollout of its own:
-                # the session starts at the oldest rollout with its id, read
-                # once (its first line only) and then the bound of files().
-                first = path.name
-        if found is None:
+            if ids is None:
+                continue
+            if bound is None and ids[0] == ids[1] and tagged(path, session_id):
+                found.add(ids[0])
+            # A resume may copy the first task into a rollout of its own: the
+            # session starts at the oldest rollout with its id, read once (its
+            # first line only) and then the bound of files().
+            for one in set(ids):
+                first[one] = path.name
+        if bound is not None:
+            found = {bound} if bound in first else set()
+        if len(found) > 1:
+            raise ItmError("%d Codex sessions carry the tag of %s (%s): one is a fork, and itm does not tell which "
+                           "is the session it launched" % (len(found), session_id, ", ".join(sorted(found))))
+        if not found:
             return None
-        self._ids[session_id] = (found, first)
-        return found
+        codex_id = found.pop()
+        self._ids[session_id] = (codex_id, first[codex_id])
+        return codex_id
 
     def files(self, session_id):
         """The rollouts of the session: its own and its subagents'; a resumed

@@ -341,6 +341,14 @@ Dos pasadas nunca se superponen: una toma el candado del autopiloto o termina.
   plantilla de lista del lanzador por comandos fallando (y entonces tampoco
   retoma). Una sesión que pasa `ITM_AUTOPILOT_HOURS` se corta y su issue queda
   `needs-person`.
+- Una sesión la siguen, la costean y la retoman con el agente con que se
+  lanzó (el de su registro), aunque `ITM_AUTOPILOT_AGENT` haya cambiado
+  mientras: si ese agente no se puede usar, o no puede distinguir cuál es la
+  sesión que lanzó (una bifurcación de Codex), la retoma espera y no se
+  gasta. Su consumo se cuenta una vez: la fila de la retoma tiene lo que
+  consumió hasta ahí, y la del cierre solo lo que vino después, en tokens y
+  en USD (un monto en USD menor que el ya contado volvió a empezar con el
+  proceso retomado, y se toma tal cual).
 - Una sesión sabe cuánto tiempo tiene, para dosificar el trabajo y terminar
   con un traspaso limpio en lugar de cortarse a mitad de camino: su prompt
   (y el que la retoma) dice cuándo empezó y cuándo se corta, cada comando
@@ -522,7 +530,12 @@ ronda lo pregunta antes de tomar un issue y antes de reanudar, así un
 lanzamiento que fallaría nunca toma uno ni gasta una reanudación), `activity(session_id)` (si el turno terminó y cuándo fue la
 última actividad, para detectar una sesión quieta; sin ella solo el tope de
 horas la corta) y `environment()` (variables que la sesión necesita, nunca una
-credencial).
+credencial). Un agente que les pone el id a sus sesiones da
+`agent_id(session_id)` (el id que le dio a la sesión, una vez encontrado: la
+ronda lo guarda en el registro) y `bind(session_id, agent_id)` (la ronda se lo
+devuelve en cada ronda siguiente, y el adaptador sigue esa sesión y ninguna
+otra), y `resume_blocked(session_id)` (por qué la sesión no se puede retomar
+ahora pero quizá después: la ronda lo pregunta antes de gastar la retoma).
 
 Fuera del autopiloto, un adaptador puede dar los permisos de una sesión
 manual: `manual_settings_path(root)` (el archivo de configuración del propio
@@ -563,7 +576,7 @@ fila `level` de `catalog/models.tsv`). El esfuerzo va como
 | El control de permisos | `-c hooks.PreToolUse=...` y `hooks.PermissionRequest`, sin matcher: `itm autopilot permission --agent codex` corre antes de cada llamada a una herramienta y deniega con las mismas reglas que el hook de Claude Code (un comando del shell se lee como un comando de Bash, cada archivo de un parche como una edición, una herramienta `mcp__` como un conector). Va en la línea de comando, nunca en un archivo de la persona; `--enable hooks` prende los hooks aunque la configuración de la persona los apague, y `--dangerously-bypass-hook-trust` lo corre sin esperar que la persona lo apruebe. Un pedido de una herramienta de shell (`exec_command`, `shell`, `write_stdin`...) sin un comando que pueda leer se deniega. Sin la marca de la sesión igual decide: nunca deja pasar un pedido por no tenerla, ni uno sin herramienta. Si el hook falla o no llega a correr (el intérprete, el paquete), termina con código 2, que Codex toma como un bloqueo para cualquiera de los dos eventos. Saltear la confianza también correría cualquier hook de una capa de proyecto, así que una carpeta de trabajo con un `.codex/` en una capa de proyecto no se lanza ni se reanuda, sin leer qué tiene: las capas son las carpetas desde la primera hacia arriba con `.git` hasta la carpeta de trabajo (todas hasta la raíz del disco si no hay `.git`), y la marca de raíz va fija en la línea de comando (`-c project_root_markers=[".git"]`) para que Codex lea esas mismas. La carpeta de Codex de la persona no cuenta. Un repo de `repos/` no es una capa de una sesión que arranca en la carpeta de trabajo |
 | Sin conectores | El hook deniega cualquier herramienta `mcp__`: eso es lo que sostiene. Encima, `-c mcp_servers={}` y `--disable` de `apps`, `plugins`, `remote_plugin`, el navegador y el uso de la computadora, para que no se ofrezcan |
 | Cada llamada por el hook | En Codex 0.177 el modelo llama a sus herramientas desde el modo de código (`exec`): el shell (`exec_command`) y `apply_patch` adentro igual pasan por el hook una por una, probado en una sesión real. `--disable unified_exec` (terminales que reciben entrada después): cada llamada al shell es un comando que el hook lee entero |
-| El id de la sesión | Codex no acepta uno de antemano: itm escribe el suyo al final del primer prompt (`[itm session <uuid>]`) y busca el rollout cuyo primer mensaje de la tarea (después del contexto que registra Codex) termina con él, en `~/.codex/sessions` (o `$CODEX_HOME/sessions`). Reanudar es `codex resume <id de Codex> <prompt>`, con las mismas opciones |
+| El id de la sesión | Codex no acepta uno de antemano: itm escribe el suyo al final del primer prompt (`[itm session <uuid>]`) y busca el rollout cuyo primer mensaje de la tarea (después del contexto que registra Codex) termina con él, en `~/.codex/sessions` (o `$CODEX_HOME/sessions`). La primera vez que la encuentra, su id de Codex va al registro, y desde ahí solo se sigue esa sesión: una bifurcación (otra sesión con una copia de la primera tarea, etiqueta incluida) nunca se sigue, se costea ni se reanuda. Antes de eso, con más de una sesión con la etiqueta, no toma ninguna (falla cerrado), y la reanudación espera sin gastarse. Reanudar es `codex resume <id de Codex> <prompt>`, con las mismas opciones |
 | El costo | Los tokens de las líneas `token_usage_record` del rollout de la sesión y de los de sus subagentes (cada respuesta una vez). Codex no registra precio: `cost_usd` queda vacío e `itm autopilot summary` muestra solo los tokens |
 | La actividad | El turno terminó cuando el último evento de turno de su rollout es `task_complete`; la última actividad es cuando se escribió por última vez un rollout de la sesión |
 | La pantalla | `itm sessions watch` e `itm autopilot status` conocen la pantalla de Codex: el diálogo de aprobación, `Working (12s • esc to interrupt)`, la línea para la persona después de la viñeta `•` (contestada por un mensaje nuevo de la sesión o por uno de la persona, no por el texto de ejemplo del compositor) y las terminales en segundo plano |

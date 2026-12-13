@@ -460,7 +460,11 @@ class Pass:
     def __init__(self, root, gh, current, adapter, dry_run=False, launcher=None):
         self.root, self.gh, self.current, self.adapter = Path(root), gh, current, adapter
         self.dry_run, self.launcher = dry_run, launcher
-        self._ready = self._budget = None  # each read once per pass
+        # Each read once per pass, by agent.
+        self._ready, self._budget = {}, {}
+        # The adapters of the agents the records were launched with, when
+        # one is not the agent configured now (None: it cannot be used).
+        self._adapters = {}
         self.launched, self.closed, self.resumed, self.running = [], [], [], {}
         # Closed as needs-person with their window open for the person; and
         # the ones whose release failed, which still hold their issue.
@@ -483,26 +487,72 @@ class Pass:
         if not self.dry_run:
             _write_json(record_file(self.root, record["name"]), record)
 
+    def adapter_of(self, record):
+        """The adapter of the agent the session was launched with (its
+        record's), not the one configured now: a session is followed, costed
+        and resumed only by its own agent. None if that agent cannot be used
+        here (the pass says why once). The id the agent gave the session, kept
+        in the record, goes to the adapter: it follows that session and no
+        other that carries its tag (a fork)."""
+        adapter = self.adapter
+        name = record.get("agent")
+        if adapter is not None and name and name != adapter.name:
+            if name not in self._adapters:
+                try:
+                    self._adapters[name] = agents.adapter(name, adapter.cfg)
+                except ItmError as error:
+                    warn("the agent %s of %s cannot be used: %s" % (name, record.get("name"), error))
+                    self._adapters[name] = None
+            adapter = self._adapters[name]
+        if adapter is not None and record.get("session_id") and record.get("agent_id"):
+            adapter.bind(record["session_id"], record["agent_id"])
+        return adapter
+
+    def keep_agent_id(self, record, adapter):
+        """Write in the record the id the agent gave the session, the first
+        time the adapter finds it: from then on it is the one followed."""
+        found = adapter.agent_id(record["session_id"]) if adapter is not None and record.get("session_id") else None
+        if found and record.get("agent_id") != found:
+            record["agent_id"] = found
+            self.save(record)
+
     def history(self, record, end, reason, fast=False):
         started = record.get("resumed") or record.get("started") or now()
+        adapter = self.adapter_of(record)
         cost = None
-        if self.adapter is not None and record.get("session_id"):
+        if adapter is not None and record.get("session_id"):
             try:
-                cost = self.adapter.cost(record["session_id"])
+                cost = adapter.cost(record["session_id"])
+                self.keep_agent_id(record, adapter)
             except (ItmError, OSError, NotImplementedError) as error:
                 warn("the cost of %s could not be read: %s" % (record["name"], error))
         catch_up = None
-        if end != RESUMED and self.adapter is not None and record.get("session_id"):
+        if end != RESUMED and adapter is not None and record.get("session_id"):
             try:
-                catch_up = self.adapter.catch_up(record["session_id"])
+                catch_up = adapter.catch_up(record["session_id"])
             except (ItmError, OSError, NotImplementedError) as error:
                 warn("what catching up cost %s could not be read: %s" % (record["name"], error))
+        tokens, usd = (cost or {}).get("tokens"), (cost or {}).get("cost_usd")
+        usd = usd if isinstance(usd, (int, float)) and not isinstance(usd, bool) else None
+        if end == RESUMED:
+            # The agent's figures are the whole session's, the resumed part
+            # included: the row of the close counts only what came after.
+            record["counted_tokens"] = tokens if isinstance(tokens, int) else None
+            record["counted_usd"] = usd
+        else:
+            if isinstance(tokens, int) and isinstance(record.get("counted_tokens"), int):
+                tokens = max(0, tokens - record["counted_tokens"])
+            counted = record.get("counted_usd")
+            # A figure below the one counted started again with the resumed
+            # process: it is already only what came after.
+            if usd is not None and isinstance(counted, (int, float)) and usd >= counted:
+                usd = round(usd - counted, 6)
         _append(history_file(self.root), {
             "at": round(now(), 3), "repo": record["repo"], "number": record["number"], "kind": record.get("kind"),
             "title": record.get("title"), "end": end, "reason": reason, "pr": record.get("pr"),
             "minutes": int(max(0, now() - started) // 60), "fast_death": bool(fast),
             "agent": record.get("agent"), "model": record.get("model"), "session_id": record.get("session_id"),
-            "cost_usd": (cost or {}).get("cost_usd"), "tokens": (cost or {}).get("tokens"),
+            "cost_usd": usd, "tokens": tokens,
             "version": record.get("version"), "merged_at": record.get("merged_at"),
             "hours_to_merge": record.get("hours_to_merge"), "catch_up": catch_up})
 
@@ -626,10 +676,13 @@ class Pass:
                  % (name, _span(left)))
 
     def activity(self, record):
-        if self.adapter is None or not record.get("session_id"):
+        adapter = self.adapter_of(record)
+        if adapter is None or not record.get("session_id"):
             return None
         try:
-            return self.adapter.activity(record["session_id"])
+            found = adapter.activity(record["session_id"])
+            self.keep_agent_id(record, adapter)
+            return found
         except (ItmError, OSError) as error:
             warn("the activity of %s could not be read: %s" % (record["name"], error))
             return None
@@ -758,11 +811,13 @@ class Pass:
                 # without needs-person, and a launch would take its record.
                 self.releasing[name] = record
 
-    def launch_ready(self):
-        """Why no session can be launched or resumed with this launcher, or
-        None: asked before taking an issue and before a resume, so neither
-        spends what a refused launch would (the issue, the one resume)."""
-        if self._ready is None:
+    def launch_ready(self, adapter=None):
+        """Why no session can be launched or resumed with this launcher and
+        this agent (the configured one by default), or None: asked before
+        taking an issue and before a resume, so neither spends what a refused
+        launch would (the issue, the one resume)."""
+        adapter = adapter or self.adapter
+        if adapter.name not in self._ready:
             reason = ""
             if not self.dry_run:
                 try:
@@ -770,18 +825,20 @@ class Pass:
                 except ItmError as error:
                     reason = str(error)
             # The agent's own refusal (Codex: a .codex/ layer, the headless launcher).
-            self._ready = reason or self.adapter.not_launchable(self.root, self.launcher) or ""
-        return self._ready or None
+            self._ready[adapter.name] = reason or adapter.not_launchable(self.root, self.launcher) or ""
+        return self._ready[adapter.name] or None
 
-    def budget_reason(self):
-        """The agent's budget closed, or None; read once per pass, and only
-        when something would be launched or resumed (reading it may cost)."""
+    def budget_reason(self, adapter=None):
+        """The agent's budget closed, or None; read once per pass and agent,
+        and only when something would be launched or resumed (reading it may
+        cost)."""
         if self.dry_run:
             return None
-        if self._budget is None:
-            budget = self.adapter.budget(state_dir(self.root))
-            self._budget = budget[1] if budget is not None and not budget[0] else ""
-        return self._budget or None
+        adapter = adapter or self.adapter
+        if adapter.name not in self._budget:
+            budget = adapter.budget(state_dir(self.root))
+            self._budget[adapter.name] = budget[1] if budget is not None and not budget[0] else ""
+        return self._budget[adapter.name] or None
 
     def resume(self, record, reason, fast):
         repo = self.repo_of(record)
@@ -822,6 +879,9 @@ class Pass:
                 if decision[0] == "running":
                     self.running[name] = record
                 elif decision[0] == "resume":
+                    # Resumed only by the agent it was launched with, even if
+                    # another one is configured now.
+                    adapter = self.adapter_of(record)
                     if self.not_ready:
                         # Its one resume is not spent: the first pass that
                         # finds the application ready resumes it.
@@ -830,20 +890,29 @@ class Pass:
                     elif self.dry_run:
                         self.resume(record, decision[1], decision[2])
                         self.running[name] = record
-                    elif unreadable_denials or self.launch_ready() or self.budget_reason():
-                        # Its one resume is not spent: the next pass resumes
-                        # it, once the file, the launcher or the budget allow
-                        # it (the pass says why).
-                        warn("%s is not resumed: %s" % (name, unreadable_denials or self.launch_ready()
-                                                       or self.budget_reason()))
+                    elif adapter is None:
+                        # Its one resume is not spent on another agent: the
+                        # next pass that can use its own resumes it.
+                        warn("%s is not resumed: its agent %s cannot be used now" % (name, record.get("agent")))
                         self.running[name] = record
                     else:
-                        try:
-                            self.resume(record, decision[1], decision[2])
+                        # Read once: what it says may change between two reads.
+                        blocked = (unreadable_denials or self.launch_ready(adapter) or self.budget_reason(adapter)
+                                   or adapter.resume_blocked(record["session_id"]))
+                        if blocked:
+                            # Its one resume is not spent: the next pass
+                            # resumes it, once the file, the launcher, the
+                            # budget or the agent's own session allow it (the
+                            # pass says why).
+                            warn("%s is not resumed: %s" % (name, blocked))
                             self.running[name] = record
-                        except ItmError as error:
-                            warn("%s could not be resumed: %s" % (name, error))
-                            self.close(record, finish.NEEDS_PERSON, record["launch_error"], None, False)
+                        else:
+                            try:
+                                self.resume(record, decision[1], decision[2])
+                                self.running[name] = record
+                            except ItmError as error:
+                                warn("%s could not be resumed: %s" % (name, error))
+                                self.close(record, finish.NEEDS_PERSON, record["launch_error"], None, False)
                 else:
                     self.close(record, *decision[1:])
                 if not self.dry_run and decision[0] != "running":
@@ -920,10 +989,14 @@ class Pass:
         problem = agents.check_extra_denials(self.root)
         if problem:
             raise ItmError(problem)
-        self.adapter.prepare(self.root)
-        argv = self.adapter.command(self.root, record["session_id"], text, record["model"], record["effort"],
-                                    resume=resume)
-        launchers.launch(self.root, record["name"], argv, env=self.adapter.environment(), cwd=str(self.root),
+        adapter = self.adapter_of(record)
+        if adapter is None:
+            raise ItmError("its agent %s cannot be used" % record.get("agent"))
+        adapter.prepare(self.root)
+        argv = adapter.command(self.root, record["session_id"], text, record["model"], record["effort"],
+                               resume=resume)
+        self.keep_agent_id(record, adapter)
+        launchers.launch(self.root, record["name"], argv, env=adapter.environment(), cwd=str(self.root),
                          launcher=self.launcher)
 
     def launch(self, repo, candidate):

@@ -118,6 +118,11 @@ class FakeAdapter(agents.Adapter):
         return {"FAKE_OUT": str(self.out), "PYTHONPATH": SRC}
 
 
+class OtherAdapter(FakeAdapter):
+    """Another agent, configured after a session was launched."""
+    name = "other"
+
+
 class PassCase(AutopilotCase):
     ROW = "demo\t%s\tmerge\t2\n" % APPROVER
 
@@ -1087,6 +1092,114 @@ class ResumeTest(PassCase):
         self.assertEqual(self.labels(7), ["in-progress"])
         self.assertEqual([row["end"] for row in self.history()], ["resumed"])
         self.assertIsNone(self.history()[0]["catch_up"], "read once, when the session is closed")
+
+    def test_resumed_with_the_agent_it_was_launched_with(self):
+        # The configured agent changes while the session is out: the resume
+        # goes to the agent of its record, never to the new one.
+        self.issue(7)
+        self.agent_does(7, "die", "work")
+        self.run_pass()
+        self.started(7)
+        self.dead(7)
+        launched = self.adapter
+        other = OtherAdapter(self.script, self.out)
+        self.adapter = other
+        with mock.patch.dict(agents.ADAPTERS, {"fake": lambda cfg: launched}):
+            self.run_pass()
+        self.assertIn("--resume", self.started(7, 1)["argv"])
+        self.assertIn("resumes it once", launched.prompts[-1])
+        self.assertEqual(other.prompts, [], "the agent configured now is not used")
+        self.assertEqual(self.record(7)["agent"], "fake")
+
+    def test_not_resumed_while_its_agent_cannot_be_used(self):
+        # Its agent is not available here: the resume waits, not spent.
+        self.issue(7)
+        self.agent_does(7, "die", "work")
+        self.run_pass()
+        self.started(7)
+        self.dead(7)
+        launched, other = self.adapter, OtherAdapter(self.script, self.out)
+        self.adapter = other
+        self.run_pass()
+        self.assertIn("is not resumed: its agent fake cannot be used now", self.pass_output[-1])
+        self.assertFalse((self.out / "7.started-1").exists())
+        self.assertIsNone(self.record(7)["resumed"], "its one resume is not spent")
+        self.assertEqual(self.labels(7), ["in-progress"])
+        self.assertEqual(other.prompts, [])
+        self.adapter = launched
+        self.run_pass()
+        self.assertIn("--resume", self.started(7, 1)["argv"])
+
+    def test_the_id_the_agent_gave_the_session_is_kept_and_given_back(self):
+        # Codex names its session itself: once found, the record keeps it, and
+        # every later pass binds the adapter to it (a fork is never followed).
+        self.issue(7)
+        self.agent_does(7, "work")
+        with mock.patch.object(self.adapter, "agent_id", return_value="agent-7"):
+            self.run_pass()
+            self.started(7)
+            self.run_pass()
+        self.assertEqual(self.record(7)["agent_id"], "agent-7")
+        with mock.patch.object(self.adapter, "bind") as bind:
+            self.run_pass()
+        bind.assert_called_with(self.record(7)["session_id"], "agent-7")
+
+    def test_the_usage_of_a_resumed_session_is_counted_once(self):
+        # The agent reports the whole session: 100 tokens before the resume,
+        # 150 at the close (50 after it). The history and the summary say 150.
+        self.issue(7)
+        self.agent_does(7, "die", "die")
+        self.run_pass()
+        self.started(7)
+        self.dead(7)
+        figures = iter([{"cost_usd": 1.0, "tokens": 100}, {"cost_usd": 1.5, "tokens": 150}])
+        with mock.patch.object(self.adapter, "cost", side_effect=lambda session_id: next(figures)):
+            self.run_pass()
+            self.started(7, 1)
+            self.dead(7)
+            self.run_pass()
+        self.assertEqual([(row["end"], row["tokens"], row["cost_usd"]) for row in self.history()],
+                         [("resumed", 100, 1.0), ("needs-person", 50, 0.5)])
+        lines = []
+        autopilot_summary.summary(self.root, 7, out=lines.append)
+        self.assertIn("1 resumed; cost reported USD 1.50, 150 tokens.", lines[0])
+
+    def test_a_price_that_started_again_with_the_resume_is_not_subtracted(self):
+        # A figure in USD below the one counted is the resumed process's own.
+        self.issue(7)
+        self.agent_does(7, "die", "die")
+        self.run_pass()
+        self.started(7)
+        self.dead(7)
+        figures = iter([{"cost_usd": 1.0, "tokens": 100}, {"cost_usd": 0.25, "tokens": 150}])
+        with mock.patch.object(self.adapter, "cost", side_effect=lambda session_id: next(figures)):
+            self.run_pass()
+            self.started(7, 1)
+            self.dead(7)
+            self.run_pass()
+        self.assertEqual([row["cost_usd"] for row in self.history()], [1.0, 0.25])
+
+    def test_a_session_the_agent_cannot_tell_apart_does_not_spend_the_resume(self):
+        # Codex with a fork of a session not bound yet: which one to resume is
+        # not known. The resume waits, not spent, until the agent can tell.
+        self.issue(7)
+        self.agent_does(7, "die", "work")
+        self.run_pass()
+        self.started(7)
+        self.dead(7)
+        # The fork goes away right after it is asked: the pass says the reason
+        # it read, not a second read.
+        answers = iter(["2 Codex sessions carry the tag"])
+        with mock.patch.object(self.adapter, "resume_blocked", side_effect=lambda sid: next(answers, None)):
+            self.run_pass()
+        self.assertIn("is not resumed: 2 Codex sessions carry the tag", self.pass_output[-1])
+        self.assertNotIn("is not resumed: None", self.pass_output[-1])
+        self.assertFalse((self.out / "7.started-1").exists())
+        self.assertIsNone(self.record(7)["resumed"], "its one resume is not spent")
+        self.assertEqual(self.history(), [])
+        self.assertEqual(self.labels(7), ["in-progress"])
+        self.run_pass()
+        self.assertIn("--resume", self.started(7, 1)["argv"])
 
     def test_not_resumed_while_the_agent_cannot_launch_or_the_budget_is_closed(self):
         # The same check as a launch, and the one resume is not spent.
