@@ -38,7 +38,6 @@ Global settings, in itm.env (or .itm/config.env):
   ITM_AUTOPILOT_WARN      minutes before the hours cap at which the
                           session is warned, once (default 20)
   ITM_AUTOPILOT_QUIET     minutes a session may stay quiet (default 20)
-  ITM_AUTOPILOT_DAILY     issues launched per day, at most (default 10)
   ITM_AUTOPILOT_STALE     hours without activity after which an issue in
                           progress elsewhere is reported (default 24)
 """
@@ -46,7 +45,7 @@ import re
 from pathlib import Path
 
 from .. import config
-from ..base import ItmError
+from ..base import ItmError, warn
 
 CATALOG = "catalog/autopilot.tsv"
 
@@ -89,8 +88,13 @@ GLOBALS = (
     ("hours", "ITM_AUTOPILOT_HOURS", "2"),
     ("warn", "ITM_AUTOPILOT_WARN", "20"),
     ("quiet", "ITM_AUTOPILOT_QUIET", "20"),
-    ("daily", "ITM_AUTOPILOT_DAILY", "10"),
     ("stale", "ITM_AUTOPILOT_STALE", "24"),
+)
+# Settings that were removed: a work folder that still sets one gets a
+# warning, never a stop.
+REMOVED = (
+    ("ITM_AUTOPILOT_DAILY", "the autopilot has no daily cap; the sessions at the same time, the hours of each "
+                            "session and the usage budget of the agent are the limits"),
 )
 
 
@@ -245,17 +249,28 @@ def _number(cfg, key, default, integer):
     return int(value) if integer else float(value)
 
 
+def warn_removed(cfg):
+    """A warning for each removed setting the configuration still sets."""
+    for key, why in REMOVED:
+        if cfg.get(key).strip():
+            warn("%s no longer exists and is ignored: %s. Remove it from itm.env or .itm/config.env." % (key, why))
+
+
 def global_values(cfg):
     """The global settings, {attribute: value}, from the configuration. Any
     value it cannot read stops it."""
-    return {attribute: _number(cfg, key, default, attribute in ("sessions", "daily"))
+    return {attribute: _number(cfg, key, default, attribute == "sessions")
             for attribute, key, default in GLOBALS}
 
 
-def load(root):
+def load(root, warn_removed_settings=False):
     """The settings of the work folder at root. Any value it cannot read
-    stops it."""
+    stops it. warn_removed_settings: a removed setting that is still set
+    warns, never stops; only for the person (the pass, status), not in the
+    commands a session runs."""
     cfg = config.load(root)
+    if warn_removed_settings:
+        warn_removed(cfg)
     return Settings(root, load_catalog(root, cfg.github_owner), global_values(cfg))
 
 

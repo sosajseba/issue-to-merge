@@ -59,9 +59,8 @@ A pass, in order, holding the lock of the autopilot (two passes never overlap):
    hand) is left alone: it is not a candidate, its `## Zone` counts as taken,
    and if the issue has no activity for ITM_AUTOPILOT_STALE hours the pass
    only says so.
-3. It does not launch when paused, with ITM_AUTOPILOT_SESSIONS running, with
-   ITM_AUTOPILOT_DAILY issues launched today, with the work folder off its
-   default branch, not clean or with commits that are not on origin (when
+3. It does not launch when paused, with ITM_AUTOPILOT_SESSIONS running,
+   with the work folder off its default branch, not clean or with commits that are not on origin (when
    it is a git repository: the sessions read the rules and controls from
    there; nor does it resume a session then), without a launcher, or with the usage budget of the agent
    reached (ITM_AUTOPILOT_WEEKLY_CAP of Claude Code, read just before).
@@ -100,8 +99,7 @@ The state is in .itm/autopilot/: sessions/<repo>-<n>/ (the record, the
 command, the output of a headless session), history.jsonl (one row per
 session closed or resumed, with its cost, the version it ran with, what
 catching up with the default branch cost a closed one and, when merged, the
-hours from the issue to the merge), launches.jsonl (the daily cap),
-pause, not-ready (since when the terminal application cannot open windows)
+hours from the issue to the merge), pause, not-ready (since when the terminal application cannot open windows)
 and last-pass.json (what `itm doctor` shows without the network).
 """
 import datetime
@@ -180,10 +178,6 @@ def pause_file(root):
 
 def history_file(root):
     return state_dir(root) / "history.jsonl"
-
-
-def launches_file(root):
-    return state_dir(root) / "launches.jsonl"
 
 
 def resumed_file(root):
@@ -887,8 +881,6 @@ class Pass:
         if len(self.running) >= self.current.sessions:
             return "%d session%s running, the cap is %d" % (
                 len(self.running), "" if len(self.running) == 1 else "s", self.current.sessions)
-        if launched_today(self.root) >= self.current.daily:
-            return "%d issues launched today, the cap is %d" % (launched_today(self.root), self.current.daily)
         reason = work_folder_not_clean(self.root)
         if reason:
             return reason
@@ -935,7 +927,6 @@ class Pass:
             pass
         folder = folder_id(self.root, create=True)
         _write_json(record_file(self.root, name), record)
-        _append(launches_file(self.root), {"at": stamp, "name": name})
         try:
             # The marker first: an in-progress of this folder is never left
             # without it, and another work folder leaves the issue alone.
@@ -984,8 +975,7 @@ class Pass:
                 return str(error)
         budget_read = False
         for repo in self.current.repos:
-            free = min(self.current.sessions - len(self.running),
-                       self.current.daily - launched_today(self.root) - (len(self.launched) if self.dry_run else 0))
+            free = self.current.sessions - len(self.running)
             if free <= 0:
                 break
             # A session whose release failed still holds its issue.
@@ -1069,12 +1059,6 @@ def stale_hours(stamp):
     return int((now() - then.timestamp()) // 3600)
 
 
-def launched_today(root):
-    today = datetime.date.today()
-    return sum(1 for row in _rows(launches_file(root))
-               if isinstance(row.get("at"), (int, float)) and datetime.date.fromtimestamp(row["at"]) == today)
-
-
 def work_folder_not_clean(root):
     """None if the work folder is not a git repository, or if it is on its
     default branch, clean and with nothing that is not on the remote default
@@ -1120,7 +1104,7 @@ def configure_pass(parser):
 
 def execute_pass(args):
     root = config.require_root()
-    current = autopilot_settings.load(root)
+    current = autopilot_settings.load(root, warn_removed_settings=True)
     cfg = config.load(root)
     if not current.repos:
         info("The autopilot has no repos: add one to %s (itm autopilot status --help)." % autopilot_settings.CATALOG)
