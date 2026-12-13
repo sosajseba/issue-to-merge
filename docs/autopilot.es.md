@@ -265,8 +265,8 @@ título es un nombre tuyo para la línea que imprime. Cada 15 segundos
 (`--interval`) le pregunta a cada ventana si sigue (la plantilla alive), lee
 su pantalla (la plantilla read, obligatoria: sin ella el comando frena y lo
 dice) y la clasifica con los patrones de pantalla del agente de la carpeta de
-trabajo (`ITM_AGENT`, o `--agent`; hoy Claude Code, en `agents.py`, donde otro
-agente suma los suyos):
+trabajo (`ITM_AGENT`, o `--agent`: Claude Code, en `agents.py`, o Codex, en
+`codex.py`; otro agente suma los suyos):
 
 | Estado | Cuándo |
 | --- | --- |
@@ -545,3 +545,42 @@ de permisos (`itm autopilot permission`, que llama el agente). Sus valores:
 porcentaje del uso semanal de la suscripción desde el cual no se lanza nada;
 apagado por defecto). Para sumar otro agente, escribí su adaptador, registralo
 en `ADAPTERS` y probá su control con las pruebas de `tests/test_agents.py`.
+
+### Codex
+
+El segundo adaptador es el CLI de Codex (`ITM_AUTOPILOT_AGENT=codex`, e
+`ITM_AGENT=codex` para `itm sessions watch`), en `src/issue_to_merge/codex.py`,
+probado con codex-cli 0.177.4. Sus valores: `ITM_AUTOPILOT_CODEX_COMMAND` (el
+ejecutable, `codex`) e `ITM_AUTOPILOT_CODEX_SMALL`, `_MEDIUM` y `_LARGE`
+(`gpt-6-luna`, `gpt-6.2-sol` y `gpt-6.3-astra` por defecto; ganan sobre una
+fila `level` de `catalog/models.tsv`). El esfuerzo va como
+`model_reasoning_effort` de Codex, con los mismos nombres.
+
+| Qué | Cómo |
+| --- | --- |
+| La sesión | El Codex interactivo, `codex [PROMPT]`, con `--sandbox danger-full-access` y `--ask-for-approval never` (como el modo auto de Claude Code: nadie contesta una pregunta) |
+| El control de permisos | `-c hooks.PreToolUse=...` y `hooks.PermissionRequest`, sin matcher: `itm autopilot permission --agent codex` corre antes de cada llamada a una herramienta y deniega con las mismas reglas que el hook de Claude Code (un comando del shell se lee como un comando de Bash, cada archivo de un parche como una edición, una herramienta `mcp__` como un conector). Va en la línea de comando, nunca en un archivo de la persona, y `--dangerously-bypass-hook-trust` lo corre sin esperar que la persona lo apruebe. Sin la marca de la sesión igual decide: nunca deja pasar un pedido por no tenerla |
+| Sin conectores | `-c mcp_servers={}`, `--disable` de `apps`, `plugins`, `remote_plugin`, el navegador y el uso de la computadora, y el hook deniega cualquier herramienta `mcp__` |
+| Lo que el hook no vería | `--disable code_mode_host` (una herramienta que corre JavaScript fuera de la del shell) y `unified_exec` (terminales que reciben entrada después): cada llamada al shell es un comando que el hook lee entero |
+| El id de la sesión | Codex no acepta uno de antemano: itm escribe el suyo en el primer prompt (`[itm session <uuid>]`) y busca el rollout cuyo primer mensaje lo lleva, en `~/.codex/sessions` (o `$CODEX_HOME/sessions`). Reanudar es `codex resume <id de Codex> <prompt>`, con las mismas opciones |
+| El costo | Los tokens de las líneas `token_usage_record` del rollout de la sesión y de los de sus subagentes (cada respuesta una vez). Codex no registra precio: `cost_usd` queda vacío e `itm autopilot summary` muestra solo los tokens |
+| La actividad | El turno terminó cuando el último evento de turno de su rollout es `task_complete`; la última actividad es cuando se escribió por última vez un rollout de la sesión |
+| La pantalla | `itm sessions watch` e `itm autopilot status` conocen la pantalla de Codex: el diálogo de aprobación, `Working (12s • esc to interrupt)`, la línea para la persona después de la viñeta `•` (contestada por un mensaje nuevo de la sesión o por uno de la persona, no por el texto de ejemplo del compositor) y las terminales en segundo plano |
+
+Lo que no hace:
+
+- **El tope semanal:** Codex no tiene una llamada que lea el uso de la semana
+  antes de lanzar. Con `ITM_AUTOPILOT_WEEKLY_CAP` puesto no se lanza nada;
+  sacalo para lanzar sesiones de Codex sin tope.
+- **Las cifras de ponerse al día** de `itm autopilot summary` (`sync-main` y
+  los minutos después del primer `itm merge`): solo Claude Code.
+- **El clasificador de `itm merge`:** no corre con Codex; un agente que no
+  puede clasificar le da todo pull request a la persona.
+- **Una sesión manual:** itm no escribe permisos para Codex, e `itm init` e
+  `itm doctor` dicen que sus sesiones manuales quedan sin protección; tampoco
+  se instalan los agentes ayudantes ni las skills.
+- **El lanzador `headless`:** el Codex interactivo necesita una terminal; usá
+  `tmux` o `command`.
+- Un comando que escribe por el shell (una redirección, `sed -i`) no se lee
+  como una edición, igual que con Claude Code: la regla cubre la herramienta
+  de parches.

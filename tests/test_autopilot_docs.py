@@ -53,8 +53,9 @@ class AutopilotDocsTest(unittest.TestCase):
 
     def test_variables_exist(self):
         code = source()
-        # The model of each level of Claude Code is built from its name.
-        known = set(VARIABLE.findall(code)) | {"ITM_AUTOPILOT_CLAUDE_%s" % level
+        # The model of each level of an agent is built from its name.
+        known = set(VARIABLE.findall(code)) | {"ITM_AUTOPILOT_%s_%s" % (agent, level)
+                                                for agent in ("CLAUDE", "CODEX")
                                                 for level in ("SMALL", "MEDIUM", "LARGE")}
         for rel in DOCS:
             for name in VARIABLE.findall(read(rel)):

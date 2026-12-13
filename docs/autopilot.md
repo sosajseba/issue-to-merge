@@ -262,8 +262,8 @@ is a name of your own for the line it prints. Every 15 seconds
 (`--interval`) it asks each window whether it is still there (the alive
 template), reads its screen (the read template, required: without it the
 command stops and says so) and classifies it with the screen patterns of the
-work folder's agent (`ITM_AGENT`, or `--agent`; Claude Code today, in
-`agents.py`, where another agent adds its own):
+work folder's agent (`ITM_AGENT`, or `--agent`: Claude Code, in `agents.py`,
+or Codex, in `codex.py`; another agent adds its own):
 
 | State | When |
 | --- | --- |
@@ -544,3 +544,41 @@ settings: `ITM_AUTOPILOT_CLAUDE_COMMAND` (the executable, `claude`),
 percentage of the weekly usage of the subscription from which nothing is
 launched; off by default). To add another agent, write its adapter, register it
 in `ADAPTERS`, and prove its gate with the tests of `tests/test_agents.py`.
+
+### Codex
+
+The second adapter is the Codex CLI (`ITM_AUTOPILOT_AGENT=codex`, and
+`ITM_AGENT=codex` for `itm sessions watch`), in `src/issue_to_merge/codex.py`,
+checked with codex-cli 0.177.4. Its settings: `ITM_AUTOPILOT_CODEX_COMMAND`
+(the executable, `codex`) and `ITM_AUTOPILOT_CODEX_SMALL`, `_MEDIUM` and
+`_LARGE` (`gpt-6-luna`, `gpt-6.2-sol` and `gpt-6.3-astra` by default; they win
+over a `level` row of `catalog/models.tsv`). The effort goes as Codex's
+`model_reasoning_effort`, with the same names.
+
+| What | How |
+| --- | --- |
+| The session | The interactive Codex, `codex [PROMPT]`, with `--sandbox danger-full-access` and `--ask-for-approval never` (like Claude Code's auto mode: nobody answers a question) |
+| The permission gate | `-c hooks.PreToolUse=...` and `hooks.PermissionRequest`, with no matcher: `itm autopilot permission --agent codex` runs before every tool call and denies with the same rules as Claude Code's hook (a shell command is read as a Bash command, each file of a patch as an edit, an `mcp__` tool as a connector). It is on the command line, never in a file of the person, and `--dangerously-bypass-hook-trust` runs it without waiting for the person to trust it. Without the session marker it still decides: it never lets a request through for lack of it |
+| No connectors | `-c mcp_servers={}`, `--disable` of `apps`, `plugins`, `remote_plugin`, the browser and computer use, and the hook denies any `mcp__` tool |
+| What the hook could not see | `--disable code_mode_host` (a tool that runs JavaScript outside the shell tool) and `unified_exec` (terminals that take input later): each shell call is one command the hook reads whole |
+| The session id | Codex does not take one up front: itm writes its own id in the first prompt (`[itm session <uuid>]`) and finds the rollout whose first message carries it, in `~/.codex/sessions` (or `$CODEX_HOME/sessions`). A resume is `codex resume <Codex id> <prompt>`, with the same options |
+| The cost | The tokens of the `token_usage_record` lines of the session's rollout and of its subagents' (each response once). Codex records no price: `cost_usd` is empty and `itm autopilot summary` shows only the tokens |
+| The activity | The turn ended when the last turn event of its rollout is `task_complete`; the last activity is when a rollout of the session was last written |
+| The screen | `itm sessions watch` and `itm autopilot status` know Codex's screen: the approval dialog, `Working (12s • esc to interrupt)`, the line for the person after the bullet `•` (answered by a new message of the session or by a message of the person, not by the composer's placeholder) and background terminals |
+
+What it does not do:
+
+- **The weekly cap:** Codex has no call that reads the week's usage before
+  launching. With `ITM_AUTOPILOT_WEEKLY_CAP` set, nothing is launched; take it
+  out to launch Codex sessions without a cap.
+- **The catch-up figures** of `itm autopilot summary` (`sync-main` and the
+  minutes after the first `itm merge`): Claude Code only.
+- **The classifier of `itm merge`:** it does not run with Codex; an agent
+  that cannot classify gives every pull request to the person.
+- **A manual session:** itm writes no permission settings for Codex, and
+  `itm init` and `itm doctor` say its manual sessions are unprotected; the
+  helper agents and skills are not installed either.
+- **The `headless` launcher:** the interactive Codex needs a terminal; use
+  `tmux` or `command`.
+- A command that writes through the shell (a redirection, `sed -i`) is not
+  read as an edit, as with Claude Code: the rule covers the patch tool.
