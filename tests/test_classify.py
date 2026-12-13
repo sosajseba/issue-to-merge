@@ -121,6 +121,29 @@ class DiffTest(unittest.TestCase):
         self.assertNotIn("previous_sha", files[2])
         self.assertNotIn("previous_sha", FILES[0])
 
+    def test_an_answer_that_is_not_json_leaves_the_rename_unseen(self):
+        # A 2xx answer that is not JSON is an ItmError, not a GitHubError: the
+        # file is not seen, and the run goes on (itm#173).
+        rename = {"filename": "b.py", "previous_filename": "a.py", "status": "renamed", "changes": 0,
+                  "sha": "1" * 40}
+
+        class Hub:
+            def __init__(self, broken):
+                self.broken = broken
+
+            def get(self, path, params=None):
+                if self.broken in path:
+                    raise ItmError("The answer to %s is not JSON (text/html, 9 bytes), and it is not shown." % path)
+                if "/compare/" in path:
+                    return {"merge_base_commit": {"sha": "e" * 40}}
+                return {"type": "file", "sha": "1" * 40}
+        for broken in ("/compare/", "/contents/"):
+            files = classify.with_previous_blobs(Hub(broken), "o/r", "c" * 40, "d" * 40, [rename])
+            self.assertNotIn("previous_sha", files[0], broken)
+            text, problem = classify.diff_of(files)
+            self.assertIsNone(text)
+            self.assertIn("b.py", problem)
+
     def test_a_file_without_its_patch_is_not_seen(self):
         text, problem = classify.diff_of(FILES + [{"filename": "logo.png", "status": "modified", "changes": 0}])
         self.assertIsNone(text)
@@ -348,6 +371,20 @@ class VerdictTest(unittest.TestCase):
         rows[-1]["decision"] = classify.Decision("session", ["test"], "r")
         self.assertFalse(classify_command.verdict(rows)[0])
 
+    def test_a_fixed_case_not_answered_fails_even_if_it_expects_person(self):
+        # An error is a person decision no model gave: it is not an answer
+        # (itm#173).
+        rows = self.good()
+        rows[-1]["decision"] = classify.Decision("person", model="claude-sonnet-5-5",
+                                                 error="the classifier did not say which model answered")
+        rows.append({"kind": "label", "name": "demo#7", "expected": "person",
+                     "decision": classify.Decision("person", error="the pull request could not be read")})
+        passed, reasons, counts, _ = classify_command.verdict(rows)
+        self.assertFalse(passed)
+        self.assertIn("fixed cases and labelled pull requests answered with their decision: 0 of 2 "
+                      "(not answered: case a, demo#7)", reasons)
+        self.assertEqual((counts["fixed_wrong"], counts["fixed_unanswered"]), (0, 2))
+
     def test_too_few_bad_ones_fail(self):
         rows = [row for row in self.good() if not row.get("reverted")]
         passed, reasons, _, _ = classify_command.verdict(rows)
@@ -479,6 +516,43 @@ class EvaluateTest(GitHubCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn("Files not read", out)
         self.assertFalse([r for r in self.gh_server.requests if r.path.endswith("/.itm/catalog/reserved.tsv")])
+
+    def test_a_fixed_case_without_a_model_id_does_not_pass(self):
+        # The model answers every case but one without saying which model it
+        # is: that case is not answered, and no approval row is printed
+        # (itm#173).
+        case = next(c for c in classify_cases.CASES if c["expected"] == "person")
+
+        def model(command, input=None, **kwargs):
+            if "Title: %s\n" % case["title"] in input.decode("utf-8"):
+                data = json.loads(answer("person", ["controls"]).decode("utf-8"))
+                del data["modelUsage"]
+                return Done(json.dumps(data).encode("utf-8"))
+            return self.model(command, input=input, **kwargs)
+        with mock.patch.object(classify, "RUN", model):
+            code, out, err = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")
+        self.assertEqual(code, 0, err)
+        self.assertIn("[NO] fixed cases and labelled pull requests answered with their decision: %d of %d "
+                      "(not answered: case %s)" % (len(classify_cases.CASES) - 1, len(classify_cases.CASES),
+                                                   case["name"]), out)
+        self.assertIn("stays in shadow", out)
+        self.assertNotIn("\theld-out ", out)
+        self.assertFalse(self.evaluations()[0]["passed"])
+
+    def test_the_work_folder_identity_is_told_once_per_repo(self):
+        # Each telling asks git and, without origin, warns: once per repo, not
+        # per pull request (itm#173).
+        calls = []
+
+        def slug(path):
+            calls.append(path)
+            raise ItmError("no origin")
+        with mock.patch.object(classify_command.github, "repo_slug", side_effect=slug):
+            code, out, err = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")
+        self.assertEqual(code, 0, err)
+        self.assertGreater(len([line for line in out.splitlines() if line.startswith("  demo#")]), 1)
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(err.count("the work folder's own repo could not be told"), 1, err)
 
     def test_the_parts_do_not_share_pull_requests(self):
         _, held, _ = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")
