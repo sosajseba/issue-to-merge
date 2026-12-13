@@ -179,13 +179,36 @@ class FindPlaywrightTest(unittest.TestCase):
             verify.find_playwright(copy, accessibility=True)
 
 
+import sys as _sys, time as _time
+_real_run = instances.run
+
+
+def _timed_run(copy, declaration, n, verb, **kwargs):
+    start = _time.monotonic()
+    try:
+        proc = _real_run(copy, declaration, n, verb, **kwargs)
+        _sys.stderr.write("TIMING run %s -> %s in %.2f s\n" % (verb, proc.returncode, _time.monotonic() - start))
+        if verb == "--up":
+            _sys.stderr.write("TIMING up said %r\n" % ((proc.stdout or b"") + (proc.stderr or b""))[:300])
+        return proc
+    except Exception as error:
+        _sys.stderr.write("TIMING run %s raised in %.2f s: %s\n" % (verb, _time.monotonic() - start, error))
+        raise
+
+
+instances.run = _timed_run
+
+
 class ExampleCase(GitCase):
     """A work folder with the example repo, a worktree demo@11 and its
     instance, on a free port. Every other port the tests derive from it goes
     down (the free port can be 65535, the top of Windows' ephemeral range)."""
 
     def setUp(self):
+        _sys.stderr.write("TIMING setUp %s\n" % self.id())
+        _t = _time.monotonic()
         super().setUp()
+        _sys.stderr.write("TIMING git setUp %.2f s\n" % (_time.monotonic() - _t))
         self.home = self.tmp / "shared-databases"
         self.port = free_port()
         self.env = {"INSTANCES_DEMO_HOME": str(self.home), "INSTANCES_DEMO_PORT": str(self.port - 100)}
@@ -203,7 +226,9 @@ class ExampleCase(GitCase):
         write(self.root / "catalog" / "instances.tsv", "demo\tdev.py\tDEMO_URL\n")
         self.path = self.root / "repos" / ".wt" / "demo-11"
         self.git("-C", self.repo, "worktree", "add", "-q", "-b", "fix/11-x", self.path, "main")
+        _t = _time.monotonic()
         code, out, err = run_itm("instance", "demo@11", cwd=str(self.root), extra_env=self.env)
+        _sys.stderr.write("TIMING itm instance %.2f s\n" % (_time.monotonic() - _t))
         self.assertEqual(code, 0, out + err)
         self.playwright = self.path / "node_modules" / "playwright"
         write(self.playwright / "package.json", "{}\n")
@@ -238,7 +263,9 @@ class ExampleCase(GitCase):
                 mock.patch.object(measure, "_run", side_effect=self.fake_capture), \
                 mock.patch.object(verify.shutil, "which", return_value="node"), \
                 contextlib.redirect_stdout(io.StringIO()) as said:
+            _t = _time.monotonic()
             code = verify.execute(args)
+            _sys.stderr.write("TIMING verify.execute %.2f s\n" % (_time.monotonic() - _t))
         return code, said.getvalue()
 
 
