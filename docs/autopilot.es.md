@@ -439,7 +439,9 @@ por lo que cambia: credenciales, permisos, los controles y lo que publica son
 de la persona sea cual sea el archivo; un test, un reintento, un mensaje o un
 renombre son de la sesión aunque estén en un archivo reservado. Falla
 cerrado. Decide solo después de que `itm classify evaluate --part held-out`
-pasó sobre pull requests ya mergeados, junto a lo que les pasó, y la persona
+pasó sobre pull requests ya mergeados, junto a lo que les pasó (de los que
+tocan una ruta reservada, los que da a la sesión no tuvieron más bugs después
+que los que no tocan ninguna, que `itm merge` ya mergea solo), y la persona
 agregó la fila que imprime a `catalog/classify.tsv`: entonces una decisión de
 persona frena el merge, y una de sesión libera las rutas de
 `catalog/reserved.tsv` marcadas `kind`. Hasta entonces corre en sombra: su

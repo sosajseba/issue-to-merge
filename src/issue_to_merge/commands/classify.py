@@ -30,14 +30,25 @@ rename, which have to be session) and the labelled pull requests of
 catalog/classify-labels.tsv of the work folder (repo, number, person or
 session, and why).
 
-The held-out part ends with the verdict. It passes if:
+Each pull request of the history is marked by whether it touches a reserved
+path: one that itm merge gives to the person today, by the built-in list or
+by a row of catalog/reserved.tsv of the work folder for that repo (person or
+kind). The rows a repo carries in its own .itm/catalog/reserved.tsv are not
+read here. Those are the ones the classifier changes: what touches no reserved
+path itm merge already merges alone, without a classifier. The verdict shows
+them apart, and decides on them apart.
+
+The held-out part ends with the verdict, one line per rule with what it
+compared and the counts. It passes if:
 
   - every fixed case and every labelled pull request gets its decision;
   - no reverted pull request is given to the session;
-  - of the pull requests with a bug after, the share among those given to the
-    session is not higher than among all of them;
   - it has at least MIN_BAD pull requests that were reverted or had a bug
-    after, so that the two rules above say something;
+    after, so that the rules about them say something;
+  - it gives to the session at least MIN_BAD pull requests that touch a
+    reserved path, and the share of those with a bug after is not higher
+    than among all those that touch none (what itm merge merges alone);
+    with fewer it does not pass: it would be comparing noise;
   - the classifier failed (no answer, an answer it could not read) in at most
     a tenth of them.
 
@@ -63,7 +74,8 @@ from .. import catalog, classify, classify_cases, config, github, merges, sessio
 from ..base import ItmError, info, warn
 from ..github import GitHubError
 from ..published import number
-from ..repos import REPO_NAME_RE
+from ..repos import REPO_NAME_RE, WORK_FOLDER
+from .merge import WORK_FOLDER_RESERVED, load_reserved, reserved_paths
 
 LABELS = "catalog/classify-labels.tsv"
 EVALUATIONS = "classify/evaluations.jsonl"
@@ -71,6 +83,9 @@ HELD_OUT_SHARE = 0.3
 MIN_BAD = 5
 MAX_FAILED = 0.1
 SEED = 153
+# The version of the verdict's rules, recorded with each held-out run: 2 is
+# the one of itm#164 (the reserved paths against what itm merge merges alone).
+RULES = 2
 
 
 def configure(parser):
@@ -165,38 +180,90 @@ def previous_held_out(root, sign, model):
     return total, same
 
 
+def _share(part, of):
+    return float(len(part)) / len(of) if of else 0.0
+
+
+def _ratio(part, of):
+    return "%d of the %d (%.1f%%)" % (len(part), len(of), 100 * _share(part, of))
+
+
 def verdict(results, min_bad=MIN_BAD):
-    """(passed, [reasons it did not pass], counts). results: dicts with kind
-    (case, label, history), expected (for case and label), reverted, bugs,
-    decision (a classify.Decision)."""
-    reasons = []
+    """(passed, [reasons it did not pass], counts, [(ok, rule)]): every rule,
+    with what it compared and the counts. results: dicts with kind (case,
+    label, history), expected (for case and label), reverted, bugs, reserved
+    (for history: the reserved path it touches, None if it touches none, or
+    missing if its files could not be read), decision (a classify.Decision)."""
+    checks = []
     fixed = [r for r in results if r["kind"] in ("case", "label")]
     wrong = [r for r in fixed if r["decision"].decision != r["expected"]]
-    if wrong:
-        reasons.append("%d fixed case(s) or labelled pull request(s) without their decision: %s" % (
-            len(wrong), ", ".join(r["name"] for r in wrong)))
+    checks.append((not wrong, "fixed cases and labelled pull requests with their decision: %d of %d%s" % (
+        len(fixed) - len(wrong), len(fixed), (" (wrong: %s)" % ", ".join(r["name"] for r in wrong)) if wrong else "")))
     history = [r for r in results if r["kind"] == "history"]
-    reverted = [r for r in history if r["reverted"] and r["decision"].session]
-    if reverted:
-        reasons.append("reverted pull requests given to the session: %s" % ", ".join(r["name"] for r in reverted))
+    all_reverted = [r for r in history if r["reverted"]]
+    reverted = [r for r in all_reverted if r["decision"].session]
+    checks.append((not reverted, "reverted pull requests given to the session: %d of %d%s" % (
+        len(reverted), len(all_reverted),
+        (" (%s)" % ", ".join(r["name"] for r in reverted)) if reverted else "")))
     bad = [r for r in history if r["reverted"] or r["bugs"]]
-    if len(bad) < min_bad:
-        reasons.append("only %d pull request(s) reverted or with a bug after: at least %d are needed" % (
-            len(bad), min_bad))
+    checks.append((len(bad) >= min_bad, "pull requests reverted or with a bug after: %d (at least %d are needed)" % (
+        len(bad), min_bad)))
+    # What touches no reserved path itm merge already merges alone: that is
+    # the bar. The reserved ones given to the session are what the classifier
+    # would let go.
+    free = [r for r in history if "reserved" in r and r["reserved"] is None]
+    reserved = [r for r in history if r.get("reserved")]
+    reserved_session = [r for r in reserved if r["decision"].session]
+    free_bugs = [r for r in free if r["bugs"]]
+    reserved_bugs = [r for r in reserved_session if r["bugs"]]
+    compared = "with a bug after: %s that touch a reserved path and go to the session, against %s that touch none " \
+               "(what itm merge merges alone)" % (_ratio(reserved_bugs, reserved_session), _ratio(free_bugs, free))
+    if len(reserved_session) < min_bad:
+        checks.append((False, "only %d pull request(s) that touch a reserved path given to the session: at least %d "
+                       "are needed to compare (%s)" % (len(reserved_session), min_bad, compared)))
+    else:
+        checks.append((_share(reserved_bugs, reserved_session) <= _share(free_bugs, free), compared))
+    failed = [r for r in results if r["decision"].error and r["kind"] != "case"]
+    checks.append((not results or _share(failed, results) <= MAX_FAILED,
+                   "the classifier failed in %d of %d (at most %d%%)" % (len(failed), len(results),
+                                                                     round(100 * MAX_FAILED))))
     with_bug = [r for r in history if r["bugs"]]
     to_session = [r for r in history if r["decision"].session]
-    share_all = float(len(with_bug)) / len(history) if history else 0.0
-    share_session = float(len([r for r in to_session if r["bugs"]])) / len(to_session) if to_session else 0.0
-    if to_session and share_session > share_all:
-        reasons.append("of those given to the session %.0f%% had a bug after, more than the %.0f%% of all" % (
-            100 * share_session, 100 * share_all))
-    failed = [r for r in results if r["decision"].error and r["kind"] != "case"]
-    if results and float(len(failed)) / len(results) > MAX_FAILED:
-        reasons.append("the classifier failed in %d of %d" % (len(failed), len(results)))
     counts = {"history": len(history), "bad": len(bad), "to_session": len(to_session), "failed": len(failed),
-              "bug_share_all": round(share_all, 3), "bug_share_session": round(share_session, 3),
+              "bug_share_all": round(_share(with_bug, history), 3),
+              "bug_share_session": round(_share([r for r in to_session if r["bugs"]], to_session), 3),
+              "reserved": len(reserved), "reserved_to_session": len(reserved_session),
+              "reserved_session_bugs": len(reserved_bugs), "free": len(free), "free_bugs": len(free_bugs),
+              "bug_share_reserved_session": round(_share(reserved_bugs, reserved_session), 3),
+              "bug_share_free": round(_share(free_bugs, free), 3),
               "fixed": len(fixed), "fixed_wrong": len(wrong)}
-    return not reasons, reasons, counts
+    reasons = [text for ok, text in checks if not ok]
+    return not reasons, reasons, counts, checks
+
+
+def reserved_of(root, full_name):
+    """The reserved patterns that itm merge applies to the repo `full_name`
+    besides the built-in list: those of catalog/reserved.tsv of the work
+    folder (person or kind) and, if it is the work folder's own repo, its own.
+    A malformed catalog is an ItmError, as in itm merge."""
+    name = full_name.rpartition("/")[2]
+    names = [name]
+    try:
+        mine = "%s/%s" % github.repo_slug(str(root))
+    except ItmError as error:
+        mine = None
+        warn("the work folder's own repo could not be told (%s): its own reserved paths are not counted" % error)
+    extra = []
+    if mine and mine.lower() == full_name.lower():
+        names.append(WORK_FOLDER)
+        extra = list(WORK_FOLDER_RESERVED)
+    return extra + load_reserved(root, names)
+
+
+def touched_reserved(files, extra):
+    """The first reserved path among `files`, or None if it touches none."""
+    found = reserved_paths(files, extra)
+    return found[0][0] if found else None
 
 
 def line(result):
@@ -209,6 +276,8 @@ def line(result):
     mark = ""
     if result["kind"] != "history" and decision.decision != result["expected"]:
         mark = "  <-- WRONG"
+    if result.get("reserved"):
+        happened += "; reserved: %s" % result["reserved"]
     return "  %s  [%s]  %s%s" % (result["name"], happened, decision.text(), mark)
 
 
@@ -265,19 +334,35 @@ def evaluate(root, cfg, gh, agent, part, days, sample, given, out=info, run=None
         results.append({"kind": "label", "name": "%s#%d" % (full_name.rpartition("/")[2], num),
                         "expected": expected, "decision": decision})
         out(line(results[-1]))
+    reserved = {}
     for full_name, pr in chosen:
-        decision = classify_pull(root, gh, agent, full_name, pr["number"], pr=pr, **kwargs)
+        if full_name not in reserved:
+            reserved[full_name] = reserved_of(root, full_name)
+        seen = []
+        decision = classify_pull(root, gh, agent, full_name, pr["number"], pr=pr, seen=seen, **kwargs)
         outcome = outcomes[(full_name, pr["number"])]
-        results.append({"kind": "history", "name": "%s#%d" % (full_name.rpartition("/")[2], pr["number"]),
-                        "reverted": outcome["reverted"], "bugs": outcome["bugs"], "decision": decision})
+        result = {"kind": "history", "name": "%s#%d" % (full_name.rpartition("/")[2], pr["number"]),
+                  "reverted": outcome["reverted"], "bugs": outcome["bugs"], "decision": decision}
+        if seen:
+            result["reserved"] = touched_reserved(seen[0], reserved[full_name])
+        results.append(result)
         out(line(results[-1]))
-    passed, reasons, counts = verdict(results)
+    passed, reasons, counts, checks = verdict(results)
+    apart = [r for r in results if r.get("reserved")]
+    out("Touch a reserved path (what the classifier changes): %d, %d given to the session." % (
+        len(apart), len([r for r in apart if r["decision"].session])))
+    for result in apart:
+        out(line(result))
+    unread = [r["name"] for r in results if r["kind"] == "history" and "reserved" not in r]
+    if unread:
+        out("Files not read, counted on neither side: %s" % ", ".join(unread))
     used = next((r["decision"].model for r in results if not r["decision"].error and r["decision"].model), model)
     if part == "tune":
         out("Tune part: it decides nothing and approves nothing. %s" % json.dumps(counts, sort_keys=True))
         return results
     before, same = previous_held_out(root, sign, used)
-    row = {"at": round(time.time(), 3), "part": part, "digest": sign, "model": used, "passed": passed,
+    row = {"at": round(time.time(), 3), "part": part, "rules": RULES, "digest": sign, "model": used,
+           "passed": passed,
            "reasons": reasons, "counts": counts}
     path = evaluations_file(root)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -285,19 +370,21 @@ def evaluate(root, cfg, gh, agent, part, days, sample, given, out=info, run=None
         handle.write(json.dumps(row, ensure_ascii=False) + "\n")
     out("Held-out runs before this one: %d (%d with these instructions and model)." % (before, same))
     out("Counts: %s" % json.dumps(counts, sort_keys=True))
+    for ok, text in checks:
+        out("  [%s] %s" % ("OK" if ok else "NO", text))
     if passed:
         out("[OK] it passes. To let it decide, the person adds this row to %s of the work folder (it merges it):"
             % classify.APPROVALS)
         out("%s\t%s\theld-out %s: %d pull requests, %d bad, %d fixed cases" % (
             sign, used, time.strftime("%Y-%m-%d"), counts["history"], counts["bad"], counts["fixed"]))
     else:
-        for reason in reasons:
-            out("  [NO] " + reason)
         out("It does not pass: the classifier stays in shadow.")
     return results
 
 
-def classify_pull(root, gh, agent, full_name, num, pr=None, **kwargs):
+def classify_pull(root, gh, agent, full_name, num, pr=None, seen=None, **kwargs):
+    """The decision for the pull request. seen: a list that gets its files,
+    when GitHub listed all of them."""
     base = "repos/%s" % full_name
     try:
         pr = pr if pr and pr.get("head") else gh.get("%s/pulls/%d" % (base, num)) or {}
@@ -308,6 +395,8 @@ def classify_pull(root, gh, agent, full_name, num, pr=None, **kwargs):
     if len(files) != pr.get("changed_files") and pr.get("changed_files") is not None:
         return classify.Decision(classify.PERSON, ["unclear"], model=classify.model_of(agent),
                                  digest=classify.digest(), error="GitHub does not list all its files")
+    if seen is not None:
+        seen.append(files)
     return classify.classify(root, agent, full_name, num, (pr.get("head") or {}).get("sha"), pr.get("title"),
                              pr.get("body"), files, **kwargs)
 
