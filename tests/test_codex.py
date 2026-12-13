@@ -429,15 +429,21 @@ class RolloutTest(Folder):
         # The first session's tokens are still counted, with the resume's.
         self.assertEqual(adapter.cost(SID)["tokens"], 900 + 2100 + 130 + 500 + 30 + 300 + 5)
 
-    def test_a_rollout_older_than_the_session_is_never_opened(self):
+    def test_the_history_is_read_once_and_files_stop_at_the_session(self):
+        # codex_id reads each first line once (to find the oldest rollout of the
+        # session); then no first line is read again, and files() looks at none
+        # older than the session.
         self.adapter.codex_id(SID)
-        opened = []
-        real = codex.meta
-        with mock.patch.object(codex, "meta", side_effect=lambda path: opened.append(path.name) or real(path)):
+        read, looked = [], []
+        real_read, real_look = codex.meta, self.adapter.meta
+        with mock.patch.object(codex, "meta", side_effect=lambda path: read.append(path.name) or real_read(path)), \
+                mock.patch.object(self.adapter, "meta",
+                                  side_effect=lambda path: looked.append(path.name) or real_look(path)):
             self.assertEqual(len(self.adapter.files(SID)), 2)
-            self.adapter.files(SID)
-        self.assertFalse([name for name in opened if name < self.own.name], opened)
-        self.assertEqual(len(opened), len(set(opened)), "a first line read twice: %r" % opened)
+            self.adapter.cost(SID)
+        self.assertEqual(read, [])
+        self.assertTrue(looked)
+        self.assertFalse([name for name in looked if name < self.own.name], looked)
 
     def test_a_rollout_without_its_first_line_yet_is_read_again(self):
         late = self.home / "sessions" / "2026" / "12" / "13" / "rollout-2026-12-13T12-00-00-late.jsonl"
