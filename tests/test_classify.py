@@ -171,6 +171,9 @@ class AskTest(unittest.TestCase):
         two = json.loads(answer().decode())
         two["modelUsage"]["claude-haiku-5-5"] = {}
         self.assertEqual(self.agent.classify_answer(json.dumps(two))[1], None, "which model is not told")
+        for usage in ({"claude-sonnet-5-5": {}, "": {}}, {"claude-sonnet-5-5": {}, " ": {}}, {"": {}}, {}):
+            blank = dict(json.loads(answer().decode()), modelUsage=usage)
+            self.assertEqual(self.agent.classify_answer(json.dumps(blank))[1], None, usage)
         for bad in ("", "[]", json.dumps(dict(json.loads(answer().decode()), is_error=True)),
                     json.dumps(dict(json.loads(answer().decode()), subtype="error_max_turns"))):
             self.assertEqual(self.agent.classify_answer(bad)[0], None)
@@ -466,6 +469,16 @@ class EvaluateTest(GitHubCase):
         self.routes[("GET", BASE + "/contents/.itm/catalog/reserved.tsv")] = (500, {"message": "boom"})
         code, out, err = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")
         self.assertIn("Files not read, counted on neither side: demo#1", out)
+
+    def test_the_work_folder_repo_does_not_read_a_catalog_of_its_head(self):
+        # itm merge reads the work folder's own reserved paths from catalog/,
+        # never from the head: a failed read there takes nothing out.
+        self.routes[("GET", BASE + "/contents/.itm/catalog/reserved.tsv")] = (500, {"message": "boom"})
+        with mock.patch.object(classify_command.github, "repo_slug", return_value=(OWNER, REPO)):
+            code, out, err = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Files not read", out)
+        self.assertFalse([r for r in self.gh_server.requests if r.path.endswith("/.itm/catalog/reserved.tsv")])
 
     def test_the_parts_do_not_share_pull_requests(self):
         _, held, _ = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")

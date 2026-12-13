@@ -253,17 +253,22 @@ def reserved_of(root, full_name, own=None):
     catalog is an ItmError, as in itm merge."""
     name = full_name.rpartition("/")[2]
     names = [name]
-    try:
-        mine = "%s/%s" % github.repo_slug(str(root))
-    except ItmError as error:
-        mine = None
-        warn("the work folder's own repo could not be told (%s): its own reserved paths are not counted" % error)
     extra = []
-    if mine and mine.lower() == full_name.lower():
+    if is_work_folder(root, full_name):
         names.append(WORK_FOLDER)
         extra = list(WORK_FOLDER_RESERVED)
         own = None
     return extra + load_reserved(root, names, own=own)
+
+
+def is_work_folder(root, full_name):
+    """True if `full_name` is the work folder's own repo."""
+    try:
+        mine = "%s/%s" % github.repo_slug(str(root))
+    except ItmError as error:
+        warn("the work folder's own repo could not be told (%s): its own reserved paths are not counted" % error)
+        return False
+    return mine.lower() == full_name.lower()
 
 
 def own_reserved(gh, full_name, sha):
@@ -352,13 +357,17 @@ def evaluate(root, cfg, gh, agent, part, days, sample, given, out=info, run=None
         results.append({"kind": "label", "name": "%s#%d" % (full_name.rpartition("/")[2], num),
                         "expected": expected, "decision": decision})
         out(line(results[-1]))
+    mine = {}
     for full_name, pr in chosen:
         seen = []
         decision = classify_pull(root, gh, agent, full_name, pr["number"], pr=pr, seen=seen, **kwargs)
         outcome = outcomes[(full_name, pr["number"])]
         result = {"kind": "history", "name": "%s#%d" % (full_name.rpartition("/")[2], pr["number"]),
                   "reverted": outcome["reverted"], "bugs": outcome["bugs"], "decision": decision}
-        read, own = own_reserved(gh, full_name, (pr.get("head") or {}).get("sha"))
+        # The work folder's own repo has its catalog in catalog/, as in itm
+        # merge: nothing of the head is read.
+        read, own = (True, None) if mine.setdefault(full_name, is_work_folder(root, full_name)) else \
+            own_reserved(gh, full_name, (pr.get("head") or {}).get("sha"))
         if seen and read:
             try:
                 result["reserved"] = touched_reserved(seen[0], reserved_of(root, full_name, own))
