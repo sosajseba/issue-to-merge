@@ -518,7 +518,8 @@ coding agent. It gives five things:
 
 It may also give `not_launchable(root, launcher)` (why no session can be
 launched from this work folder with this launcher; the pass asks it before
-taking any issue, so a launch that would fail never takes one), `activity(session_id)` (whether the turn ended and when the
+taking any issue and before a resume, so a launch that would fail never
+takes one nor spends a resume), `activity(session_id)` (whether the turn ended and when the
 last activity was, so a quiet session is detected; without it only the hours
 cap ends it) and `environment()` (variables the session needs, never a
 credential).
@@ -581,7 +582,8 @@ What it does not do:
   helper agents and skills are not installed either.
 - **The `headless` launcher:** the interactive Codex needs a terminal; use
   `tmux` or `command`. With `headless`, and with a `.codex/` in a project
-  layer, the pass takes no issue and says why.
+  layer, the pass takes no issue and resumes no session, and says why (a
+  resume not done is not spent).
 - A command that writes through the shell (a redirection, `sed -i`) is not
   read as an edit, as with Claude Code: the rule covers the patch tool. A
   patch written through the shell (`apply_patch <<'EOF'`) is read as one only

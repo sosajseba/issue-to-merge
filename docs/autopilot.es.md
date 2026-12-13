@@ -518,8 +518,8 @@ de un agente de código. Da cinco cosas:
 
 También puede dar `not_launchable(root, launcher)` (por qué no se puede
 lanzar ninguna sesión desde esta carpeta de trabajo con este lanzador; la
-ronda lo pregunta antes de tomar un issue, así un lanzamiento que fallaría
-nunca toma uno), `activity(session_id)` (si el turno terminó y cuándo fue la
+ronda lo pregunta antes de tomar un issue y antes de reanudar, así un
+lanzamiento que fallaría nunca toma uno ni gasta una reanudación), `activity(session_id)` (si el turno terminó y cuándo fue la
 última actividad, para detectar una sesión quieta; sin ella solo el tope de
 horas la corta) y `environment()` (variables que la sesión necesita, nunca una
 credencial).
@@ -582,7 +582,8 @@ Lo que no hace:
   se instalan los agentes ayudantes ni las skills.
 - **El lanzador `headless`:** el Codex interactivo necesita una terminal; usá
   `tmux` o `command`. Con `headless`, y con un `.codex/` en una capa de
-  proyecto, la ronda no toma ningún issue y dice por qué.
+  proyecto, la ronda no toma ningún issue ni reanuda ninguna sesión, y dice
+  por qué (una reanudación que no se hizo no se gasta).
 - Un comando que escribe por el shell (una redirección, `sed -i`) no se lee
   como una edición, igual que con Claude Code: la regla cubre la herramienta
   de parches. Un parche escrito por el shell (`apply_patch <<'EOF'`) se lee
