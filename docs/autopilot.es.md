@@ -516,7 +516,10 @@ de un agente de código. Da cinco cosas:
 | El costo | `cost(session_id)` | Lo que consumió una sesión terminada, o `None` |
 | Un presupuesto (opcional) | `budget(state_dir)` | `None`, o `(allowed, reason)`; sin el dato no se lanza nada |
 
-También puede dar `activity(session_id)` (si el turno terminó y cuándo fue la
+También puede dar `not_launchable(root, launcher)` (por qué no se puede
+lanzar ninguna sesión desde esta carpeta de trabajo con este lanzador; la
+ronda lo pregunta antes de tomar un issue, así un lanzamiento que fallaría
+nunca toma uno), `activity(session_id)` (si el turno terminó y cuándo fue la
 última actividad, para detectar una sesión quieta; sin ella solo el tope de
 horas la corta) y `environment()` (variables que la sesión necesita, nunca una
 credencial).
@@ -578,7 +581,8 @@ Lo que no hace:
   `itm doctor` dicen que sus sesiones manuales quedan sin protección; tampoco
   se instalan los agentes ayudantes ni las skills.
 - **El lanzador `headless`:** el Codex interactivo necesita una terminal; usá
-  `tmux` o `command`.
+  `tmux` o `command`. Con `headless`, y con un `.codex/` en una capa de
+  proyecto, la ronda no toma ningún issue y dice por qué.
 - Un comando que escribe por el shell (una redirección, `sed -i`) no se lee
   como una edición, igual que con Claude Code: la regla cubre la herramienta
   de parches. Un parche escrito por el shell (`apply_patch <<'EOF'`) se lee
