@@ -426,7 +426,8 @@ def classify_pull(root, gh, agent, full_name, num, pr=None, seen=None, **kwargs)
                                  digest=classify.digest(), error="GitHub does not list all its files")
     if seen is not None:
         seen.append(files)
-    files = classify.with_previous_blobs(gh, full_name, (pr.get("base") or {}).get("sha"), files)
+    files = classify.with_previous_blobs(gh, full_name, (pr.get("base") or {}).get("sha"),
+                                         (pr.get("head") or {}).get("sha"), files)
     return classify.classify(root, agent, full_name, num, (pr.get("head") or {}).get("sha"), pr.get("title"),
                              pr.get("body"), files, **kwargs)
 

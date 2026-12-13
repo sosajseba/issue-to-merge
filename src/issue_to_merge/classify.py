@@ -146,17 +146,30 @@ def unseen(item):
         item.get("filename") or "?")
 
 
-def with_previous_blobs(gh, full_name, base_sha, files):
+def with_previous_blobs(gh, full_name, base_sha, head_sha, files):
     """The files, each rename without a patch with previous_sha: the blob of
-    its previous name on `base_sha`, so that a pure rename can be told. What
-    cannot be read stays without it, and the file is not seen."""
+    its previous name on the merge base of `base_sha` and `head_sha` (what
+    GitHub lists the files against, not the tip of the base branch, which may
+    have changed it since), so that a pure rename can be told. What cannot be
+    read stays without it, and the file is not seen."""
     from .github import GitHubError, quote
+    wanted = [item for item in files if item.get("status") == "renamed" and item.get("previous_filename")
+              and item.get("patch") is None]
+    if not wanted or not base_sha or not head_sha:
+        return list(files)
+    try:
+        compared = gh.get("repos/%s/compare/%s...%s" % (full_name, base_sha, head_sha)) or {}
+        merge_base = (compared.get("merge_base_commit") or {}).get("sha")
+    except (GitHubError, AttributeError):
+        merge_base = None
+    if not isinstance(merge_base, str) or not merge_base:
+        return list(files)
     found = []
     for item in files:
         before = item.get("previous_filename")
-        if item.get("status") == "renamed" and before and item.get("patch") is None and base_sha:
+        if any(item is other for other in wanted):
             try:
-                data = gh.get("repos/%s/contents/%s" % (full_name, quote(before)), {"ref": base_sha})
+                data = gh.get("repos/%s/contents/%s" % (full_name, quote(before)), {"ref": merge_base})
             except GitHubError:
                 data = None
             if isinstance(data, dict) and data.get("type") == "file" and isinstance(data.get("sha"), str):
@@ -221,6 +234,8 @@ def ask(adapter, model, title, body, diff, sign, run=None, timeout=TIMEOUT * 60)
     if getattr(done, "returncode", 1) != 0:
         return Decision(PERSON, model=model, digest=sign, error="the classifier ended with %s" % done.returncode)
     answer, used = adapter.classify_answer(output)
+    if not isinstance(used, str) or not used.strip():
+        used = None
     decision = judge(answer, used or model, sign)
     if used is None and not decision.error:
         # Which model answered is not known: an approval names one.
@@ -235,8 +250,14 @@ def decisions_file(root):
     return Path(root) / config.STATE_DIR / DECISIONS
 
 
+# The version of the key of a kept decision: 2 since itm#169, when an
+# answer without its model and a file without its patch stopped being
+# decisions. A row of before is not read: it asks again.
+KEPT = 2
+
+
 def _key(repo, number, head, sign, model):
-    return [str(repo).lower(), int(number), head, sign, model]
+    return [KEPT, str(repo).lower(), int(number), head, sign, model]
 
 
 def kept(root, repo, number, head, sign, model):
@@ -312,13 +333,14 @@ def classify(root, adapter, repo, number, head, title, body, files, run=None, us
     """The Decision for the head of a pull request: kept, or asked."""
     sign = digest()
     model = model_of(adapter)
+    # What it cannot see is never judged, kept decision or not.
+    diff, problem = diff_of(files)
+    if diff is None:
+        return Decision(PERSON, ["unclear"], problem, model, sign, error=problem)
     if use_kept:
         found = kept(root, repo, number, head, sign, model)
         if found is not None:
             return found
-    diff, problem = diff_of(files)
-    if diff is None:
-        return Decision(PERSON, ["unclear"], problem, model, sign, error=problem)
     decision = ask(adapter, model, title, body, diff, sign, run=run)
     keep(root, repo, number, head, sign, model, decision)
     return decision

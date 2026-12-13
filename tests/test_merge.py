@@ -434,13 +434,22 @@ class MergeTest(MergeCase):
         self.files = [{"filename": "lib/gate.bin", "status": "added", "changes": 0, "sha": "2" * 40}]
         self.refused("the approved classifier could not judge it: person (the diff of lib/gate.bin")
         self.refused("reserved in catalog/reserved.tsv (the gate): lib/gate.bin")
-        # A pure rename (the same blob under its previous name) is seen.
-        self.routes[("GET", BASE + "/contents/lib/old.py")] = (200, {"type": "file", "sha": "2" * 40})
+        # A pure rename (the same blob under its previous name, on the merge
+        # base) is seen.
+        self.routes[("GET", BASE + "/compare/%s...%s" % ("b" * 40, HEAD))] = (
+            200, {"merge_base_commit": {"sha": "e" * 40}})
+        refs = []
+
+        def old(request):
+            refs.append(request.query.get("ref", [None])[0])
+            return 200, {"type": "file", "sha": "2" * 40}
+        self.routes[("GET", BASE + "/contents/lib/old.py")] = old
         self.files = [{"filename": "lib/gate.py", "previous_filename": "lib/old.py", "status": "renamed",
                        "changes": 0, "sha": "2" * 40}]
         self.lines = []
         self.assertTrue(self.merge()["merged"], self.lines)
         self.assertTrue(any("the classifier lets it go" in line for line in self.notes("OK")), self.lines)
+        self.assertEqual(refs, ["e" * 40])
 
     def test_an_approval_of_other_instructions_or_model_is_shadow(self):
         self.reserve("demo\tsrc/app.py\tthe controls\tkind")

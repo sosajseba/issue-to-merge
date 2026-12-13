@@ -103,15 +103,20 @@ class DiffTest(unittest.TestCase):
 
             def get(self, path, params=None):
                 self.calls.append((path, params))
+                if "/compare/" in path:
+                    return {"merge_base_commit": {"sha": "e" * 40}}
                 if "missing" in path:
                     raise classify_command.GitHubError(404, "Not Found")
                 return {"type": "file", "sha": "1" * 40}
         hub = Hub()
-        files = classify.with_previous_blobs(hub, "o/r", "c" * 40, FILES + [
+        files = classify.with_previous_blobs(hub, "o/r", "c" * 40, "d" * 40, FILES + [
             {"filename": "b.py", "previous_filename": "a b.py", "status": "renamed", "changes": 0, "sha": "1" * 40},
             {"filename": "d.py", "previous_filename": "missing.py", "status": "renamed", "changes": 0}])
-        self.assertEqual(hub.calls[0], ("repos/o/r/contents/a%20b.py", {"ref": "c" * 40}))
-        self.assertEqual(len(hub.calls), 2, "only the renames without a patch")
+        # On the merge base, what GitHub lists the files against: the tip of
+        # the base branch may have changed the previous file since.
+        self.assertEqual(hub.calls[0], ("repos/o/r/compare/%s...%s" % ("c" * 40, "d" * 40), None))
+        self.assertEqual(hub.calls[1], ("repos/o/r/contents/a%20b.py", {"ref": "e" * 40}))
+        self.assertEqual(len(hub.calls), 3, "only the renames without a patch")
         self.assertEqual(files[1]["previous_sha"], "1" * 40)
         self.assertNotIn("previous_sha", files[2])
         self.assertNotIn("previous_sha", FILES[0])
@@ -176,7 +181,9 @@ class AskTest(unittest.TestCase):
         # Without modelUsage, or with several models, which one answered is
         # not known: it is not the model asked for (itm#169).
         for data in (dict(json.loads(answer().decode()), modelUsage={}),
-                     dict(json.loads(answer().decode()), modelUsage={"claude-sonnet-5-5": {}, "claude-haiku-5-5": {}})):
+                     dict(json.loads(answer().decode()), modelUsage={"claude-sonnet-5-5": {}, "claude-haiku-5-5": {}}),
+                     dict(json.loads(answer().decode()), modelUsage={"": {}}),
+                     dict(json.loads(answer().decode()), modelUsage={"  ": {}})):
             decision = classify.ask(self.agent, "claude-sonnet-5-5", "t", "", "diff", "s" * 16,
                                     run=Runner(Done(json.dumps(data).encode())))
             self.assertEqual((decision.decision, decision.error),
@@ -205,6 +212,26 @@ class AskTest(unittest.TestCase):
         with mock.patch.object(classify, "digest", return_value="f" * 16):
             classify.classify(self.root, self.agent, "o/r", 5, "a" * 40, "t", "", FILES, run=runner)
         self.assertEqual(len(runner.calls), 3, "other instructions ask again")
+
+    def test_a_decision_kept_before_the_fail_closed_rules_is_not_used(self):
+        # A row of before itm#169 may be a session decision on a file it did
+        # not see, or with the model asked for in place of the one that
+        # answered: it asks again.
+        old = {"key": ["o/r", 5, "a" * 40, classify.digest(), classify.model_of(self.agent)],
+               "decision": classify.Decision("session", ["code"], "r", "sonnet", classify.digest()).as_row()}
+        write(classify.decisions_file(self.root), json.dumps(old) + "\n")
+        runner = Runner(Done(answer("person", ["controls"])))
+        decision = classify.classify(self.root, self.agent, "o/r", 5, "a" * 40, "t", "", FILES, run=runner)
+        self.assertEqual((decision.decision, len(runner.calls)), ("person", 1))
+
+    def test_a_file_it_cannot_see_is_never_judged_by_a_kept_decision(self):
+        runner = Runner(Done(answer()))
+        self.assertTrue(classify.classify(self.root, self.agent, "o/r", 5, "a" * 40, "t", "", FILES,
+                                          run=runner).session)
+        binary = FILES + [{"filename": "lib/gate.bin", "status": "added", "changes": 0, "sha": "2" * 40}]
+        decision = classify.classify(self.root, self.agent, "o/r", 5, "a" * 40, "t", "", binary, run=runner)
+        self.assertEqual(decision.decision, "person")
+        self.assertIn("lib/gate.bin", decision.error)
 
     def test_an_error_is_not_kept(self):
         runner = Runner(Done(b"oops"), Done(answer()))

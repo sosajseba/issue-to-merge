@@ -914,7 +914,7 @@ class ClaudeCode(Adapter):
             return None, None
         if not isinstance(data, dict) or data.get("is_error") or data.get("subtype") != "success":
             return None, None
-        used = [name for name in (data.get("modelUsage") or {}) if isinstance(name, str)] \
+        used = [name for name in (data.get("modelUsage") or {}) if isinstance(name, str) and name.strip()] \
             if isinstance(data.get("modelUsage"), dict) else []
         return data.get("structured_output"), used[0] if len(used) == 1 else None
 

@@ -667,7 +667,7 @@ def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sl
         for path, reason in kind_paths:
             problems.append("it touches %s: %s. The person merges that pull request" % (reason, path))
         return pr, problems, notes
-    seen = classify.with_previous_blobs(gh, "%s/%s" % (owner, repo), (pr.get("base") or {}).get("sha"), files)
+    seen = classify.with_previous_blobs(gh, "%s/%s" % (owner, repo), (pr.get("base") or {}).get("sha"), sha, files)
     decision = (classifier or classify_head)(root, "%s/%s" % (owner, repo), num, pr, seen)
     try:
         models = classify.approved_models(root)
