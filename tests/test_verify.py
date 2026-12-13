@@ -19,7 +19,7 @@ from issue_to_merge.base import ItmError
 from issue_to_merge.commands import measure, verify
 
 from .gitfixtures import GitCase, needs_git
-from .helpers import run_itm, write
+from .helpers import LocalHTTPServer, run_itm, write
 from .test_instances import EXAMPLE, EXAMPLE_FILES
 
 
@@ -136,6 +136,30 @@ def free_port():
         return s.getsockname()[1]
 
 
+class NameLookupTest(unittest.TestCase):
+    """The servers on 127.0.0.1 do not ask for the name of their address:
+    http.server's HTTPServer asks socket.getfqdn, and on macOS runners that
+    lookup took ~35 s each time, in every --up of the example (#170)."""
+
+    def assert_no_lookup(self, make):
+        with mock.patch.object(socket, "getfqdn", side_effect=AssertionError("getfqdn was asked")):
+            server = make()
+        self.addCleanup(server.server_close)
+        self.assertEqual(server.server_name, "127.0.0.1")
+        self.assertEqual(server.server_port, server.server_address[1])
+
+    def test_the_example_server(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("instances_demo_dev", str(EXAMPLE / "dev.py"))
+        dev = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dev)
+        self.assert_no_lookup(lambda: dev.Server(("127.0.0.1", 0), dev.Page))
+
+    def test_the_server_of_the_tests(self):
+        from http.server import BaseHTTPRequestHandler
+        self.assert_no_lookup(lambda: LocalHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler))
+
+
 @needs_git
 class FindPlaywrightTest(unittest.TestCase):
     """Which node_modules/playwright is used, with and without --accessibility."""
@@ -179,36 +203,13 @@ class FindPlaywrightTest(unittest.TestCase):
             verify.find_playwright(copy, accessibility=True)
 
 
-import sys as _sys, time as _time
-_real_run = instances.run
-
-
-def _timed_run(copy, declaration, n, verb, **kwargs):
-    start = _time.monotonic()
-    try:
-        proc = _real_run(copy, declaration, n, verb, **kwargs)
-        _sys.stderr.write("TIMING run %s -> %s in %.2f s\n" % (verb, proc.returncode, _time.monotonic() - start))
-        if verb == "--up":
-            _sys.stderr.write("TIMING up said %r\n" % ((proc.stdout or b"") + (proc.stderr or b""))[:300])
-        return proc
-    except Exception as error:
-        _sys.stderr.write("TIMING run %s raised in %.2f s: %s\n" % (verb, _time.monotonic() - start, error))
-        raise
-
-
-instances.run = _timed_run
-
-
 class ExampleCase(GitCase):
     """A work folder with the example repo, a worktree demo@11 and its
     instance, on a free port. Every other port the tests derive from it goes
     down (the free port can be 65535, the top of Windows' ephemeral range)."""
 
     def setUp(self):
-        _sys.stderr.write("TIMING setUp %s\n" % self.id())
-        _t = _time.monotonic()
         super().setUp()
-        _sys.stderr.write("TIMING git setUp %.2f s\n" % (_time.monotonic() - _t))
         self.home = self.tmp / "shared-databases"
         self.port = free_port()
         self.env = {"INSTANCES_DEMO_HOME": str(self.home), "INSTANCES_DEMO_PORT": str(self.port - 100)}
@@ -226,9 +227,7 @@ class ExampleCase(GitCase):
         write(self.root / "catalog" / "instances.tsv", "demo\tdev.py\tDEMO_URL\n")
         self.path = self.root / "repos" / ".wt" / "demo-11"
         self.git("-C", self.repo, "worktree", "add", "-q", "-b", "fix/11-x", self.path, "main")
-        _t = _time.monotonic()
         code, out, err = run_itm("instance", "demo@11", cwd=str(self.root), extra_env=self.env)
-        _sys.stderr.write("TIMING itm instance %.2f s\n" % (_time.monotonic() - _t))
         self.assertEqual(code, 0, out + err)
         self.playwright = self.path / "node_modules" / "playwright"
         write(self.playwright / "package.json", "{}\n")
@@ -263,9 +262,7 @@ class ExampleCase(GitCase):
                 mock.patch.object(measure, "_run", side_effect=self.fake_capture), \
                 mock.patch.object(verify.shutil, "which", return_value="node"), \
                 contextlib.redirect_stdout(io.StringIO()) as said:
-            _t = _time.monotonic()
             code = verify.execute(args)
-            _sys.stderr.write("TIMING verify.execute %.2f s\n" % (_time.monotonic() - _t))
         return code, said.getvalue()
 
 
@@ -291,9 +288,22 @@ class EnvironmentTest(ExampleCase):
         self.assertEqual(self.status(), 0)
 
     def test_the_example_up_fails_if_it_is_already_up(self):
-        self.assertEqual(self.dev("--up"), 0)
-        self.assertNotEqual(self.dev("--up"), 0)
-        self.assertEqual(self.status(), 0)
+        said = []
+
+        def call(verb):
+            proc = instances.run(self.path, self.declaration, 1, verb)
+            said.append("%s -> %d: %s" % (verb, proc.returncode,
+                                          (proc.stdout + proc.stderr).decode("utf-8", "replace").strip()))
+            return proc.returncode
+
+        def story():
+            log = self.home / "instance-1.log"
+            server = log.read_text(encoding="utf-8", errors="replace") if log.exists() else "(no log)"
+            return "\n".join(said) + "\nthe server's log:\n" + server[-2000:]
+
+        self.assertEqual(call("--up"), 0, story())
+        self.assertNotEqual(call("--up"), 0, story())
+        self.assertEqual(call("--status"), 0, story())
 
     def test_a_down_that_fails_exits_with_2(self):
         real = instances.run

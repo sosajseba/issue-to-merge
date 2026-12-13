@@ -13,7 +13,7 @@ import unittest
 from issue_to_merge.base import ItmError
 from issue_to_merge.commands.local import validate_url
 
-from .helpers import run_itm, write
+from .helpers import LocalHTTPServer, run_itm, write
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -69,7 +69,7 @@ class ValidateUrlTest(unittest.TestCase):
 class LocalTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+        cls.server = LocalHTTPServer(("127.0.0.1", 0), _Handler)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.base = "http://127.0.0.1:%d" % cls.server.server_address[1]

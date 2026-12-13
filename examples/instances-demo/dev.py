@@ -30,6 +30,7 @@ import http.server
 import os
 import signal
 import socket
+import socketserver
 import sqlite3
 import subprocess
 import sys
@@ -125,6 +126,12 @@ class Server(http.server.ThreadingHTTPServer):
     # would let it take a port in use).
     allow_reuse_address = os.name != "nt"
     daemon_threads = True
+
+    def server_bind(self):
+        # As http.server's, without socket.getfqdn: a reverse lookup of the
+        # address that on macOS runners took ~35 s on every --up (#170).
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def serve(n):

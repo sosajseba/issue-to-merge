@@ -1,5 +1,7 @@
 """Helpers for the tests: run the CLI as a separate process, from src/."""
+import http.server
 import os
+import socketserver
 import subprocess
 import sys
 
@@ -32,3 +34,13 @@ def write(path, content):
         os.makedirs(folder, exist_ok=True)
     with open(str(path), "w", encoding="utf-8", newline="\n") as handle:
         handle.write(content)
+
+
+class LocalHTTPServer(http.server.HTTPServer):
+    """http.server's HTTPServer without the name of its address: its
+    server_bind asks socket.getfqdn, a reverse lookup that on macOS runners
+    took ~35 s for 127.0.0.1 (#170). The tests serve on a literal address."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
