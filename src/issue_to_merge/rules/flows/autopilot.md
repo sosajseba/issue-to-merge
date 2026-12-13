@@ -61,6 +61,13 @@ The names are the defaults; a repo can rename them in `catalog/autopilot.tsv`.
 - **It cannot feed itself.** `itm issue` puts `manual` on every issue you
   create; `itm api` does not create or reopen issues or touch labels; no tool
   puts `revert`.
+- **What is not right but does not stop you is reported, and you go on.** A
+  file that should be there and is not, a credential that answered strangely,
+  a tool that failed without an error, a test you had to run twice:
+  `itm autopilot report <n> "<what happened, one line>"`. It does not end the
+  session nor change the issue; `itm autopilot summary` groups the reports
+  across sessions, the signals of a broken environment. What stops you is
+  still `finish --needs-person`.
 - **Long commands run in the foreground, with a cap.** A turn that ends without
   `itm autopilot finish` and stays quiet is taken as stopped. Repeat
   `itm ci <repo> <pr> --wait --max-wait 9` while it exits with 3 (the cap);

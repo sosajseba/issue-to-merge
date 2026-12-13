@@ -350,7 +350,8 @@ Dos pasadas nunca se superponen: una toma el candado del autopiloto o termina.
   las corta; la que corta el tope de horas o `stop` se cierra como siempre.
   `itm autopilot status` las lista aparte de las que corren.
 - `itm autopilot status` (qué se tomaría), `itm autopilot summary [--days N]
-  [--quality]` (qué hizo, qué lo frenó, el costo y si lo mergeado acertó) y la
+  [--quality]` (qué hizo, qué lo frenó, el costo, si lo mergeado acertó y
+  lo que las sesiones reportaron sin frenar) y la
   línea del autopiloto de `itm doctor`, que lee la última pasada sin red.
 
 ### Si los merges acertaron
@@ -382,6 +383,37 @@ para comparar:
   título "Revert" que lo nombra lo marcan revertido, y un issue con la
   etiqueta `bug`, abierto después del merge, que lo nombra cuenta como un bug
   que causó.
+
+### Lo que las sesiones reportaron sin frenar
+
+Una sesión tiene dos salidas: mergeado, o `needs-person`. Lo que no estuvo
+bien pero no la frenó (un archivo que tendría que estar y no está, una
+credencial que contestó raro, una herramienta que falló sin error, un test que
+hubo que correr dos veces) se reporta en una línea, y la sesión sigue:
+
+```
+itm autopilot report 7 "the instance of the worktree had no seed: ran itm seed again"
+itm report "itm ci --wait returned no runs twice before the first one" --repo app@42
+```
+
+El primero es para una sesión del autopiloto (su prompt dice que el comando
+existe y cuándo usarlo), el segundo para una manual: `--repo <repo>@<n>` dice
+de qué repo e issue se trataba, si de alguno. En una sesión del autopiloto el
+repo y el issue son los de la sesión, y otro se rechaza. No termina la sesión
+ni toca el issue ni sus etiquetas. La línea pasa por la política de contenido
+(sin credenciales, sin la ruta de la carpeta de trabajo, sin frases que la
+delaten: una que no pasa se rechaza y no se registra nada) y va a
+`.itm/reports.jsonl` con el repo, el issue, la hora, la versión y si la sesión
+era del autopiloto o manual. Sin red.
+
+`itm autopilot summary` lista los reportes del período, agrupados cuando lo
+mismo se repite en varias sesiones (no cuentan mayúsculas, espacios ni
+números), lo más repetido primero, con las sesiones que lo reportaron: lo
+mismo en varias sesiones es un entorno roto, no un mal issue.
+
+`itm report` e `itm autopilot report` están permitidos en los permisos de una
+sesión manual que escribe `itm init`: una carpeta de trabajo de antes los
+recibe con el próximo `itm init`.
 
 ### Quién mergea, por lo que hace el cambio
 

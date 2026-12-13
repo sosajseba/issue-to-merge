@@ -88,8 +88,9 @@ the same confirmations.
 | `itm seed` | Apply a file to the instance of a copy, with the repo's own `--seed` | available |
 | `itm test` | Run a repo's tests with its test environment and its instance | available |
 | `itm verify` | See an interface change in the browser, on the copy's instance | available |
+| `itm report` | What was not right but did not stop the work (a missing file, a credential that answered strangely, a tool that failed without an error, a test run twice), in one line: recorded locally after the content policy, and the work goes on; `itm autopilot summary` lists them | available |
 | `itm sessions` | `watch <title>=<handle> ...`: follow the agent sessions opened by hand with the launcher (its `READ` and `ALIVE` templates), one line `HH:MM:SS <title>: <state>` per change of state, never what the screen says; left running in the background while they work. `finish <title> --pull-request <repo>#<n> --journal <path>` is the last step of such a session: the watch then reports it `finished`, closes its tab (the `CLOSE` template), says what is left and ends with the last one | available |
-| `itm autopilot` | The autopilot of approved issues: `status` (what it would take and why the rest waits, read-only), `task <n>` (the issue with only the approvers' comments), `setup <repo>` (its labels, with confirmation), `pass` (one round: watch, close, resume once, launch; `--dry-run` changes nothing), `pause`, `resume`, `stop` (pause and cut the sessions), `summary` (what it did, what it cost and whether the merges got it right, next to the person's; `--quality` reads GitHub and catches up the person's merges in the log), `loop` (a pass every few minutes, in the foreground), `install` (the system's scheduler runs the passes; `--enable` turns it on, the person's call), `logs` (the output of a session without a screen); in one of its sessions, `itm autopilot plan <n>` publishes its plan and `itm autopilot finish` is how it ends ([autopilot flow](flows/autopilot.md)) | available |
+| `itm autopilot` | The autopilot of approved issues: `status` (what it would take and why the rest waits, read-only), `task <n>` (the issue with only the approvers' comments), `setup <repo>` (its labels, with confirmation), `pass` (one round: watch, close, resume once, launch; `--dry-run` changes nothing), `pause`, `resume`, `stop` (pause and cut the sessions), `summary` (what it did, what it cost, whether the merges got it right, next to the person's, and what the sessions reported without stopping; `--quality` reads GitHub and catches up the person's merges in the log), `loop` (a pass every few minutes, in the foreground), `install` (the system's scheduler runs the passes; `--enable` turns it on, the person's call), `logs` (the output of a session without a screen); in one of its sessions, `itm autopilot plan <n>` publishes its plan and `itm autopilot finish` is how it ends and `itm autopilot report <n>` records what was not right without stopping ([autopilot flow](flows/autopilot.md)) | available |
 
 `git` directly also works (`git -C repos/<repo> ...`): the hooks apply the
 same. The commands add the order, the checks before acting and the repair of
@@ -354,6 +355,11 @@ becomes a proposed change ([improvements](flows/improvements.md)):
   one): the session that fixes it records the origin pull request, why the
   tests, the mutations and the verification did not stop it, and the control
   that would have;
+- what was not right but did not block anything (a file that should be there
+  and is not, a tool that failed without an error, a test that had to be run
+  twice) goes, at the moment, in one line with `itm report`, and the work goes
+  on: `itm autopilot summary` shows when the same thing repeats across
+  sessions, which is the sign of a broken environment;
 - each one is recorded in `journal/improvements/YYYY-MM-DD-<slug>.md`, with
   the evidence and the concrete change;
 - a block that stops the request is proposed at once; the rest when the

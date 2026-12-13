@@ -687,7 +687,7 @@ MANUAL_ASK = _program("curl") + _program("wget") + _program("gh") + _program("gi
 MANUAL_ALLOW_COMMANDS = (
     "branch", "commit", "sync-main", "push", "ci", "merge", "issue", "journal commit", "journal push",
     "doctor", "catalog", "read", "api", "show-config", "terraform-state", "audit", "usage", "pdf", "local",
-    "update-repos", "autopilot status", "autopilot summary",
+    "update-repos", "report", "autopilot status", "autopilot summary", "autopilot report",
 )
 MANUAL_ALLOW = tuple(rule for prefix in ("itm", "issue-to-merge") for command in MANUAL_ALLOW_COMMANDS
                      for rule in _program(prefix, command))

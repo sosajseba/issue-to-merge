@@ -192,7 +192,7 @@ instalado.
 | **El circuito** | `branch`, `commit`, `push`, `sync-main`, `ci`, `merge` |
 | **GitHub** | `issue`, `comment`, `review`, `read`, `api` |
 | **Controles** | `audit`, `mutate`, `test`, `verify`, `measure` |
-| **Autopiloto y sesiones** | `autopilot`, `sessions` |
+| **Autopiloto y sesiones** | `autopilot`, `sessions`, `report` |
 | **Entorno local** | `instance`, `seed`, `local` |
 | **Leer sin riesgo** | `show-config`, `terraform-state`, `pdf`, `usage` |
 
