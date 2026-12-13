@@ -557,7 +557,7 @@ over a `level` row of `catalog/models.tsv`). The effort goes as Codex's
 
 | What | How |
 | --- | --- |
-| The session | The interactive Codex, `codex [PROMPT]`, with `--sandbox danger-full-access` and `--ask-for-approval never` (like Claude Code's auto mode: nobody answers a question) |
+| The session | The interactive Codex, `codex [PROMPT]`, with `--sandbox danger-full-access` and `--ask-for-approval never` (like Claude Code's auto mode: nobody answers a question), and the work folder trusted for that run (`-c projects=...`), so it does not stop to ask |
 | The permission gate | `-c hooks.PreToolUse=...` and `hooks.PermissionRequest`, with no matcher: `itm autopilot permission --agent codex` runs before every tool call and denies with the same rules as Claude Code's hook (a shell command is read as a Bash command, each file of a patch as an edit, an `mcp__` tool as a connector). It is on the command line, never in a file of the person, and `--dangerously-bypass-hook-trust` runs it without waiting for the person to trust it. Without the session marker it still decides: it never lets a request through for lack of it |
 | No connectors | `-c mcp_servers={}`, `--disable` of `apps`, `plugins`, `remote_plugin`, the browser and computer use, and the hook denies any `mcp__` tool |
 | What the hook could not see | `--disable code_mode_host` (a tool that runs JavaScript outside the shell tool) and `unified_exec` (terminals that take input later): each shell call is one command the hook reads whole |

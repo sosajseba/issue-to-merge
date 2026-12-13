@@ -17,6 +17,9 @@ The command of a session is the interactive Codex (`codex [PROMPT]`, and
   --dangerously-bypass-hook-trust      the hook is itm's own, written on that
                                        command line: Codex would otherwise wait
                                        for the person to trust it
+  -c projects={<root>={trust_level="trusted"}}
+                                       the work folder trusted for this run:
+                                       otherwise Codex asks the person
   -c mcp_servers={} and --disable apps, plugins, ...
                                        no MCP server, connector or plugin: the
                                        hook also denies any mcp__ tool
@@ -293,7 +296,10 @@ class Codex(agents.Adapter):
                 "--sandbox", "danger-full-access", "--ask-for-approval", "never",
                 "--dangerously-bypass-hook-trust",
                 "-c", "hooks.PreToolUse=%s" % hooks, "-c", "hooks.PermissionRequest=%s" % hooks,
-                "-c", "mcp_servers={}"]
+                "-c", "mcp_servers={}",
+                # The work folder trusted for this run only: the interactive
+                # Codex would otherwise stop asking the person.
+                "-c", "projects={%s={trust_level=\"trusted\"}}" % json.dumps(str(Path(root).resolve()))]
         for feature in DISABLED_FEATURES:
             argv += ["--disable", feature]
         return argv

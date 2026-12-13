@@ -198,6 +198,7 @@ class CommandTest(Folder):
         self.assertEqual(argv[argv.index("--ask-for-approval") + 1], "never")
         self.assertIn("--dangerously-bypass-hook-trust", argv)
         self.assertIn("mcp_servers={}", argv)
+        self.assertIn('projects={%s={trust_level="trusted"}}' % json.dumps(str(self.root)), argv)
         disabled = [argv[i + 1] for i, word in enumerate(argv) if word == "--disable"]
         for feature in ("apps", "plugins", "code_mode_host", "unified_exec"):
             self.assertIn(feature, disabled)

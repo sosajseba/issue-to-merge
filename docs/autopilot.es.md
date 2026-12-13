@@ -558,7 +558,7 @@ fila `level` de `catalog/models.tsv`). El esfuerzo va como
 
 | Qué | Cómo |
 | --- | --- |
-| La sesión | El Codex interactivo, `codex [PROMPT]`, con `--sandbox danger-full-access` y `--ask-for-approval never` (como el modo auto de Claude Code: nadie contesta una pregunta) |
+| La sesión | El Codex interactivo, `codex [PROMPT]`, con `--sandbox danger-full-access` y `--ask-for-approval never` (como el modo auto de Claude Code: nadie contesta una pregunta), y la carpeta de trabajo de confianza para esa corrida (`-c projects=...`), así no frena a preguntar |
 | El control de permisos | `-c hooks.PreToolUse=...` y `hooks.PermissionRequest`, sin matcher: `itm autopilot permission --agent codex` corre antes de cada llamada a una herramienta y deniega con las mismas reglas que el hook de Claude Code (un comando del shell se lee como un comando de Bash, cada archivo de un parche como una edición, una herramienta `mcp__` como un conector). Va en la línea de comando, nunca en un archivo de la persona, y `--dangerously-bypass-hook-trust` lo corre sin esperar que la persona lo apruebe. Sin la marca de la sesión igual decide: nunca deja pasar un pedido por no tenerla |
 | Sin conectores | `-c mcp_servers={}`, `--disable` de `apps`, `plugins`, `remote_plugin`, el navegador y el uso de la computadora, y el hook deniega cualquier herramienta `mcp__` |
 | Lo que el hook no vería | `--disable code_mode_host` (una herramienta que corre JavaScript fuera de la del shell) y `unified_exec` (terminales que reciben entrada después): cada llamada al shell es un comando que el hook lee entero |
