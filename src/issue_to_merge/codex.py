@@ -116,17 +116,23 @@ def _user_texts(entry):
                 yield block["text"]
 
 
+# The context Codex records as user messages before the task: the
+# instructions of AGENTS.md and the environment.
+CONTEXT_PREFIXES = ("<", "# AGENTS.md instructions")
+
+
 def tagged(path, session_id):
-    """Whether the first messages of a session's own rollout (not a
-    subagent's) carry the tag of the itm session."""
+    """Whether a session's own rollout (not a subagent's) started with the
+    task of the itm session: its first user message that is not context ends
+    with the tag. A later message that quotes the tag does not count."""
     found = meta(path)
     if found is None or found[0] != found[1]:
         return False
-    tag = TAG % session_id
     for entry in _lines(path, limit=HEAD_LINES):
         for text in _user_texts(entry):
-            if tag in text:
-                return True
+            if text.lstrip().startswith(CONTEXT_PREFIXES):
+                continue
+            return text.rstrip().endswith(TAG % session_id)
     return False
 
 
@@ -143,6 +149,9 @@ def patch_files(text):
     return [name for name in PATCH_FILE.findall(text or "")]
 
 
+# The shell tools of Codex: a request of one of them is always a Bash request,
+# and without a command it can read, it is denied.
+SHELL_TOOLS = ("Bash", "exec_command", "shell", "shell_command", "local_shell", "container.exec", "write_stdin")
 # The keys under which a tool may carry a command or input for a shell.
 COMMAND_KEYS = ("command", "cmd", "chars", "script", "argv", "input")
 
@@ -181,10 +190,17 @@ def requests_of(request):
             # denies an edit whose path is not a text.
             return [dict(base, tool_name="Edit", tool_input={"file_path": {"unnamed": True}})]
         return [dict(base, tool_name="Edit", tool_input={"file_path": name}) for name in files]
+    if tool in SHELL_TOOLS:
+        command = None
+        if isinstance(data, dict):
+            command = next((_text(data[key]) for key in COMMAND_KEYS if key in data), None)
+        elif data is not None:
+            command = _text(data)
+        return [dict(base, tool_name="Bash", tool_input={"command": command})]
     if not isinstance(data, dict):
-        data = {"command": data} if tool == "Bash" else {}
+        data = {}
     for key in COMMAND_KEYS:
-        if key in data or tool == "Bash":
+        if key in data:
             command = _text(data.get(key)) if key in data else None
             return [dict(base, tool_name="Bash", tool_input={"command": command})]
     return [dict(base, tool_name=tool, tool_input=data)]
@@ -312,6 +328,9 @@ class Codex(agents.Adapter):
         argv = ["--model", model, "-c", 'model_reasoning_effort="%s"' % effort,
                 "--sandbox", "danger-full-access", "--ask-for-approval", "never",
                 "--dangerously-bypass-hook-trust",
+                # The hooks on even if the person's configuration turns them
+                # off (features.hooks=false): without them there is no gate.
+                "--enable", "hooks",
                 "-c", "hooks.PreToolUse=%s" % hooks, "-c", "hooks.PermissionRequest=%s" % hooks,
                 "-c", "mcp_servers={}",
                 # The work folder trusted for this run only: the interactive

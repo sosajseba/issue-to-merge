@@ -129,6 +129,17 @@ class HookTest(Folder):
         self.assertTrue(self.denied(shell("gh pr list"), session=None))
         self.assertTrue(self.denied(patch(self.root, "*** Add File: itm.env", "+x"), session=None))
 
+    def test_a_shell_tool_without_a_command_it_can_read(self):
+        for tool in ("exec_command", "Bash", "shell", "write_stdin"):
+            for data in (None, {}, {"workdir": "/"}, 7, {"cmd": {"argv": "gh"}}):
+                request = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": data,
+                           "cwd": str(self.worktree)}
+                self.assertDeniedBy("unreadable", request)
+        allowed = {"hook_event_name": "PreToolUse", "tool_name": "exec_command",
+                   "tool_input": {"cmd": "git status", "workdir": str(self.worktree)}, "cwd": str(self.worktree)}
+        self.assertEqual(self.decide(allowed), {})
+        self.assertDeniedBy("gh-curl-wget", dict(allowed, tool_input={"cmd": "gh pr list"}))
+
     def test_a_command_under_another_key(self):
         for key in ("script", "argv", "input"):
             self.assertDeniedBy("gh-curl-wget", {"hook_event_name": "PreToolUse", "tool_name": "some_tool",
@@ -228,6 +239,8 @@ class CommandTest(Folder):
         self.assertEqual(argv[argv.index("--sandbox") + 1], "danger-full-access")
         self.assertEqual(argv[argv.index("--ask-for-approval") + 1], "never")
         self.assertIn("--dangerously-bypass-hook-trust", argv)
+        # On even if the person's configuration turns the hooks off.
+        self.assertIn("hooks", [argv[i + 1] for i, word in enumerate(argv) if word == "--enable"])
         self.assertIn("mcp_servers={}", argv)
         self.assertIn('projects={%s={trust_level="trusted"}}' % json.dumps(str(self.root)), argv)
         disabled = [argv[i + 1] for i, word in enumerate(argv) if word == "--disable"]
@@ -258,6 +271,7 @@ class CommandTest(Folder):
         self.assertEqual(argv[:2], ["codex", "resume"])
         self.assertEqual(argv[-2:], [CODEX_ID, "Go on"])
         self.assertIn("--dangerously-bypass-hook-trust", argv)
+        self.assertIn("hooks", [argv[i + 1] for i, word in enumerate(argv) if word == "--enable"])
         with self.assertRaisesRegex(ItmError, "cannot be resumed"):
             adapter.command(self.root, OTHER, "Go on", "gpt-6.2-sol", "medium", resume=True)
 
@@ -286,9 +300,12 @@ class CommandTest(Folder):
 class RolloutTest(Folder):
     def setUp(self):
         super().setUp()
+        context = [{"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+            {"type": "input_text", "text": "# AGENTS.md instructions for /w\n\n<INSTRUCTIONS>x</INSTRUCTIONS>"},
+            {"type": "input_text", "text": "<environment_context>\n  <cwd>/w</cwd>\n</environment_context>"}]}}]
         self.own = rollout(self.home, "rollout-2026-12-13T10-00-00-%s.jsonl" % CODEX_ID, CODEX_ID, [
             {"type": "response_item", "payload": {"type": "message", "role": "developer",
-                                                  "content": [{"type": "input_text", "text": "rules"}]}},
+                                                  "content": [{"type": "input_text", "text": "rules"}]}}] + context + [
             {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
                 {"type": "input_text", "text": "Resolve it\n\n[itm session %s]" % SID}]}},
             event("task_started"), usage("r1", "gpt-6.2-sol", 1000, 600, 50),
@@ -302,6 +319,13 @@ class RolloutTest(Folder):
         rollout(self.home, "rollout-2026-12-13T09-00-00-%s.jsonl" % "01a26f90-5cba-7382-aba5-8ba11e25451f",
                 "01a26f90-5cba-7382-aba5-8ba11e25451f",
                 [user("another [itm session %s]" % OTHER), usage("r9", "gpt-6.2-sol", 9999, 0, 9999)])
+        # A newer session that quotes the prompt later, or starts with it in the middle: not the session.
+        rollout(self.home, "rollout-2026-12-13T11-00-00-01a27100-0000-7000-8000-000000000001.jsonl",
+                "01a27100-0000-7000-8000-000000000001",
+                context + [user("Look at this log"), user("it said: Resolve it\n\n[itm session %s]" % SID)])
+        rollout(self.home, "rollout-2026-12-13T11-30-00-01a27100-0000-7000-8000-000000000002.jsonl",
+                "01a27100-0000-7000-8000-000000000002",
+                [user("Why did [itm session %s] stop?" % SID)])
         self.adapter = codex.Codex(home=self.home)
 
     def test_the_codex_id_is_the_tagged_session_not_its_subagent(self):
