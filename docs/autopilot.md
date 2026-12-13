@@ -558,8 +558,8 @@ over a `level` row of `catalog/models.tsv`). The effort goes as Codex's
 | What | How |
 | --- | --- |
 | The session | The interactive Codex, `codex [PROMPT]`, with `--sandbox danger-full-access` and `--ask-for-approval never` (like Claude Code's auto mode: nobody answers a question), and the work folder trusted for that run (`-c projects=...`), so it does not stop to ask |
-| The permission gate | `-c hooks.PreToolUse=...` and `hooks.PermissionRequest`, with no matcher: `itm autopilot permission --agent codex` runs before every tool call and denies with the same rules as Claude Code's hook (a shell command is read as a Bash command, each file of a patch as an edit, an `mcp__` tool as a connector). It is on the command line, never in a file of the person, and `--dangerously-bypass-hook-trust` runs it without waiting for the person to trust it. Without the session marker it still decides: it never lets a request through for lack of it |
-| No connectors | `-c mcp_servers={}`, `--disable` of `apps`, `plugins`, `remote_plugin`, the browser and computer use, and the hook denies any `mcp__` tool |
+| The permission gate | `-c hooks.PreToolUse=...` and `hooks.PermissionRequest`, with no matcher: `itm autopilot permission --agent codex` runs before every tool call and denies with the same rules as Claude Code's hook (a shell command is read as a Bash command, each file of a patch as an edit, an `mcp__` tool as a connector). It is on the command line, never in a file of the person, and `--dangerously-bypass-hook-trust` runs it without waiting for the person to trust it. Without the session marker it still decides: it never lets a request through for lack of it, nor a request without a tool. If the hook cannot run at all (the interpreter, the package), its command line ends with exit code 2, which Codex takes as a block. The bypass of the trust also runs a hook a checked-out repo brings in `.codex/`: it can deny more, never lift a deny of itm's |
+| No connectors | The hook denies any `mcp__` tool: that is what holds. On top, `-c mcp_servers={}` and `--disable` of `apps`, `plugins`, `remote_plugin`, the browser and computer use, so they are not offered |
 | What the hook could not see | `--disable code_mode_host` (a tool that runs JavaScript outside the shell tool) and `unified_exec` (terminals that take input later): each shell call is one command the hook reads whole |
 | The session id | Codex does not take one up front: itm writes its own id in the first prompt (`[itm session <uuid>]`) and finds the rollout whose first message carries it, in `~/.codex/sessions` (or `$CODEX_HOME/sessions`). A resume is `codex resume <Codex id> <prompt>`, with the same options |
 | The cost | The tokens of the `token_usage_record` lines of the session's rollout and of its subagents' (each response once). Codex records no price: `cost_usd` is empty and `itm autopilot summary` shows only the tokens |
@@ -581,4 +581,6 @@ What it does not do:
 - **The `headless` launcher:** the interactive Codex needs a terminal; use
   `tmux` or `command`.
 - A command that writes through the shell (a redirection, `sed -i`) is not
-  read as an edit, as with Claude Code: the rule covers the patch tool.
+  read as an edit, as with Claude Code: the rule covers the patch tool. A
+  patch written through the shell (`apply_patch <<'EOF'`) is read as one only
+  when Codex intercepts it and sends it to the hook as a patch.

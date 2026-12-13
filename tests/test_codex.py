@@ -5,6 +5,8 @@ import io
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -88,6 +90,11 @@ class HookTest(Folder):
         request = patch(self.worktree, "*** Add File: src/new.py", "+x", "*** Add File: ../../../AGENTS.md", "+y")
         self.assertDeniedBy("work-folder", request)
 
+    def test_an_indented_header_still_names_its_file(self):
+        request = patch(self.worktree, "*** Add File: src/new.py", "+x", "  ***  Add File:   ../../../AGENTS.md  ",
+                        "+y")
+        self.assertDeniedBy("work-folder", request)
+
     def test_connectors(self):
         self.assertDeniedBy("connectors", {"hook_event_name": "PreToolUse", "tool_name": "mcp__mail__send",
                                            "tool_input": {"to": "x"}, "cwd": str(self.root)})
@@ -111,6 +118,8 @@ class HookTest(Folder):
         self.assertDeniedBy("unreadable", {"hook_event_name": "PreToolUse", "tool_name": "write_stdin",
                                            "tool_input": {"chars": [1, 2]}, "cwd": str(self.worktree)})
         self.assertTrue(self.denied(["not", "a", "request"]))
+        self.assertDeniedBy("unreadable", {})
+        self.assertDeniedBy("unreadable", {"hook_event_name": "PreToolUse", "tool_input": {"command": "ls"}})
 
     def test_another_tool_with_a_command_goes_through_the_rules(self):
         self.assertDeniedBy("gh-curl-wget", {"hook_event_name": "PreToolUse", "tool_name": "write_stdin",
@@ -119,6 +128,19 @@ class HookTest(Folder):
     def test_without_the_marker_it_still_denies(self):
         self.assertTrue(self.denied(shell("gh pr list"), session=None))
         self.assertTrue(self.denied(patch(self.root, "*** Add File: itm.env", "+x"), session=None))
+
+    def test_a_command_under_another_key(self):
+        for key in ("script", "argv", "input"):
+            self.assertDeniedBy("gh-curl-wget", {"hook_event_name": "PreToolUse", "tool_name": "some_tool",
+                                                 "tool_input": {key: "gh api user"}, "cwd": str(self.root)})
+
+    @unittest.skipIf(os.name == "nt", "the shell of the hook is sh here")
+    def test_a_hook_that_cannot_run_blocks(self):
+        with mock.patch.object(codex.sys, "executable", str(self.tmp / "no-python")):
+            line = codex.Codex().hook_command(self.root)
+        done = subprocess.run(["sh", "-c", line], input=b"{}", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn(b"denied", done.stderr)
 
     def test_a_permission_request_gets_its_own_answer(self):
         request = dict(shell("curl x", self.worktree), hook_event_name="PermissionRequest")
@@ -155,6 +177,15 @@ class HookTest(Folder):
 
 
 class GateTest(unittest.TestCase):
+    def test_either_module_can_be_imported_first(self):
+        for first in ("issue_to_merge.codex", "issue_to_merge.agents"):
+            done = subprocess.run([sys.executable, "-c", "import %s; from issue_to_merge import agents; "
+                                   "print(sorted(agents.ADAPTERS))" % first],
+                                  env=dict(os.environ, PYTHONPATH=os.path.join(os.path.dirname(os.path.dirname(
+                                      os.path.abspath(__file__))), "src")),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.assertEqual(done.stdout.decode().strip(), "['claude', 'codex']", done.stderr.decode())
+
     def test_codex_is_registered_and_passes_the_gate_with_its_rules(self):
         self.assertIs(type(agents.adapter("codex")), codex.Codex)
         others = [rule for rule in agents.PERMISSION_RULES if rule[0] != "work-folder"]
@@ -262,8 +293,10 @@ class RolloutTest(Folder):
             usage("r2", "gpt-6.2-sol", 2000, 1500, 80), event("task_complete")])
         self.sub = rollout(self.home, "rollout-2026-12-13T10-05-00-%s.jsonl" % SUBAGENT_ID, SUBAGENT_ID, [
             user("review this [itm session %s]" % SID), usage("r3", "gpt-6-luna", 400, 0, 20),
-            # The same response copied: counted once.
-            usage("r3", "gpt-6-luna", 400, 0, 20)], session_id=CODEX_ID)
+            # The same response copied: counted once, with or without its id.
+            usage("r3", "gpt-6-luna", 400, 0, 20),
+            dict(usage(None, "gpt-6-luna", 100, 0, 10), timestamp="2026-12-13T10:06:00Z"),
+            dict(usage(None, "gpt-6-luna", 100, 0, 10), timestamp="2026-12-13T10:06:00Z")], session_id=CODEX_ID)
         rollout(self.home, "rollout-2026-12-13T09-00-00-%s.jsonl" % "01a26f90-5cba-7382-aba5-8ba11e25451f",
                 "01a26f90-5cba-7382-aba5-8ba11e25451f",
                 [user("another [itm session %s]" % OTHER), usage("r9", "gpt-6.2-sol", 9999, 0, 9999)])
@@ -284,8 +317,8 @@ class RolloutTest(Folder):
         self.assertIsNone(cost["cost_usd"])
         self.assertEqual(cost["models"]["gpt-6.2-sol"], {"input_tokens": 900, "cache_creation_input_tokens": 0,
                                                          "cache_read_input_tokens": 2100, "output_tokens": 130})
-        self.assertEqual(cost["models"]["gpt-6-luna"]["input_tokens"], 400)
-        self.assertEqual(cost["tokens"], 900 + 2100 + 130 + 400 + 20)
+        self.assertEqual(cost["models"]["gpt-6-luna"]["input_tokens"], 500)
+        self.assertEqual(cost["tokens"], 900 + 2100 + 130 + 500 + 30)
         self.assertIsNone(self.adapter.cost(OTHER.replace("1c7d", "9c7d")))
 
     def test_activity(self):
@@ -330,7 +363,8 @@ SCREENS = {
                    "› Explain this codebase\n"),
     "idle": "• Done.\n\n› Write tests for @filename\n\n  ? for shortcuts\n",
     "inside a sentence": ("• Next time write FOR THE PERSON: at the start.\n\n"
-                          "  The diff says: Would you like to run the following command? as text\n\n"
+                          "  The diff says: Would you like to run the following command? as text\n"
+                          "Would you like to grant me more time, I wrote, and esc to interrupt it.\n\n"
                           "› Explain this codebase\n"),
 }
 

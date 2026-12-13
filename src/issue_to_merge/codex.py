@@ -133,11 +133,18 @@ def tagged(path, session_id):
 # --- the permission hook -----------------------------------------------------------
 
 # The beginning of each file a patch of apply_patch touches.
-PATCH_FILE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)\s*$", re.MULTILINE)
+# Codex trims each line of a patch: a header indented, or with spaces after
+# its colon, still counts.
+PATCH_FILE = re.compile(r"^[ \t]*\*\*\*[ \t]*(?:Add File|Update File|Delete File|Move to):[ \t]*(.+?)[ \t]*$",
+                        re.MULTILINE)
 
 
 def patch_files(text):
     return [name for name in PATCH_FILE.findall(text or "")]
+
+
+# The keys under which a tool may carry a command or input for a shell.
+COMMAND_KEYS = ("command", "cmd", "chars", "script", "argv", "input")
 
 
 def _text(value):
@@ -159,6 +166,9 @@ def requests_of(request):
     data = request.get("tool_input")
     cwd = request.get("cwd") if isinstance(request.get("cwd"), str) else ""
     base = {"cwd": cwd} if cwd else {}
+    if not tool:
+        # A request without a tool: the rule "unreadable" denies it.
+        return [dict(base, tool_name="Bash", tool_input={"command": None})]
     if tool.startswith("mcp__"):
         return [dict(base, tool_name=tool, tool_input=data if isinstance(data, dict) else {})]
     if tool in ("apply_patch", "Edit", "Write"):
@@ -173,7 +183,7 @@ def requests_of(request):
         return [dict(base, tool_name="Edit", tool_input={"file_path": name}) for name in files]
     if not isinstance(data, dict):
         data = {"command": data} if tool == "Bash" else {}
-    for key in ("command", "cmd", "chars"):
+    for key in COMMAND_KEYS:
         if key in data or tool == "Bash":
             command = _text(data.get(key)) if key in data else None
             return [dict(base, tool_name="Bash", tool_input={"command": command})]
@@ -212,11 +222,11 @@ def _deny(event, message):
 # The approval dialog: its question alone at the start of a line (with the
 # border of the box), or its footer. Anywhere else it is text.
 CODEX_PERMISSION = re.compile(
-    "^[ \\t\u2502\u258c]*(?:Would you like to (?:run the following command|make the following edits|grant|allow)\\b"
-    "|Allow Codex to\\b|Press enter to confirm or esc to cancel)", re.MULTILINE)
+    "^[ \\t\u2502\u258c]*(?:Would you like to (?:run the following command|make the following edits)\\?"
+    "|Press enter to confirm or esc to cancel)", re.MULTILINE)
 # A turn running: the status line "Working (12s \u2022 esc to interrupt)", whatever
 # its header says.
-CODEX_WORKING = re.compile(r"\(\d+[smh][^)\n]*esc to interrupt\)|\besc to interrupt\b", re.IGNORECASE)
+CODEX_WORKING = re.compile(r"\(\d+[smh][^)\n]*esc to interrupt\)", re.IGNORECASE)
 # Terminals or subagents of its own in the background.
 CODEX_BACKGROUND = re.compile(r"\b\d+ background (?:terminals?|agents?) running\b|\bWaiting for \d+ (?:background )?agents?\b",
                               re.IGNORECASE)
@@ -274,8 +284,15 @@ class Codex(agents.Adapter):
         return self.setting("ITM_AUTOPILOT_CODEX_COMMAND", "codex")
 
     def hook_command(self, root):
-        return agents._shell_line([agents._portable(sys.executable), "-m", "issue_to_merge", "autopilot",
-                                   "permission", "--agent", "codex", "--root", agents._portable(Path(root).resolve())])
+        """The hook, and exit code 2 with a reason if it fails to run at all
+        (the interpreter, the package, a crash): Codex blocks the call on 2,
+        so a hook that breaks denies instead of letting the call through."""
+        line = agents._shell_line([agents._portable(sys.executable), "-m", "issue_to_merge", "autopilot",
+                                   "permission", "--agent", "codex", "--root",
+                                   agents._portable(Path(root).resolve())])
+        if sys.platform.startswith("win"):
+            return line + " || (echo the permission hook of the autopilot failed: denied 1>&2 & exit /b 2)"
+        return line + " || { echo 'the permission hook of the autopilot failed: denied' >&2; exit 2; }"
 
     def hooks_value(self, root):
         """The hook as a TOML value for -c: one handler with no matcher, so it
@@ -358,7 +375,9 @@ class Codex(agents.Adapter):
                 payload = entry.get("payload") if entry.get("type") == "token_usage_record" else None
                 if not isinstance(payload, dict) or not isinstance(payload.get("usage"), dict):
                     continue
-                key = payload.get("response_id") or (path.name, payload.get("turn_id"), len(seen))
+                # A copied line keeps its response id, or its turn and time.
+                key = payload.get("response_id") or (payload.get("turn_id"), entry.get("timestamp"),
+                                                     json.dumps(payload["usage"], sort_keys=True))
                 if key in seen:
                     continue
                 seen.add(key)
@@ -432,3 +451,7 @@ class Codex(agents.Adapter):
             return agents.WATCH_OWN
         return agents.WATCH_IDLE
 
+
+# Registered here, so importing either module first works (agents.py imports
+# this one at its end).
+agents.ADAPTERS["codex"] = Codex

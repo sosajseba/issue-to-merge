@@ -1098,10 +1098,11 @@ class ClaudeCode(Adapter):
         return True, "the week's usage is at %d%% of a cap of %d%%" % (round(used * 100), round(cap * 100))
 
 
-# The Codex adapter lives in codex.py, on top of this module.
-from .codex import Codex  # noqa: E402
+ADAPTERS = {"claude": ClaudeCode}
 
-ADAPTERS = {"claude": ClaudeCode, "codex": Codex}
+# The Codex adapter lives in codex.py, on top of this module, and registers
+# itself in ADAPTERS.
+from . import codex  # noqa: E402,F401
 
 
 def adapter(name, cfg=None):
