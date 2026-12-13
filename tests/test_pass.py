@@ -1187,9 +1187,13 @@ class ResumeTest(PassCase):
         self.run_pass()
         self.started(7)
         self.dead(7)
-        with mock.patch.object(self.adapter, "resume_blocked", return_value="2 Codex sessions carry the tag"):
+        # The fork goes away right after it is asked: the pass says the reason
+        # it read, not a second read.
+        answers = iter(["2 Codex sessions carry the tag"])
+        with mock.patch.object(self.adapter, "resume_blocked", side_effect=lambda sid: next(answers, None)):
             self.run_pass()
         self.assertIn("is not resumed: 2 Codex sessions carry the tag", self.pass_output[-1])
+        self.assertNotIn("is not resumed: None", self.pass_output[-1])
         self.assertFalse((self.out / "7.started-1").exists())
         self.assertIsNone(self.record(7)["resumed"], "its one resume is not spent")
         self.assertEqual(self.history(), [])

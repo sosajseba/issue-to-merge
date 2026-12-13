@@ -895,22 +895,24 @@ class Pass:
                         # next pass that can use its own resumes it.
                         warn("%s is not resumed: its agent %s cannot be used now" % (name, record.get("agent")))
                         self.running[name] = record
-                    elif unreadable_denials or self.launch_ready(adapter) or self.budget_reason(adapter) \
-                            or adapter.resume_blocked(record["session_id"]):
-                        # Its one resume is not spent: the next pass resumes
-                        # it, once the file, the launcher, the budget or the
-                        # agent's own session allow it (the pass says why).
-                        warn("%s is not resumed: %s" % (name, unreadable_denials or self.launch_ready(adapter)
-                                                       or self.budget_reason(adapter)
-                                                       or adapter.resume_blocked(record["session_id"])))
-                        self.running[name] = record
                     else:
-                        try:
-                            self.resume(record, decision[1], decision[2])
+                        # Read once: what it says may change between two reads.
+                        blocked = (unreadable_denials or self.launch_ready(adapter) or self.budget_reason(adapter)
+                                   or adapter.resume_blocked(record["session_id"]))
+                        if blocked:
+                            # Its one resume is not spent: the next pass
+                            # resumes it, once the file, the launcher, the
+                            # budget or the agent's own session allow it (the
+                            # pass says why).
+                            warn("%s is not resumed: %s" % (name, blocked))
                             self.running[name] = record
-                        except ItmError as error:
-                            warn("%s could not be resumed: %s" % (name, error))
-                            self.close(record, finish.NEEDS_PERSON, record["launch_error"], None, False)
+                        else:
+                            try:
+                                self.resume(record, decision[1], decision[2])
+                                self.running[name] = record
+                            except ItmError as error:
+                                warn("%s could not be resumed: %s" % (name, error))
+                                self.close(record, finish.NEEDS_PERSON, record["launch_error"], None, False)
                 else:
                     self.close(record, *decision[1:])
                 if not self.dry_run and decision[0] != "running":
