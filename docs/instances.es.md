@@ -24,6 +24,12 @@ columnas separadas por TAB, y una cuarta si el repo tiene `--seed`.
 my-app	dev.sh	APP_URL	psql
 ```
 
+O el repo se declara a sí mismo, para toda carpeta de trabajo que lo clone:
+la misma fila sin el repo, en `.itm/catalog/instances.tsv` del repo (se lee
+de su clon en `repos/`). Entonces una fila de la carpeta para ese repo tiene
+que decir lo mismo, o todo comando que usa instancias se niega; `itm init` e
+`itm update` avisan cuando repite la del repo y se puede borrar.
+
 - **script**: una ruta dentro del repo, con barras normales (un enlace que
   apunta afuera se niega). Un `.sh` corre con bash (en Windows, el de Git
   for Windows, nunca el de WSL), un `.py` con el Python que corre itm, y
@@ -89,9 +95,10 @@ Reglas para el script:
   prueba del repo (`.itm/test-env/<repo>.env`, que escribe la persona) y las
   variables de `--env` encima. Una corrida de tests a la vez por instancia;
   `itm mutate` hace lo mismo.
-- `catalog/serial-suites.tsv` (repo, carpeta, motivo): la suite entera de esa
-  carpeta corre de a una por repo, aunque sean instancias distintas, por lo
-  que una instancia no aísla. Un filtro de un solo test (`go test -run`,
+- `catalog/serial-suites.tsv` (repo, carpeta, motivo), o el
+  `.itm/catalog/serial-suites.tsv` del repo (carpeta, motivo), los dos juntos:
+  la suite entera de esa carpeta corre de a una por repo, aunque sean
+  instancias distintas, por lo que una instancia no aísla. Un filtro de un solo test (`go test -run`,
   `pytest -k` o `ruta::test`, `jest`/`vitest -t`) no es la suite entera.
 - `itm verify <repo>@<n> <ruta>`: levanta la app de la copia si está abajo
   (`--status`, `--up`), captura la página con el Playwright del repo (anchos,

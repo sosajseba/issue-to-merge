@@ -43,7 +43,9 @@ agente y toda persona, cada vez.
   infraestructura los mergea una persona, igual que las rutas que reserves por
   repo en `catalog/reserved.tsv`. Un repo que figura en `catalog/mutations.tsv`
   pide además una corrida de `itm mutate`, con todas las mutaciones en rojo,
-  sobre el head. Cada merge queda anotado, e `itm autopilot summary` dice si
+  sobre el head. Un repo puede traer esas filas él mismo, en su
+  `.itm/catalog/`, para toda carpeta de trabajo que lo clone: las de la
+  carpeta solo le suman. Cada merge queda anotado, e `itm autopilot summary` dice si
   lo que se mergeó sin una persona acertó: reversiones, bugs que causó,
   vueltas de CI, tiempo hasta el merge.
 - **Custodia de credenciales.** El token de GitHub vive en el almacén del

@@ -60,7 +60,8 @@ class MutationsCatalogTest(unittest.TestCase):
 
     def test_the_repo_by_any_of_its_names_and_only_it(self):
         self.catalog("# repo\treason", "", "Demo\tthe tests must bite")
-        self.assertEqual(load_mutations(self.tmp, ["other", None, "demo"]), "the tests must bite")
+        self.assertEqual(load_mutations(self.tmp, ["other", None, "demo"]),
+                         "the tests must bite, in catalog/mutations.tsv:3")
         self.assertIsNone(load_mutations(self.tmp, ["other"]))
 
     def test_a_malformed_row_of_the_repo_fails(self):
@@ -68,7 +69,7 @@ class MutationsCatalogTest(unittest.TestCase):
             self.catalog("other\tfine", row)
             with self.assertRaisesRegex(ItmError, "catalog/mutations.tsv:2: two columns", msg=repr(row)):
                 load_mutations(self.tmp, ["demo"])
-            self.assertEqual(load_mutations(self.tmp, ["other"]), "fine", repr(row))
+            self.assertEqual(load_mutations(self.tmp, ["other"]), "fine, in catalog/mutations.tsv:1", repr(row))
 
     def test_a_row_whose_repo_cannot_be_told_fails_for_every_repo(self):
         for row in ("octo-org/demo\treason", "demo.git\treason", "..\treason", "\treason"):
@@ -475,7 +476,7 @@ class MergeTest(MergeCase):
     def test_no_mutations_recorded(self):
         self.require_mutations("%s\tthe tests must bite" % REPO)
         self.merge_options = {"mutated": None, "copy": "repos/.wt/demo-5"}
-        self.refused("requires mutations in catalog/mutations.tsv (the tests must bite) and no run is recorded "
+        self.refused("requires mutations (the tests must bite, in catalog/mutations.tsv:1) and no run is recorded "
                      "on this branch %s: with everything committed on the head, run itm mutate <spec.json> "
                      "--repo repos/.wt/demo-5" % HEAD[:12])
 

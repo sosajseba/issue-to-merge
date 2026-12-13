@@ -36,6 +36,9 @@ It never overwrites your files: a file that already exists is kept as it is,
 so running it again only adds what is missing. If a path exists with the wrong
 kind (a file where a folder goes, or the other way around), nothing is written.
 
+It also says which rows of the work folder's catalog repeat one that a repo
+of repos/ now carries in its own .itm/catalog/: they can be removed.
+
 .itm/rules/ is the exception: it belongs to the package. Every run writes the
 base rules of the installed version there (and that version in
 .itm/rules/VERSION), so after an upgrade `itm init` brings them up to date.
@@ -49,7 +52,7 @@ settings is reported as unprotected.
 """
 import os
 
-from .. import __version__, agents, config, helpers
+from .. import __version__, agents, config, helpers, repocatalog
 from ..base import ItmError
 
 MARKER = "itm.env"
@@ -329,6 +332,8 @@ def execute(args):
         print("  helpers  %s" % reason)
     for rel, what in installed:
         print("  helper   %s (%s)" % (rel, what))
+    for line in repocatalog.repeated(root):
+        print("  catalog  %s" % line)
     if "AGENTS.md" in kept and not _mentions(os.path.join(root, "AGENTS.md"), RULES_REF):
         print("Warning: AGENTS.md does not point to the base rules: add a line with %s" % RULES_REF)
     if not already:

@@ -123,7 +123,8 @@ Stop and ask the person, instead of going on, if:
   with the default branch;
 - something is not verified: a red test, or the mutations the repo asks for;
 - the pull request touches permissions, secrets, `.github/workflows/`, the
-  infrastructure or a path reserved in `catalog/reserved.tsv`.
+  infrastructure, a path reserved in `catalog/reserved.tsv` or the repo's
+  own catalog (`.itm/catalog/`).
 
 If none of that happens, the same without `--dry-run`.
 
@@ -186,7 +187,8 @@ request only if the person asks.
   failing closed (see its `--help`): own pull request, head pushed by this
   session, the whole CI green, the branch up to date with the default branch
   (if not, `itm sync-main`, push and wait for the CI again), no conflicts,
-  and in a repo of `catalog/mutations.tsv` the mutations on the head. A pull
+  and in a repo of `catalog/mutations.tsv` (or whose own
+  `.itm/catalog/mutations.tsv` asks for them) the mutations on the head. A pull
   request that only changes documentation (`.md` or `docs/`) that no pull
   request workflow reads needs neither mutations nor a CI run: `itm merge`
   already skips them. The paths filter of the workflows is the list of what
@@ -194,8 +196,9 @@ request only if the person asks.
 - If a control does not pass, it is not forced: fix the cause (a red CI, a
   branch behind) or tell the person. Never a merge through `itm api`.
 - Pull requests that touch `.github/`, infrastructure, permissions, secrets or
-  a path of the repo reserved in `catalog/reserved.tsv` (its `--help` has the
-  format) are merged by the person: `itm merge` refuses them, and so does a
+  a path of the repo reserved in `catalog/reserved.tsv` or in the repo's own
+  `.itm/catalog/` (its `--help` has the format), or that change that
+  catalog, are merged by the person: `itm merge` refuses them, and so does a
   pull request its classifier gives to the person, once approved. Do not edit
   that file, nor `catalog/classify.tsv`, to get a pull request through. Tell them, with the
   link: `FOR THE PERSON: merge <link>`. `itm ci <repo> <n> --wait-merge`, in
