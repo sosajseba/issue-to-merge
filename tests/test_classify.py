@@ -74,10 +74,47 @@ class JudgeTest(unittest.TestCase):
 class DiffTest(unittest.TestCase):
     def test_the_diff_of_the_files(self):
         text, problem = classify.diff_of(FILES + [
-            {"filename": "b.py", "previous_filename": "a.py", "status": "renamed", "changes": 0}])
+            {"filename": "b.py", "previous_filename": "a.py", "status": "renamed", "changes": 0, "sha": "1" * 40,
+             "previous_sha": "1" * 40},
+            {"filename": "empty.txt", "status": "added", "changes": 0, "sha": classify.EMPTY_BLOB}])
         self.assertIsNone(problem)
         self.assertIn("+++ src/app/finish.py\n@@ -1 +1,3 @@", text)
         self.assertIn("renamed: a.py -> b.py", text)
+        self.assertIn("+++ empty.txt\n(no lines)", text)
+
+    def test_a_file_without_its_patch_that_may_have_content_is_not_seen(self):
+        # GitHub gives no patch and no changes for a binary: added, removed or
+        # renamed, the model would decide without seeing it (itm#169).
+        for item in ({"filename": "lib/gate.bin", "status": "added", "changes": 0, "sha": "2" * 40},
+                     {"filename": "lib/gate.bin", "status": "removed", "changes": 0, "sha": "2" * 40},
+                     {"filename": "lib/gate.bin", "status": "added", "changes": 0},
+                     {"filename": "b.bin", "previous_filename": "a.bin", "status": "renamed", "changes": 0,
+                      "sha": "2" * 40},
+                     {"filename": "b.bin", "previous_filename": "a.bin", "status": "renamed", "changes": 0,
+                      "sha": "2" * 40, "previous_sha": "3" * 40}):
+            text, problem = classify.diff_of(FILES + [item])
+            self.assertIsNone(text, item)
+            self.assertIn(item["filename"], problem)
+
+    def test_the_blob_of_the_previous_name_of_a_rename(self):
+        class Hub:
+            def __init__(self):
+                self.calls = []
+
+            def get(self, path, params=None):
+                self.calls.append((path, params))
+                if "missing" in path:
+                    raise classify_command.GitHubError(404, "Not Found")
+                return {"type": "file", "sha": "1" * 40}
+        hub = Hub()
+        files = classify.with_previous_blobs(hub, "o/r", "c" * 40, FILES + [
+            {"filename": "b.py", "previous_filename": "a b.py", "status": "renamed", "changes": 0, "sha": "1" * 40},
+            {"filename": "d.py", "previous_filename": "missing.py", "status": "renamed", "changes": 0}])
+        self.assertEqual(hub.calls[0], ("repos/o/r/contents/a%20b.py", {"ref": "c" * 40}))
+        self.assertEqual(len(hub.calls), 2, "only the renames without a patch")
+        self.assertEqual(files[1]["previous_sha"], "1" * 40)
+        self.assertNotIn("previous_sha", files[2])
+        self.assertNotIn("previous_sha", FILES[0])
 
     def test_a_file_without_its_patch_is_not_seen(self):
         text, problem = classify.diff_of(FILES + [{"filename": "logo.png", "status": "modified", "changes": 0}])
@@ -134,6 +171,16 @@ class AskTest(unittest.TestCase):
             self.assertEqual(self.agent.classify_answer(bad)[0], None)
         with self.assertRaises(ItmError):
             self.agent.classify_command("--evil", "s", {})
+
+    def test_an_answer_that_does_not_say_its_model_is_person(self):
+        # Without modelUsage, or with several models, which one answered is
+        # not known: it is not the model asked for (itm#169).
+        for data in (dict(json.loads(answer().decode()), modelUsage={}),
+                     dict(json.loads(answer().decode()), modelUsage={"claude-sonnet-5-5": {}, "claude-haiku-5-5": {}})):
+            decision = classify.ask(self.agent, "claude-sonnet-5-5", "t", "", "diff", "s" * 16,
+                                    run=Runner(Done(json.dumps(data).encode())))
+            self.assertEqual((decision.decision, decision.error),
+                             ("person", "the classifier did not say which model answered"))
 
     def test_every_failure_is_person(self):
         for runner in (Runner(Done(b"not json")), Runner(Done(answer(), returncode=1)),
@@ -361,6 +408,37 @@ class EvaluateTest(GitHubCase):
         code, out, err = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")
         self.assertEqual(self.model.calls - asked, len(classify_cases.CASES), "the pull requests are kept")
         self.assertIn("Held-out runs before this one: 1 (1 with these instructions and model)", out)
+
+    def test_decisions_of_another_model_do_not_print_an_approval(self):
+        # A decision kept from the model an alias named before is not summed
+        # with fresh ones into one approval row (itm#169).
+        requested = classify.model_of(agents.ClaudeCode())
+        classify.keep(self.root, "%s/demo" % OWNER, 1, "%040x" % 1, classify.digest(), requested,
+                      classify.Decision("person", ["controls"], "r", "claude-sonnet-5-4", classify.digest()))
+        code, out, err = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")
+        self.assertEqual(code, 0, err)
+        self.assertIn("[NO] every decision read carries the same model id: claude-sonnet-5-4, claude-sonnet-5-5",
+                      out)
+        self.assertIn("stays in shadow", out)
+        self.assertNotIn("\theld-out ", out)
+        self.assertFalse(self.evaluations()[0]["passed"])
+
+    def test_the_repo_s_own_reserved_paths_count(self):
+        # itm merge adds the repo's own .itm/catalog/reserved.tsv of the head
+        # (itm#155): the evaluation counts them too (itm#169).
+        heads = []
+
+        def own(request):
+            heads.append(request.query.get("ref", [None])[0])
+            return 200, b"a.py\tthe repo's own gate\tkind\n"
+        self.routes[("GET", BASE + "/contents/.itm/catalog/reserved.tsv")] = own
+        code, out, err = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")
+        self.assertEqual(code, 0, err)
+        self.assertIn("demo#1  [reverted; reserved: a.py]", out)
+        self.assertIn("%040x" % 1, heads, "read on the head of the pull request")
+        self.routes[("GET", BASE + "/contents/.itm/catalog/reserved.tsv")] = (500, {"message": "boom"})
+        code, out, err = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")
+        self.assertIn("Files not read, counted on neither side: demo#1", out)
 
     def test_the_parts_do_not_share_pull_requests(self):
         _, held, _ = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")

@@ -45,7 +45,9 @@ model reads the diff of the head and says who merges it by what it changes
 (itm classify --help: the instructions, the kinds, how it fails closed and
 the evaluation). It decides only when catalog/classify.tsv of the work folder
 approves its instructions and model; then a person decision stops the merge
-whatever the files, and a session decision lets go the paths of
+whatever the files, and so does a classifier that could not judge it (an
+error, a time limit, a model that did not say who it is, a file it cannot
+see), and a session decision lets go the paths of
 catalog/reserved.tsv marked kind (never the built-in ones above, nor those
 marked person). Without the approval it runs in shadow: it says what it would
 decide and the reserved paths stay with the person. Its decision, kept per
@@ -665,15 +667,24 @@ def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sl
         for path, reason in kind_paths:
             problems.append("it touches %s: %s. The person merges that pull request" % (reason, path))
         return pr, problems, notes
-    decision = (classifier or classify_head)(root, "%s/%s" % (owner, repo), num, pr, files)
+    seen = classify.with_previous_blobs(gh, "%s/%s" % (owner, repo), (pr.get("base") or {}).get("sha"), files)
+    decision = (classifier or classify_head)(root, "%s/%s" % (owner, repo), num, pr, seen)
     try:
-        approved = (decision.digest, decision.model) in classify.approvals(root)
+        models = classify.approved_models(root)
     except ItmError as error:
-        approved = False
+        models = set()
         notes.append(("--", str(error)))
+    approved = decision.digest == classify.digest() and decision.model in models
     if verdict is not None:
         verdict.update(decision=decision, shadow=not approved)
-    if not approved:
+    if models and decision.error:
+        # An approved classifier that could not judge does not fall back to
+        # the shadow: the person merges it.
+        problems.append("the approved classifier could not judge it: %s. The person merges that pull request"
+                        % decision.text())
+        for path, reason in kind_paths:
+            problems.append("it touches %s: %s. The person merges that pull request" % (reason, path))
+    elif not approved:
         notes.append(("--", "classifier in shadow (%s does not approve the instructions %s with %s): it would "
                       "decide %s" % (classify.APPROVALS, decision.digest, decision.model, decision.text())))
         for path, reason in kind_paths:
