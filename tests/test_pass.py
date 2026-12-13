@@ -395,12 +395,30 @@ class BrakeTest(PassCase):
         self.run_pass()
         self.assertFalse((self.out / "8.count").exists())
 
-    def test_the_daily_cap(self):
+    def test_there_is_no_daily_cap(self):
+        # The old setting and the old record of launches: neither stops a launch.
         write(self.root / "itm.env", "ITM_AUTOPILOT_DAILY=1\n")
-        rounds._append(rounds.launches_file(self.root), {"at": int(time.time()), "name": "demo@3"})
+        old = rounds.state_dir(self.root) / "launches.jsonl"
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_text("".join(json.dumps({"at": int(time.time()), "name": "demo@%d" % n}) + "\n"
+                               for n in range(1, 4)), encoding="utf-8")
         self.issue(7)
-        self.run_pass()
-        self.launched_nothing()
+        self.agent_does(7, "work")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.run_pass()
+        self.started(7)
+        self.assertNotIn("launched today", self.pass_output[-1])
+
+    def test_a_dry_run_launches_up_to_the_free_sessions(self):
+        # Without the daily cap, only the sessions limit what a dry run would launch.
+        self.catalog("demo\t%s\tmerge\t3\n" % APPROVER)
+        write(self.root / "itm.env", "ITM_AUTOPILOT_SESSIONS=2\n")
+        for number in (7, 8, 9):
+            self.issue(number)
+        before = self.writes()
+        self.run_pass(dry_run=True)
+        self.assertEqual(self.pass_output[-1].count("would launch"), 2)
+        self.assertEqual(self.writes(), before)
 
     def test_the_budget_of_the_agent(self):
         self.adapter.allowed = (False, "the week is at 90%")
