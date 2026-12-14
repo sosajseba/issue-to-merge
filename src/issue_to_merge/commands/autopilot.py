@@ -41,7 +41,9 @@ by hand.
 
 The repos, their approvers and the global settings are in
 catalog/autopilot.tsv and itm.env (`itm autopilot status --help` lists
-them). `permission` and `finish` are only for a session the autopilot
+them). For issues written in another language, a row takes the headings
+(depends-on=Depende de, zone=Zona) and the word for Nothing in `## Depends
+on` and `## Zone` (nothing=Nada|Ninguno). `permission` and `finish` are only for a session the autopilot
 launched (ITM_AUTOPILOT_SESSION=<repo>@<n>): outside one, the hook decides
 nothing and finish is refused. `itm autopilot <subcommand> --help` explains
 each one.

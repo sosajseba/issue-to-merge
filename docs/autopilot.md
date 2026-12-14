@@ -35,6 +35,7 @@ a repo you did not put in `catalog/autopilot.tsv`.
    | Option | What it does |
    | --- | --- |
    | `depends-on=<heading>\|...`, `zone=<heading>\|...`, `criteria=<heading>\|...` | Other headings read as `## Depends on`, `## Zone` and `## Acceptance criteria` (for issues written in another language) |
+   | `nothing=<word>\|...` | Other words read as `Nothing` (or `None`) in `## Depends on` and `## Zone`: the word for "no dependencies" or "no zone" in the language of the issues, such as `nothing=Nada\|Ninguno`. The word counts whole: `Nada` and `Nada.` are nothing, `Nadador` is not |
    | `label-<role>=<name>` | The name of a label of the repo. The roles are `manual`, `on-hold`, `in-progress`, `needs-person` and `revert` |
 
    Lines that start with `#` are comments. A malformed row stops the

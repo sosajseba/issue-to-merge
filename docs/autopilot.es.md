@@ -35,6 +35,7 @@ repo que no pusiste en `catalog/autopilot.tsv`.
    | Opción | Qué hace |
    | --- | --- |
    | `depends-on=<título>\|...`, `zone=<título>\|...`, `criteria=<título>\|...` | Otros títulos que se leen como `## Depends on`, `## Zone` y `## Acceptance criteria` (para issues escritos en otro idioma) |
+   | `nothing=<palabra>\|...` | Otras palabras que se leen como `Nothing` (o `None`) en `## Depends on` y `## Zone`: la palabra para "sin dependencias" o "sin zona" en el idioma de los issues, como `nothing=Nada\|Ninguno`. La palabra cuenta entera: `Nada` y `Nada.` son nada, `Nadador` no |
    | `label-<rol>=<nombre>` | El nombre de una etiqueta del repo. Los roles son `manual`, `on-hold`, `in-progress`, `needs-person` y `revert` |
 
    Las líneas que empiezan con `#` son comentarios. Una fila mal formada frena

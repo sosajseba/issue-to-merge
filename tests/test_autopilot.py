@@ -186,6 +186,9 @@ class SettingsTest(AutopilotCase):
         self.assertEqual(repo.criteria_headings, ["Acceptance criteria", "Criterios de aceptacion"])
         self.assertEqual(self.load("demo\tocto-dev\n").repos[0].criteria_headings, ["Acceptance criteria"])
         self.assertEqual(repo.label("on-hold"), "waiting")
+        self.assertEqual(repo.nothing_words, ["Nothing", "None"])
+        repo = self.load("demo\tocto-dev\tpr\t1\tnothing=Nada|Ninguno|sin dependencias\n").repos[0]
+        self.assertEqual(repo.nothing_words, ["Nothing", "None", "Nada", "Ninguno", "sin dependencias"])
 
     def test_global_settings(self):
         write(self.root / "itm.env", "ITM_AUTOPILOT_SESSIONS=4\nITM_AUTOPILOT_HOURS=1.5\n"
@@ -242,6 +245,11 @@ class SettingsTest(AutopilotCase):
             "demo\tocto-dev\tpr\t1\tlabel-manual=revert\n",  # two roles, one label
             "demo\tocto-dev\tpr\t1\tlabel-other=x\n",
             "demo\tocto-dev\tpr\t1\tzone=Zona\tzone=Area\n",   # repeated option
+            "demo\tocto-dev\tpr\t1\tnothing=\n",             # an empty word
+            "demo\tocto-dev\tpr\t1\tnothing=Nada|\n",
+            "demo\tocto-dev\tpr\t1\tnothing=#Nada\n",        # not a word
+            "demo\tocto-dev\tpr\t1\tnothing=Nada.\n",
+            "demo\tocto-dev\tpr\t1\tnothing=.*\n",
             "demo\tocto-dev\ndemo\tocto-dev\n",        # the same repo twice
             "demo\tocto-dev\nocto-org/demo\tocto-dev\n",
         ]
@@ -447,6 +455,26 @@ class DependsOnTest(AutopilotCase):
         self.assertEqual(waiting[10], "waits for #1")
         self.assertEqual(waiting[11], "waits for #2")
 
+    def test_the_word_for_nothing_of_the_row(self):
+        # #175: the issues of a repo in another language say Nada.
+        self.catalog("demo\t%s\tpr\t1\tdepends-on=Depende de\tnothing=Nada|Ninguno\n" % APPROVER)
+        self.fake.issue(10, body="## Depende de\n\nNada\n")
+        self.fake.issue(11, body="## Depende de\n\nNada.\n")
+        self.fake.issue(12, body="## Depends on\n\nninguno\n")
+        self.fake.issue(13, body="## Depende de\n\nNothing\n")
+        self.fake.issue(14, body="## Depende de\n\nNadador\n")
+        self.assertEqual(self.taken(), [10, 11, 12, 13])
+        self.assertEqual(self.waiting()[14],
+                         "waits for its `## Depends on` to list the issues as #N, or say Nothing, None, Nada or Ninguno")
+
+    def test_without_the_option_nada_still_waits(self):
+        self.catalog("demo\t%s\tpr\t1\tdepends-on=Depende de\n" % APPROVER)
+        self.fake.issue(10, body="## Depende de\n\nNada\n")
+        self.fake.issue(11, body="## Depende de\n\nNone\n")
+        self.assertEqual(self.taken(), [11])
+        self.assertEqual(self.waiting()[10],
+                         "waits for its `## Depends on` to list the issues as #N, or say Nothing or None")
+
     def test_an_alias_heading(self):
         self.catalog("demo\t%s\tpr\t1\tdepends-on=Depende de\n" % APPROVER)
         self.fake.issue(1)
@@ -481,6 +509,24 @@ class ZoneTest(AutopilotCase):
         waiting = self.waiting()
         for number in cases:
             self.assertIn("its `## Zone`", waiting[number], number)
+
+    def test_the_word_for_nothing_of_the_row(self):
+        # #175: a zone that says Nada is no zone, and blocks nobody.
+        self.catalog("demo\t%s\tpr\t1\tzone=Zona\tnothing=Nada\n" % APPROVER)
+        repo = autopilot_settings.load(self.root).repos[0]
+        self.assertEqual(candidates.zone_of("## Zona\n\nNada\n", repo), ([], []))
+        self.assertEqual(candidates.zone_of("## Zona\n\nNada.\n", repo), ([], []))
+        _, blocks = candidates.zone_of("## Zona\n\nNadador\n", repo)
+        self.assertEqual(blocks, ["its `## Zone` to list the paths it touches, or say Nothing, None or Nada"])
+        self.fake.issue(1, body="## Zona\n\nNada\n")
+        self.fake.issue(2, body="## Zona\n\n- `src/app`\n")
+        self.assertEqual(self.taken(), [1, 2])
+
+    def test_without_the_option_a_zone_that_says_nada_waits(self):
+        self.catalog("demo\t%s\tpr\t1\tzone=Zona\n" % APPROVER)
+        self.fake.issue(1, body="## Zona\n\nNada\n")
+        self.assertEqual(self.taken(), [])
+        self.assertIn("or say Nothing or None", self.waiting()[1])
 
     def test_overlap_ignores_case(self):
         self.assertEqual(candidates.overlap(["src/App"], ["src/app/x.py"]), ["src/app/x.py"])
@@ -799,6 +845,10 @@ class CliTest(AutopilotCase):
         self.assertEqual(code, 0)
         for name in ("status", "task", "setup"):
             self.assertIn(name, out)
+        self.assertIn("nothing=Nada", out)
+        code, out, _ = self.itm("autopilot", "status", "--help")
+        self.assertEqual(code, 0)
+        self.assertIn("nothing=<word>", out)
 
     def test_a_subcommand_is_required(self):
         code, _, _ = self.itm("autopilot")

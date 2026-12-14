@@ -37,7 +37,6 @@ from .settings import has_worktree
 
 EXCLUDING = ("manual", "on-hold", "in-progress", "needs-person")
 
-_NOTHING = re.compile(r"^\W*(nothing|none)\b", re.I)
 # #N, repo#N, account/repo#N; and the URL of an issue or pull request.
 _REFERENCE = re.compile(r"(?<![\w/.#-])(?:(?:([\w.-]+)/)?([\w.-]+))?#(\d+)\b")
 _ISSUE_URL = re.compile(r"github\.com/([\w.-]+)/([\w.-]+)/(?:issues|pull)/(\d+)", re.I)
@@ -49,6 +48,19 @@ _WILDCARD = re.compile(r"[*?\[{]")
 _EDIT_QUERY = ("query($owner: String!, $name: String!, $number: Int!) {"
                " repository(owner: $owner, name: $name) {"
                " issue(number: $number) { lastEditedAt editor { login } } } }")
+
+
+def _says_nothing(text, settings):
+    """Whether the section says Nothing, None or one of the words of the
+    row's nothing= option, whole: Nada and Nada. are nothing, Nadador is not."""
+    words = "|".join(re.escape(w) for w in settings.nothing_words)
+    return bool(re.match(r"^\W*(?:%s)(?!\w)" % words, text.strip(), re.I))
+
+
+def _nothing_list(settings):
+    """Nothing, None or Nada: the words it accepts, for a message."""
+    words = settings.nothing_words
+    return "%s or %s" % (", ".join(words[:-1]), words[-1])
 
 
 class Candidate:
@@ -117,7 +129,7 @@ def section(body, headings):
 
 def dependencies(body, settings):
     """(numbers, blocks) of the `## Depends on` section. Without the section,
-    or with Nothing, ([], []). What cannot be read is a block that keeps the
+    or with Nothing (or a word of the row's nothing=), ([], []). What cannot be read is a block that keeps the
     issue waiting: a reference to another repo, or text without any #N."""
     text = section(body, settings.depends_headings)
     if text is None:
@@ -139,21 +151,22 @@ def dependencies(body, settings):
     if re.search(r"#[0-9]", _REFERENCE.sub(" ", rest)):
         # #1/#2, #12abc: a reference it cannot read is not skipped.
         blocks.append("its `## %s` to write each reference as #N, apart" % settings.depends_headings[0])
-    if not numbers and not blocks and text.strip() and not _NOTHING.match(text.strip()):
-        blocks.append("its `## %s` to list the issues as #N, or say Nothing" % settings.depends_headings[0])
+    if not numbers and not blocks and text.strip() and not _says_nothing(text, settings):
+        blocks.append("its `## %s` to list the issues as #N, or say %s"
+                      % (settings.depends_headings[0], _nothing_list(settings)))
     return sorted(numbers), blocks
 
 
 def zone_of(body, settings):
     """(paths, blocks) of the `## Zone` section: the paths normalized and
     without repeats, in backticks or alone on a list line. Without the
-    section, or with Nothing, ([], []): no zone, no overlap. What cannot be
+    section, or with Nothing (or a word of nothing=), ([], []): no zone, no overlap. What cannot be
     read is a block that keeps the issue waiting: a list line that is not a
     path, a path it cannot take (absolute, with .., only a wildcard), or a
     section without any path."""
     text = section(body, settings.zone_headings)
     paths, blocks = [], []
-    if text is None or not text.strip() or _NOTHING.match(text.strip()):
+    if text is None or not text.strip() or _says_nothing(text, settings):
         return paths, blocks
     heading = settings.zone_headings[0]
     for line in text.splitlines():
@@ -171,7 +184,7 @@ def zone_of(body, settings):
             elif path not in paths:
                 paths.append(path)
     if not paths and not blocks:
-        blocks.append("its `## %s` to list the paths it touches, or say Nothing" % heading)
+        blocks.append("its `## %s` to list the paths it touches, or say %s" % (heading, _nothing_list(settings)))
     return paths, blocks
 
 
