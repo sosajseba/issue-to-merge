@@ -325,13 +325,25 @@ class Run:
 
 
 class CheckTest(Folder):
+    def setUp(self):
+        super().setUp()
+        # The person's ~/.claude is the test's: the check reads every Claude
+        # settings file Grok can read.
+        self.person = self.tmp / "person"
+        patcher = mock.patch.dict(os.environ, {"HOME": str(self.person), "USERPROFILE": str(self.person)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
+
     def inspect(self, **changes):
         data = {"projectRoot": str(self.root) + "/", "projectTrusted": True, "plugins": [], "mcpServers": [],
                 "hooks": [{"event": "pre_tool_use", "hookType": "command", "target": sys.executable,
                            "source": {"type": "configToml", "path": str(self.home / "config.toml")}},
                           {"event": "session_start", "hookType": "command", "target": "true",
                            "source": {"type": "user", "path": str(self.tmp / ".claude" / "settings.json")}}],
-                "configSources": {"layers": []}, "permissions": {"sources": []}}
+                "configSources": {"layers": []},
+                "permissions": {"sources": [], "managedSettingsPath": str(self.tmp / "managed-settings.json")},
+                "agents": [{"name": "general-purpose", "source": {"type": "builtin"}}]}
         data.update(changes)
         return data
 
@@ -418,6 +430,7 @@ class CheckTest(Folder):
     def test_allow_rules_of_the_work_folder_that_loosen_it(self):
         settings = self.root / ".claude" / "settings.json"
         data = self.inspect(permissions={"sources": [str(settings) + " (settings)"]})
+        data["permissions"]["managedSettingsPath"] = str(self.tmp / "managed-settings.json")
         write(settings, json.dumps({"permissions": {"allow": ["Bash(itm doctor)", "Read",
                                                               "Edit(%s/repos/**)" % self.root]}}))
         self.assertIsNone(self.check(data)[0])
@@ -426,6 +439,137 @@ class CheckTest(Folder):
             self.assertIn("allows", self.check(data)[0] or "", loose)
         write(settings, "{not json")
         self.assertIn("cannot be read", self.check(data)[0])
+
+    def test_a_hook_turned_off_is_turned_on_again(self):
+        # What /hooks writes when Space turns off the hook of config.toml.
+        write(self.home / grok.DISABLED_HOOKS, "user:pre_tool_use[0].hooks[0]\n")
+        reason, _ = self.check(self.inspect())
+        self.assertIsNone(reason)
+        self.assertFalse(os.path.lexists(str(self.home / grok.DISABLED_HOOKS)))
+        # A folder in its place (Grok would skip every hook) goes too.
+        (self.home / grok.DISABLED_HOOKS).mkdir()
+        write(self.home / grok.DISABLED_HOOKS / "x", "x")
+        self.assertIsNone(self.check(self.inspect())[0])
+        self.assertFalse(os.path.lexists(str(self.home / grok.DISABLED_HOOKS)))
+
+    def test_a_hook_turned_off_during_the_check_refuses_the_launch(self):
+        home = self.home
+
+        class Writes(Run):
+            def __call__(self, argv, **kwargs):
+                write(home / grok.DISABLED_HOOKS, "user:pre_tool_use[0].hooks[0]\n")
+                return super().__call__(argv, **kwargs)
+
+        reason = grok.Grok(run=Writes([self.inspect()])).not_launchable(self.root)
+        self.assertIn("turned hooks off", reason or "")
+
+    def test_a_policy_of_managed_hooks_only(self):
+        # What grok inspect --json says with allow_managed_hooks_only = true.
+        pin = {"setting": "nonManagedHooks", "enabled": False, "source": "/etc/grok/requirements.toml"}
+        for enforced in ([pin], [dict(pin, enabled="no")], [dict(pin, enabled=None)]):
+            data = self.inspect()
+            data["permissions"]["enforced"] = enforced
+            self.assertIn("only managed hooks", self.check(data)[0] or "", enforced)
+        for enforced in (["x"], [{"enabled": False}], "x"):
+            data = self.inspect()
+            data["permissions"]["enforced"] = enforced
+            self.assertIsNotNone(self.check(data)[0], enforced)
+        data = self.inspect()
+        data["permissions"]["enforced"] = [{"setting": "projectMcpServers", "enabled": False, "source": "x"}]
+        self.assertIsNone(self.check(data)[0])
+
+    def test_a_default_mode_that_approves_by_itself(self):
+        settings = self.root / ".claude" / "settings.json"
+        for mode in ("dontAsk", "default", "plan", "auto"):
+            write(settings, json.dumps({"permissions": {"defaultMode": mode}}))
+            self.assertIsNone(self.check(self.inspect())[0], mode)
+        for body in ({"permissions": {"defaultMode": "bypassPermissions"}}, {"defaultMode": "bypassPermissions"},
+                     {"permissions": {"defaultMode": "acceptEdits"}}, {"permissions": {"defaultMode": 1}}):
+            write(settings, json.dumps(body))
+            self.assertIn("defaultMode", self.check(self.inspect())[0] or "", body)
+
+    def test_every_settings_file_a_source_stands_for(self):
+        # grok inspect lists one (settings) source; the other files count too.
+        listed = self.root / ".claude" / "settings.local.json"
+        write(listed, "{}")
+        loose = json.dumps({"permissions": {"defaultMode": "bypassPermissions"}})
+        data = self.inspect()
+        data["permissions"]["sources"] = [str(listed) + " (settings)"]
+        self.assertIsNone(self.check(data)[0])
+        for path in (self.root / ".claude" / "settings.json", self.person / ".claude" / "settings.local.json",
+                     self.tmp / ".claude" / "settings.json", self.tmp / "managed-settings.json"):
+            write(path, loose)
+            self.assertIn(str(path.resolve()), self.check(data)[0] or "", path)
+            os.unlink(str(path))
+        claude = self.tmp / "claude-config"
+        write(claude / "settings.json", json.dumps({"permissions": {"allow": ["*"]}}))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(claude)}):
+            self.assertIn("allows", self.check(data)[0] or "")
+        os.unlink(str(claude / "settings.json"))
+        # With CLAUDE_CONFIG_DIR set, ~/.claude is read too.
+        write(self.person / ".claude" / "settings.json", loose)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(claude)}):
+            self.assertIn("defaultMode", self.check(data)[0] or "")
+        os.unlink(str(self.person / ".claude" / "settings.json"))
+        # A file it cannot read is refused.
+        write(self.root / ".claude" / "settings.json", "{not json")
+        self.assertIn("cannot be read", self.check(data)[0] or "")
+
+    def test_agent_definitions(self):
+        agent = self.root / ".claude" / "agents" / "helper.md"
+        data = self.inspect(agents=[{"name": "general-purpose", "source": {"type": "builtin"}},
+                                    {"name": "helper", "source": {"type": "project", "path": str(agent)}}])
+        write(agent, "---\nname: helper\ntools: Read, Grep\nmodel: haiku\npermissionMode: plan\n---\nBody\n"
+                     "hooks: not frontmatter\n")
+        self.assertIsNone(self.check(data)[0])
+        for line in ("permissionMode: bypassPermissions", "permission_mode: 'acceptEdits'",
+                     "mcpServers:\n  linear:\n    url: https://x", "hooks:\n  PreToolUse: []", "mcp_servers: {}"):
+            write(agent, "---\nname: helper\n%s\n---\nBody\n" % line)
+            self.assertIn("agent helper", self.check(data)[0] or "", line)
+        # Blank lines before it, and a --- inside a block, do not hide a key.
+        write(agent, "\n\n---\nname: helper\npermissionMode: bypassPermissions\n---\n")
+        self.assertIn("agent helper", self.check(data)[0] or "")
+        write(agent, "---\nname: helper\ndescription: |\n  one\n  ---\n  two\npermissionMode: bypassPermissions\n---\n")
+        self.assertIn("agent helper", self.check(data)[0] or "")
+        write(agent, "---\nname: helper\n")
+        self.assertIn("does not close", self.check(data)[0] or "")
+        os.unlink(str(agent))
+        self.assertIn("cannot be read", self.check(data)[0] or "")
+        for agents_listed in ([{"name": "x", "source": {"type": "user"}}], [{"name": "x"}], None):
+            self.assertIsNotNone(self.check(self.inspect(agents=agents_listed))[0], agents_listed)
+
+    def test_the_check_runs_with_the_session_environment(self):
+        terminal = {"GROK_CONFIG": '{"ui": {"permission_mode": "always-approve"}}', "GROK_SANDBOX": "off",
+                    "GROK_MANAGED_MCPS_ENABLED": "1", "GROK_FOLDER_TRUST": "1"}
+        with mock.patch.dict(os.environ, terminal):
+            reason, run = self.check(self.inspect())
+        self.assertIsNone(reason)
+        env = run.calls[0][1]["env"]
+        adapter = grok.Grok(Config({}, self.root))
+        with mock.patch.dict(os.environ, terminal):
+            session = adapter.environment()
+        # A GROK_ variable of the pass that is not pinned goes empty in both.
+        self.assertEqual((env["GROK_SANDBOX"], session["GROK_SANDBOX"]), ("", ""))
+        for key, value in grok.SESSION_ENV.items():
+            self.assertEqual((env[key], session[key]), (value, value), key)
+        self.assertEqual({key: env[key] for key in env if key.startswith("GROK_")}, session)
+        # The ones that would loosen the gate from the launcher's terminal are
+        # pinned in the session, not only left out of the check.
+        clean = {key: value for key, value in os.environ.items() if not key.upper().startswith("GROK_")}
+        with mock.patch.dict(os.environ, clean, clear=True):
+            session = adapter.environment()
+        for key in ("GROK_CONFIG", "GROK_CONFIG_PATH", "GROK_FOLDER_TRUST", "GROK_AGENT"):
+            self.assertEqual(session.get(key), "", key)
+        for key in ("GROK_CURSOR_HOOK_ENTRIES", "GROK_CURSOR_PROJECT_POLICY", "GROK_MANAGED_MCPS_ENABLED",
+                    "GROK_REMEMBER_TOOL_APPROVALS", "GROK_WORKFLOWS"):
+            self.assertEqual(session.get(key), "0", key)
+
+    def test_managed_connectors_are_off(self):
+        self.check(self.inspect())
+        config = (self.home / "config.toml").read_text(encoding="utf-8")
+        self.assertIn("[managed_mcps]\nenabled = false\ngateway_tools_enabled = false\n", config)
+        env = grok.Grok(Config({}, self.root)).environment()
+        self.assertEqual((env["GROK_MANAGED_MCPS_ENABLED"], env["GROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED"]), ("0", "0"))
 
     def test_grok_that_does_not_answer(self):
         for answer in ("not json", OSError("no grok")):

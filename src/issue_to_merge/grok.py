@@ -36,6 +36,16 @@ Before a launch or a resume, `grok inspect --json` in the work folder, with
 that home, has to show no MCP server, no plugin enabled (the home's
 config.toml disables every plugin Grok finds), the hook of itm, and no hook,
 configuration layer or permission rule of the project that loosens the gate.
+The hook stays on: the home's disabled-hooks (the hooks turned off in /hooks,
+which grok inspect does not show) is deleted before every launch, and a
+policy that keeps only managed hooks is refused. Every Claude settings file
+Grok can read (the user's, the managed one, and the .claude/ of the work
+folder and of each folder above it) has no allow rule that loosens the gate
+and no defaultMode that approves by itself (bypassPermissions); no agent
+definition declares MCP servers, hooks or a permission mode that loosens it;
+the account's managed MCP connectors and their gateway tools are off; and
+the variables of Grok that change its configuration, trust, hooks or
+permissions are pinned for the check and the session alike (SESSION_ENV).
 
 What it does not do (docs/autopilot.md): the catch-up figures, the classifier
 of itm merge, and the headless launcher (the interactive Grok needs a
@@ -45,6 +55,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -70,6 +81,37 @@ EDIT_RULES = ("edit", "write", "multiedit", "notebookedit", "editnotebook", "sea
               "hashline_edit", "delete", "delete_file", "edit_file", "write_file")
 # The kind grok inspect writes after the path of a source of permission rules.
 SOURCE_KIND = re.compile(r" \([A-Za-z _-]+\)$")
+# The hooks turned off in /hooks, kept in the home between launches: Grok
+# skips each one it names (and every hook outside managed policy if it cannot
+# read it), and grok inspect does not say so. Deleted before every launch.
+DISABLED_HOOKS = "disabled-hooks"
+# The Claude settings files Grok reads in each .claude/ folder.
+CLAUDE_SETTINGS = ("settings.json", "settings.local.json")
+MANAGED_SETTINGS = {"darwin": "/Library/Application Support/ClaudeCode/managed-settings.json",
+                    "win32": "C:\\Program Files\\ClaudeCode\\managed-settings.json"}
+# The modes a settings file or an agent may set: the command line's dontAsk
+# overrides them. Any other (bypassPermissions adds an allow rule for every
+# tool; acceptEdits approves edits) or a value that is not one of these is
+# refused.
+SAFE_MODES = ("default", "dontAsk", "plan", "auto")
+# What an agent definition may not declare: its own MCP servers or hooks.
+AGENT_KEYS = ("mcpservers", "hooks")
+# The variables of Grok that change its configuration, its trust, its hooks,
+# its permissions or its connectors: the session gets these values whatever
+# the launcher's terminal has, and the check runs with them and without any
+# other GROK_ variable of the pass. Empty is "not set" for Grok.
+SESSION_ENV = {
+    "GROK_CONFIG": "", "GROK_CONFIG_PATH": "",           # configuration overlays
+    "GROK_FOLDER_TRUST": "", "GROK_AGENT": "",
+    "GROK_WORKFLOWS": "0", "GROK_MEMORY": "0",           # their code could call any tool
+    "GROK_CLAUDE_MCPS_ENABLED": "0", "GROK_CURSOR_MCPS_ENABLED": "0", "GROK_CODEX_MCPS_ENABLED": "0",
+    "GROK_MANAGED_MCPS_ENABLED": "0", "GROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED": "0",
+    "GROK_MANAGED_MCP_ALLOW_EXTERNAL_AUTH": "0",
+    "GROK_CURSOR_HOOK_ENTRIES": "0", "GROK_CURSOR_PROJECT_POLICY": "0",
+    "GROK_REMEMBER_TOOL_APPROVALS": "0", "GROK_WORKTREE_INHERITS_MAIN_APPROVALS": "0",
+    "GROK_REMOTE_CONTROL_ALWAYS_APPROVE": "0", "GROK_AUTO_PERMISSION_MODE": "0",
+    "GROK_DEFAULT_SELECTED_PERMISSION": "allow_once", "GROK_WORKFLOWS_RUNTIME": "",
+}
 
 
 def person_home(environ=None):
@@ -110,6 +152,60 @@ def _real(path):
     """A path Grok reports, resolved like the work folder (a link, /var on
     macOS): anything else as it is."""
     return os.path.realpath(path) if isinstance(path, str) and path else path
+
+
+def claude_settings_files(root, listed=(), managed=None, environ=None):
+    """Every Claude settings file Grok can read for a session in the work
+    folder, whatever grok inspect lists (one "(settings)" source stands for
+    several files): those listed and their neighbours in the same .claude/,
+    the user's (CLAUDE_CONFIG_DIR, or ~/.claude), the managed one, and the
+    .claude/ of the work folder and of each folder above it. Only the ones
+    that exist."""
+    environ = os.environ if environ is None else environ
+    folders = []
+    for path in listed:
+        folders.append(Path(path).parent)
+    # Both: ~/.claude, and CLAUDE_CONFIG_DIR if it is set (whether Grok reads
+    # it or not).
+    folders.append(Path(os.path.expanduser("~")) / ".claude")
+    own = environ.get("CLAUDE_CONFIG_DIR")
+    if own:
+        folders.append(Path(os.path.expanduser(own)))
+    folder = Path(root).resolve()
+    while True:
+        folders.append(folder / ".claude")
+        if folder.parent == folder:
+            break
+        folder = folder.parent
+    found = [str(path) for path in listed]
+    for folder in folders:
+        found += [str(folder / name) for name in CLAUDE_SETTINGS]
+    # The managed one grok inspect names, and the platform's: both.
+    if isinstance(managed, str) and managed:
+        found.append(managed)
+    found.append(MANAGED_SETTINGS.get(sys.platform, "/etc/claude-code/managed-settings.json"))
+    return [path for path in dict.fromkeys(_real(path) for path in found) if os.path.lexists(path)]
+
+
+def frontmatter(text):
+    """The top-level keys of the YAML frontmatter of an agent definition, as
+    {key in lower case without - or _: its value as written}, or None if the
+    frontmatter does not close."""
+    lines = text.lstrip("\ufeff").splitlines()
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    if not lines or lines[0].strip() != "---":
+        return {}
+    keys = {}
+    for line in lines[1:]:
+        # Only an unindented --- closes it: an indented one is inside a block.
+        if line.rstrip() == "---":
+            return keys
+        found = re.match(r"^([^\s:#][^:]*):(.*)$", line)
+        if found:
+            name = re.sub(r"[-_\s]", "", found.group(1)).strip("\"'").lower()
+            keys[name] = found.group(2).strip().strip("\"'")
+    return None
 
 
 def edit_folders(root):
@@ -388,18 +484,29 @@ class Grok(agents.Adapter):
             "[cli]", "auto_update = false", "",
             "[compat.claude]", "mcps = false", "",
             "[compat.cursor]", "mcps = false", "",
+            "[managed_mcps]", "enabled = false", "gateway_tools_enabled = false", "allow_external_auth = false", "",
             "[plugins]", "disabled = [%s]" % ", ".join(codex.toml_string(name) for name in disabled), "",
             "[[hooks.PreToolUse]]", "hooks = [{ %s }]" % fields, ""])
 
     def environment(self):
-        """The home of the session and the person's login (a path), with no
-        background workflows (their code could call any tool), no memory and
-        no MCP servers of the Claude and Cursor compatibility."""
+        """The home of the session and the person's login (a path), and the
+        variables of SESSION_ENV pinned: no configuration overlay, no
+        background workflows (their code could call any tool), no memory, no
+        MCP servers of the compatibility nor of the account, no Cursor hook
+        entries or project policy, no remembered approvals. Any other GROK_
+        variable of the pass goes empty: the session sees what the check saw."""
         if self.root is None:
             raise ItmError("the Grok session has no work folder yet: prepare() first")
-        return {"GROK_HOME": str(self.home_folder(self.root).resolve()), "GROK_AUTH_PATH": str(auth_path()),
-                "GROK_WORKFLOWS": "0", "GROK_MEMORY": "0", "GROK_CLAUDE_MCPS_ENABLED": "0",
-                "GROK_CURSOR_MCPS_ENABLED": "0"}
+        env = {key: "" for key in os.environ if key.upper().startswith("GROK_")}
+        env.update(SESSION_ENV)
+        env.update(GROK_HOME=str(self.home_folder(self.root).resolve()), GROK_AUTH_PATH=str(auth_path()))
+        return env
+
+    def _env(self):
+        """The environment of a grok the pass runs: the pass's, with the
+        session's GROK_ variables (environment()) over it."""
+        # environment() covers every GROK_ variable of the pass.
+        return dict(os.environ, **self.environment())
 
     def _write(self, path, text):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -412,7 +519,7 @@ class Grok(agents.Adapter):
 
     def _inspect(self, root):
         """`grok inspect --json` in the work folder with the session's home."""
-        env = dict(os.environ, **self.environment())
+        env = self._env()
         try:
             done = self.run([self.executable, "inspect", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             stdin=subprocess.DEVNULL, timeout=120, cwd=str(root), env=env)
@@ -435,6 +542,9 @@ class Grok(agents.Adapter):
         self.root = root
         home = self.home_folder(root)
         try:
+            # A hook turned off in /hooks (or by a session through the shell)
+            # stays off for every later session: deleted before each one.
+            self._forget_disabled_hooks(home)
             self._write(home / "trusted_folders.toml", "[folders.%s]\ntrusted = true\ndecided_at = %d\n"
                         % (codex.toml_string(str(root)), int(time.time())))
             # The plugins turned off before stay off: sessions that run share
@@ -451,9 +561,20 @@ class Grok(agents.Adapter):
                 self._write(home / DISABLED, json.dumps(disabled) + "\n")
                 self._write(home / "config.toml", self.config_text(root, disabled))
                 data = self._inspect(root)
+            if os.path.lexists(str(home / DISABLED_HOOKS)):
+                return ("a Grok session turned hooks off in the session's home while it was checked (%s): nothing "
+                        "is launched while one runs" % (home / DISABLED_HOOKS))
         except (OSError, ItmError) as error:
             return "what a Grok session loads cannot be checked: %s" % error
         return self.loaded_problem(root, data)
+
+    @staticmethod
+    def _forget_disabled_hooks(home):
+        path = home / DISABLED_HOOKS
+        if os.path.isdir(str(path)) and not os.path.islink(str(path)):
+            shutil.rmtree(str(path))
+        elif os.path.lexists(str(path)):
+            os.unlink(str(path))
 
     @staticmethod
     def _disabled(home):
@@ -496,31 +617,88 @@ class Grok(agents.Adapter):
                         % (where or hook.get("target")))
         if ours != 1:
             return "grok inspect does not show the permission hook of itm, once, in the session's home"
+        permissions = data.get("permissions") or {}
+        if not isinstance(permissions, dict):
+            return "grok inspect does not say which permission rules and policies it loads"
+        enforced = permissions.get("enforced") or []
+        if not isinstance(enforced, list):
+            return "grok inspect does not say which policies it enforces"
+        for pin in enforced:
+            if not isinstance(pin, dict) or not isinstance(pin.get("setting"), str):
+                return "grok inspect lists a policy it does not name"
+            if pin["setting"] == "nonManagedHooks" and pin.get("enabled") is not True:
+                return ("a policy keeps only managed hooks (%s): Grok would skip the permission hook of itm; take "
+                        "allow_managed_hooks_only out of it" % pin.get("source"))
         layers = (data.get("configSources") or {}).get("layers") or []
         for layer in layers:
             where = _real(layer.get("path") if isinstance(layer, dict) else layer)
             if isinstance(where, str) and agents._inside(where, root) and not agents._inside(where, home):
                 return "Grok would read the configuration of the project (%s): take it out of the work folder" % where
-        for source in (data.get("permissions") or {}).get("sources") or ():
+        listed = []
+        for source in permissions.get("sources") or ():
             where = source.get("path") if isinstance(source, dict) else source
             if not isinstance(where, str):
                 return "grok inspect lists a source of permission rules it does not name"
             # Grok names each source with its kind after it: "<path> (settings)".
-            reason = self.rules_problem(_real(SOURCE_KIND.sub("", where)), root)
+            path = _real(SOURCE_KIND.sub("", where))
+            if not path.endswith(".json"):
+                return self.rules_problem(path, root)
+            listed.append(path)
+        for path in claude_settings_files(root, listed, permissions.get("managedSettingsPath")):
+            reason = self.rules_problem(path, root)
             if reason:
                 return reason
+        return self.agents_problem(data.get("agents"))
+
+    @staticmethod
+    def agents_problem(found):
+        """An agent definition Grok loads that declares MCP servers, hooks or
+        a permission mode that loosens the gate, or one it cannot read: why,
+        or None. A subagent's calls still go through the hook; this keeps the
+        rest of the gate (the dontAsk backstop) on them too."""
+        if not isinstance(found, list):
+            return "grok inspect does not list the agents a session loads"
+        for agent in found:
+            source = agent.get("source") if isinstance(agent, dict) else None
+            if not isinstance(source, dict):
+                return "grok inspect lists an agent without its source"
+            if source.get("type") == "builtin":
+                continue
+            name, path = agent.get("name"), source.get("path")
+            if not isinstance(path, str) or not path:
+                return "grok inspect lists the agent %s without its file: it cannot be checked" % name
+            try:
+                keys = frontmatter(Path(path).read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                return "the definition of the agent %s cannot be read (%s)" % (name, error)
+            if keys is None:
+                return "the definition of the agent %s (%s) has a frontmatter that does not close" % (name, path)
+            declared = [key for key in AGENT_KEYS if key in keys]
+            mode = keys.get("permissionmode")
+            if declared or (mode is not None and mode not in SAFE_MODES):
+                what = ", ".join(declared + (["permissionMode: %s" % mode] if mode is not None
+                                             and mode not in SAFE_MODES else []))
+                return ("the agent %s (%s) declares %s, which would loosen the gate of a Grok session: take it out "
+                        "of the definition" % (name, path, what))
         return None
 
     def rules_problem(self, path, root):
         """An allow rule of a Claude settings file Grok reads that loosens the
-        gate (loosens()), or a file it cannot read: why, or None."""
+        gate (loosens()), a defaultMode that is not one of SAFE_MODES, or a
+        file it cannot read: why, or None."""
         if not path.endswith(".json"):
             return "Grok would read permission rules from %s: take them out of the work folder" % path
         try:
             settings = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-            allows = (settings.get("permissions") or {}).get("allow") or []
+            permissions = settings.get("permissions") or {}
+            allows = permissions.get("allow") or []
+            modes = [permissions.get("defaultMode"), settings.get("defaultMode")]
         except (OSError, ValueError, AttributeError) as error:
             return "the permission rules of %s cannot be read (%s)" % (path, error)
+        loose_modes = [mode for mode in modes if mode is not None and mode not in SAFE_MODES]
+        if loose_modes:
+            return ("%s sets defaultMode %s, which would let a Grok session approve calls by itself (only %s)"
+                    % (path, ", ".join(map(str, loose_modes)), ", ".join(SAFE_MODES)))
         if not isinstance(allows, list):
             return "the allow rules of %s are not a list" % path
         loose = [rule for rule in allows if not isinstance(rule, str) or loosens(rule, root)]
@@ -596,7 +774,7 @@ class Grok(agents.Adapter):
         home = self._home()
         if home is None or not agents.UUID_RE.match(session_id or ""):
             return None
-        env = dict(os.environ, **self.environment())
+        env = self._env()
         try:
             done = self.run([self.executable, "usage", session_id], stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=120, env=env)
