@@ -1,5 +1,5 @@
 """What the autopilot needs from a coding agent, and the first adapter:
-Claude Code (the second, Codex, is in codex.py).
+Claude Code (Codex is in codex.py, Grok Build in grok.py).
 
 An adapter gives the autopilot five things:
 
@@ -321,6 +321,27 @@ class Adapter:
     def manual_settings_problems(self, root):
         """What is missing or changed in the settings: a list of texts."""
         raise NotImplementedError
+
+    def manual_notes(self):
+        """What a manual session of this agent gets from the work folder and
+        what it does not, beyond its permission settings: lines `itm init`
+        and `itm doctor` say."""
+        return []
+
+
+def weekly_cap(adapter):
+    """ITM_AUTOPILOT_WEEKLY_CAP as a fraction (80 -> 0.8), or None when it is
+    off. A value that is not a percentage stops the autopilot."""
+    text = adapter.setting("ITM_AUTOPILOT_WEEKLY_CAP").strip().rstrip("%")
+    if not text:
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        value = -1.0
+    if not 0 < value <= 100:
+        raise ItmError("ITM_AUTOPILOT_WEEKLY_CAP is not a percentage between 1 and 100: %s." % text)
+    return value / 100.0
 
 
 def require_gate(adapter):
@@ -1077,18 +1098,7 @@ class ClaudeCode(Adapter):
         return WATCH_IDLE
 
     def weekly_cap(self):
-        """ITM_AUTOPILOT_WEEKLY_CAP as a fraction (80 -> 0.8), or None when it
-        is off. A value that is not a percentage stops the autopilot."""
-        text = self.setting("ITM_AUTOPILOT_WEEKLY_CAP").strip().rstrip("%")
-        if not text:
-            return None
-        try:
-            value = float(text)
-        except ValueError:
-            value = -1.0
-        if not 0 < value <= 100:
-            raise ItmError("ITM_AUTOPILOT_WEEKLY_CAP is not a percentage between 1 and 100: %s." % text)
-        return value / 100.0
+        return weekly_cap(self)
 
     def budget(self, state_dir=None):
         """With ITM_AUTOPILOT_WEEKLY_CAP: a minimal call to the small model,
@@ -1122,9 +1132,9 @@ class ClaudeCode(Adapter):
 
 ADAPTERS = {"claude": ClaudeCode}
 
-# The Codex adapter lives in codex.py, on top of this module, and registers
-# itself in ADAPTERS.
-from . import codex  # noqa: E402,F401
+# The Codex and Grok Build adapters live in codex.py and grok.py, on top of
+# this module, and register themselves in ADAPTERS.
+from . import codex, grok  # noqa: E402,F401
 
 
 def adapter(name, cfg=None):
@@ -1138,24 +1148,23 @@ def adapter(name, cfg=None):
 
 def configure_permission(parser):
     parser.add_argument("--root", required=True, help="the work folder of the session")
-    parser.add_argument("--agent", choices=("claude", "codex"), default="claude",
+    parser.add_argument("--agent", choices=("claude", "codex", "grok"), default="claude",
                         help="the agent whose request it reads and answers (default: claude)")
 
 
-def _execute_codex(args, stdin, stdout):
-    """The hook of a Codex session (codex.py): it is only on the command line
-    of an autopilot session, so it always decides, and if anything fails it
-    denies."""
-    from . import codex
+def _execute_hook(module, args, stdin, stdout):
+    """The hook of a Codex session (codex.py) or a Grok Build one (grok.py):
+    it is only in an autopilot session (its command line, its home), so it
+    always decides, and if anything fails it denies."""
     try:
         try:
             session = current_session()
         except ItmError:
             session = None
-        answer = codex.decide(json.loads(stdin.read() or "{}"), args.root, session)
+        answer = module.decide(json.loads(stdin.read() or "{}"), args.root, session)
     except Exception as error:  # noqa: BLE001 - the hook never breaks the session
-        # Exit code 2 blocks the call for either event, with the reason on
-        # the standard error: no answer of the wrong event's shape.
+        # Exit code 2 blocks the call (for either event of Codex), with the
+        # reason on the standard error: no answer of the wrong event's shape.
         sys.stderr.write("The permission hook of the autopilot could not decide (%s): denied.\n" % error)
         return 2
     stdout.write(json.dumps(answer) + "\n")
@@ -1168,11 +1177,13 @@ def execute_permission(args, stdin=None, stdout=None):
     an autopilot session it decides nothing ({}). Inside one, if anything
     fails (a request it cannot read, a marker that is not <repo>@<n>), it
     denies: an approval it cannot give is never left to another mode of the
-    agent. Codex (--agent codex, PreToolUse): see codex.decide."""
+    agent. Codex (--agent codex) and Grok Build (--agent grok), PreToolUse:
+    see codex.decide and grok.decide."""
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
-    if getattr(args, "agent", "claude") == "codex":
-        return _execute_codex(args, stdin, stdout)
+    agent = getattr(args, "agent", "claude")
+    if agent in ("codex", "grok"):
+        return _execute_hook(codex if agent == "codex" else grok, args, stdin, stdout)
     if not os.environ.get(SESSION_VARIABLE):
         answer = {}
     else:

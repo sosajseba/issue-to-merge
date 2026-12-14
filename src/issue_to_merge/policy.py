@@ -50,7 +50,7 @@ LEAK_FIXED = [
 # a repo of the work folder; one the repo already versioned can be edited.
 AGENT_PATH_REGEX = (
     r"(^|/)(agents|claude|gemini|skill)\.md$"
-    r"|(^|/)\.(claude|codex|agents|cursor|aider|gemini|windsurf|continue)(/|$)"
+    r"|(^|/)\.(claude|codex|grok|agents|cursor|aider|gemini|windsurf|continue)(/|$)"
     r"|(^|/)\.github/(copilot-instructions\.md|instructions|prompts|chatmodes|agents)(/|$)"
     r"|(^|/)\.(cursorrules|windsurfrules)$"
 )

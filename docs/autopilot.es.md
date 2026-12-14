@@ -264,8 +264,8 @@ título es un nombre tuyo para la línea que imprime. Cada 15 segundos
 (`--interval`) le pregunta a cada ventana si sigue (la plantilla alive), lee
 su pantalla (la plantilla read, obligatoria: sin ella el comando frena y lo
 dice) y la clasifica con los patrones de pantalla del agente de la carpeta de
-trabajo (`ITM_AGENT`, o `--agent`: Claude Code, en `agents.py`, o Codex, en
-`codex.py`; otro agente suma los suyos):
+trabajo (`ITM_AGENT`, o `--agent`: Claude Code, en `agents.py`, Codex, en
+`codex.py`, o Grok Build, en `grok.py`; otro agente suma los suyos):
 
 | Estado | Cuándo |
 | --- | --- |
@@ -543,7 +543,9 @@ agente en la carpeta de trabajo), `write_manual_settings(root)` (lo crea, o
 agrega solo lo que falta y conserva las entradas de la persona) y
 `manual_settings_problems(root)` (lo que marca `itm doctor`). Un adaptador cuyo
 `manual_settings_path` devuelve `None` no los tiene: `itm init` e `itm doctor`
-informan sus sesiones manuales como desprotegidas.
+informan sus sesiones manuales como desprotegidas. `manual_notes()` da renglones
+que `itm init` e `itm doctor` muestran sobre lo que una sesión manual del
+agente recibe de esos permisos y lo que no.
 
 **Falla cerrado:** un adaptador cuyo control no puede negar cada cosa de
 `REQUIRED_DENIALS` no se lanza (`require_gate`). Una sesión termina corriendo
@@ -601,3 +603,49 @@ Lo que no hace:
   como una edición, igual que con Claude Code: la regla cubre la herramienta
   de parches. Un parche escrito por el shell (`apply_patch <<'EOF'`) se lee
   como tal solo cuando Codex lo intercepta y se lo pasa al hook como parche.
+
+### Grok Build
+
+El tercer adaptador es Grok Build (`ITM_AUTOPILOT_AGENT=grok`, e
+`ITM_AGENT=grok` para `itm sessions watch`), en `src/issue_to_merge/grok.py`,
+probado con grok 2.0.21. Sus valores: `ITM_AUTOPILOT_GROK_COMMAND` (el
+ejecutable, `grok`) e `ITM_AUTOPILOT_GROK_SMALL`, `_MEDIUM` y `_LARGE`
+(`grok-4.6`, `grok-4.7` y `claude-opus-5-5` por defecto; ganan sobre una fila
+`level` de `catalog/models.tsv`). Grok Build sirve modelos de varios
+proveedores (`grok models` los lista): un nivel puede nombrar cualquiera,
+siempre que el plan lo incluya (si no, Grok le pregunta a la persona, y el
+vigilante informa esa sesión como esperando a la persona). El esfuerzo va como
+`--reasoning-effort`, con los mismos nombres.
+
+| Qué | Cómo |
+| --- | --- |
+| La sesión | El Grok interactivo, `grok --session-id <uuid> [PROMPT]`, con `-m <modelo>`, `--permission-mode dontAsk`, `--trust` y `--no-memory`; reglas allow para leer, buscar, el shell, los subagentes, la web y editar solo en `repos/` de la carpeta de trabajo y en la carpeta temporal (solo `repos/` cuando la carpeta temporal contiene a la de trabajo) |
+| Su propio home | Cada sesión corre con `GROK_HOME` en `.itm/autopilot/grok-home` de la carpeta de trabajo (fuera de git: la carpeta queda limpia), con el login de la persona pasado por su ruta (`GROK_AUTH_PATH`; itm nunca lee el archivo). itm escribe ese home antes de cada lanzamiento: la carpeta de trabajo como confiable, las actualizaciones automáticas apagadas, los servidores MCP de Claude y de Cursor apagados (`[compat.*] mcps = false`), los workflows y la memoria apagados, y el hook de permisos. Los hooks de Claude del usuario, que Grok lee, siguen corriendo, igual que en una sesión de Claude Code |
+| La puerta de permisos | Las reglas del propio Grok en la línea de comandos niegan `gh`, `curl` y `wget` (también por ruta o dentro de `bash -c`) por sí solas, y además el `terraform plan` y `apply` simples, toda herramienta `mcp__` y leer el `auth.json` de la persona. El hook `PreToolUse` de su home, sin matcher, corre `itm autopilot permission --agent grok` (el programa y sus argumentos, sin shell, con el `-I` de Python para que un módulo dejado en la carpeta de trabajo no reemplace al paquete) antes de cada llamada a una herramienta y niega con las mismas reglas que el hook de Claude Code: un comando de shell como comando de Bash, cada herramienta de archivos (`write`, `search_replace`, `Write`, `StrReplace`, `Delete`...) como edición, también con la ruta que resolvió Grok, cualquier otra herramienta que nombre rutas (salvo las que solo leen) como edición de cada una, una herramienta `mcp__` o `servidor__herramienta` o un despachador de MCP como conector, y se niegan la herramienta de código (`Execute`) y un pedido que no puede leer entero (truncado, sin herramienta). Tiene `failClosed = true`: si el hook no arranca o falla, Grok rechaza la llamada (probado en una sesión real: todas las llamadas rechazadas). Las ediciones fuera de `repos/` las sostiene el hook: en una terminal, `dontAsk` pregunta antes de esa edición en lugar de rechazarla |
+| Lo que carga su home | Antes de cada lanzamiento o reanudación, `grok inspect --json` desde la carpeta de trabajo, con ese home: la carpeta confiable, nuestro hook cargado desde el home una sola vez y ningún otro hook de ahí, ningún servidor MCP, ningún hook del proyecto (un hook de `.grok/` o `.claude/` de la carpeta de trabajo), ninguna capa de configuración de la carpeta de trabajo y ninguna regla de permisos (de un `.claude/settings.json` que Grok lee) que permita toda herramienta, una herramienta MCP o editar fuera de `repos/` y de la carpeta temporal. Un plugin que encuentra prendido (de la persona, o uno de Claude que lee) se apaga en ese home, sigue apagado en los lanzamientos siguientes, y el chequeo vuelve a correr; si algo sigue ahí, no se lanza ni se reanuda nada, y la ronda dice por qué |
+| El id de la sesión | Grok lo toma de entrada: `--session-id <uuid>` para una sesión nueva y `--resume <uuid>` para retomarla, el mismo id, con las mismas opciones |
+| El costo | `grok usage <id>` con ese home: los tokens de cada modelo que usó la sesión (entrada sin la parte en caché, en caché, creación de caché, salida) y el precio en dólares solo cuando Grok lo informa (`costUsdTicks`; con una suscripción no lo informa) |
+| La actividad | La transcripción de la sesión en ese home (`agent-host/projects/*/agent-transcripts/<id>/<id>.jsonl`): el turno terminó cuando el último mensaje es del agente y solo con texto; la última actividad es cuando se escribió por última vez |
+| El tope semanal | `grok usage --json` da la parte de la semana usada (`usedPercent`) y cuándo se reinicia; con `ITM_AUTOPILOT_WEEKLY_CAP`, no se lanza nada desde esa parte en adelante, ni si no se puede leer |
+| La pantalla | `itm sessions watch` e `itm autopilot status` conocen la pantalla de Grok: la tarjeta de aprobación (`3 (●) Yes, proceed`, `2/4:select`), otra tarjeta que le pregunta a la persona (un modelo que el plan no incluye), la fila de estado con su spinner y `[stop]`, la línea para la persona (contestada por un mensaje nuevo de la sesión o un prompt de la persona) y la fila de lo que corre de fondo (`◎ 1 command · 2 monitors still running`) |
+
+Lo que no hace:
+
+- **Las cifras de ponerse al día** de `itm autopilot summary`: solo Claude
+  Code.
+- **El clasificador de `itm merge`:** no corre con Grok; un agente que no
+  puede clasificar le da todo pull request a la persona.
+- **Los servidores MCP de un plugin:** los plugins se apagan en el home de la
+  sesión, y una carpeta de trabajo cuyo Grok igual carga uno, o cualquier
+  servidor MCP, no se lanza.
+- **El lanzador `headless`:** el Grok interactivo necesita una terminal; usá
+  `tmux` o `command`.
+- **Una sesión manual:** `itm init` escribe el mismo `.claude/settings.json`
+  que para Claude Code, que Grok lee (sus reglas deny, ask y allow), con
+  `AGENTS.md`, `CLAUDE.md` y los agentes ayudantes y las skills de `.claude/`.
+  No tiene el modo auto de Claude Code: lo que ninguna regla decide va al modo
+  propio de Grok (auto-review por defecto), y en always-approve una regla ask
+  pregunta solo por un comando de shell. `itm init` e `itm doctor` lo dicen.
+- Un comando que escribe por el shell (una redirección, `sed -i`) no se lee
+  como una edición, igual que con Claude Code: la regla cubre las
+  herramientas de archivos.

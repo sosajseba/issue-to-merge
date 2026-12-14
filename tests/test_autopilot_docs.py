@@ -55,7 +55,7 @@ class AutopilotDocsTest(unittest.TestCase):
         code = source()
         # The model of each level of an agent is built from its name.
         known = set(VARIABLE.findall(code)) | {"ITM_AUTOPILOT_%s_%s" % (agent, level)
-                                                for agent in ("CLAUDE", "CODEX")
+                                                for agent in ("CLAUDE", "CODEX", "GROK")
                                                 for level in ("SMALL", "MEDIUM", "LARGE")}
         for rel in DOCS:
             for name in VARIABLE.findall(read(rel)):

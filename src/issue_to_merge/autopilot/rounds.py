@@ -824,7 +824,8 @@ class Pass:
                     self.launcher = self.launcher or launchers.choose(self.root)
                 except ItmError as error:
                     reason = str(error)
-            # The agent's own refusal (Codex: a .codex/ layer, the headless launcher).
+            # The agent's own refusal (Codex: a .codex/ layer; Grok: what its home
+            # would load; both: the headless launcher).
             self._ready[adapter.name] = reason or adapter.not_launchable(self.root, self.launcher) or ""
         return self._ready[adapter.name] or None
 

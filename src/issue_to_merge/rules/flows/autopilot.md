@@ -47,9 +47,12 @@ The names are the defaults; a repo can rename them in `catalog/autopilot.tsv`.
   `terraform plan` and `apply`, and editing the work folder outside `repos/`
   (its rules, configuration and state: what judges you, you do not touch),
   plus the commands the work folder lists in `catalog/autopilot-deny.tsv`,
-  with their reason. The same rules hold for a Claude Code and a Codex
-  session; in Codex the hook also runs before every tool call (a command, a
-  patch) and Codex never asks: what it does not deny runs.
+  with their reason. The same rules hold for a Claude Code, a Codex and a
+  Grok Build session; in Codex the hook also runs before every tool call (a
+  command, a patch) and Codex never asks: what it does not deny runs. In Grok
+  Build its own rules also deny `gh`, `curl` and `wget`, and the hook runs
+  before every tool call and fails closed: if it cannot start, the call is
+  refused.
 - **Only your own worktree.** The session marker (`ITM_AUTOPILOT_SESSION`)
   makes `itm branch`, `itm commit`, `itm sync-main`, `itm push` and `itm merge`
   refuse any repo other than the session's. It also signs your work:

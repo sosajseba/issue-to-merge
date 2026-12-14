@@ -39,6 +39,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/cleanup.py` | Cleanup of merged work branches, local and remote, and of their worktrees |
 | `src/issue_to_merge/agents.py` | What the autopilot needs from a coding agent (the adapter: command, permission gate, model per request, cost, budget), the Claude Code adapter and its permission hook (`itm autopilot permission`), and the permission settings of a manual session that `itm init` writes and `itm doctor` checks |
 | `src/issue_to_merge/codex.py` | The Codex CLI adapter: its command with the hook on the command line, the Codex id of a session from its rollouts, cost in tokens, activity and screen patterns |
+| `src/issue_to_merge/grok.py` | The Grok Build adapter: its command with Grok's own deny rules, the private home with the fail-closed hook and its check (`grok inspect`), cost and weekly cap from `grok usage`, activity and screen patterns |
 | `src/issue_to_merge/classify.py` | The classifier of `itm merge`: who merges a pull request by what it changes. Its instructions are `classify.md`, its fixed cases `classify_cases.py`; a change to any of them, to `commands/merge.py`, `commands/classify.py` or `merges.py` is always the person's |
 | `src/issue_to_merge/finish.py` | How an autopilot session ends (`itm autopilot finish`) and the check of that end on GitHub |
 | `src/issue_to_merge/repocatalog.py` | The catalog rows a repo carries for itself (`.itm/catalog/` of the repo): reading them, and which work folder rows repeat them |

@@ -351,9 +351,10 @@ def _write_settings(root, cfg):
                 % (name, helpers.AGENT_VARIABLE)]
     path, state, added = adapter.write_manual_settings(root)
     rel = os.path.relpath(str(path), root).replace(os.sep, "/")
+    notes = ["  note     %s: %s" % (name, note) for note in adapter.manual_notes()]
     if state == "updated":
-        return ["  updated  %s (%s, %d entries added)" % (rel, name, len(added))]
-    return ["  %-8s %s (%s)" % (state, rel, name)]
+        return ["  updated  %s (%s, %d entries added)" % (rel, name, len(added))] + notes
+    return ["  %-8s %s (%s)" % (state, rel, name)] + notes
 
 
 def _config(root):
