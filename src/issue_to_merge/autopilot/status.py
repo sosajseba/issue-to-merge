@@ -35,8 +35,10 @@ separated by TAB:
   mode        pr (the default) or merge
   sessions    sessions at the same time for that repo (default 1)
   options     depends-on=<heading>|..., zone=<heading>|... (other headings
-              for `## Depends on` and `## Zone`), label-<role>=<name>
-              (roles: manual, on-hold, in-progress, needs-person, revert)
+              for `## Depends on` and `## Zone`), nothing=<word>|... (other
+              words read as Nothing in those sections, such as
+              nothing=Nada), label-<role>=<name> (roles: manual, on-hold,
+              in-progress, needs-person, revert)
 
 And in itm.env: ITM_AUTOPILOT_SESSIONS (in total, 2), ITM_AUTOPILOT_HOURS
 (2), ITM_AUTOPILOT_WARN (minutes before the hours cap at which a session is

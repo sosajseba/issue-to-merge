@@ -158,6 +158,11 @@ session stops with a question.
 - `## Depends on` lists the numbers of the issues that have to be closed
   first (`#950, #951`): the autopilot does not take the issue until they are.
   In prose alone ("step 1") it cannot be read, and the issue waits.
+- If the issues are written in another language, the row of the repo in
+  `catalog/autopilot.tsv` takes the headings in that language
+  (`depends-on=`, `zone=`, `criteria=`) and its word for Nothing
+  (`nothing=Nada`): without it, a section that says `Nada` keeps the issue
+  waiting.
 - `## Zone` is optional: the folders or files the issue will touch, if
   already known. The autopilot does not launch two issues whose zones
   overlap (the same path, or one inside the other), so they do not collide on
