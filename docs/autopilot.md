@@ -547,6 +547,10 @@ unprotected. `manual_notes()` gives lines that `itm init` and `itm doctor`
 print about what a manual session of the agent gets from those settings and
 what not.
 
+An adapter without a settings file can open its manual sessions through an
+itm command instead (`manual_launcher`, Codex: `itm codex`): `itm init` and
+`itm doctor` name that command instead of reporting them unprotected.
+
 **It fails closed:** an adapter whose gate cannot deny each control of
 `REQUIRED_DENIALS` is not launched (`require_gate`). A session ends by running
 `itm autopilot finish <n> --merged <pr>` or `--needs-person "<reason>"`, for any
@@ -583,6 +587,24 @@ over a `level` row of `catalog/models.tsv`). The effort goes as Codex's
 | The activity | The turn ended when the last turn event of its rollout is `task_complete`; the last activity is when a rollout of the session was last written |
 | The screen | `itm sessions watch` and `itm autopilot status` know Codex's screen: the approval dialog, `Working (12s • esc to interrupt)`, the line for the person after the bullet `•` (answered by a new message of the session or by a message of the person, not by the composer's placeholder) and background terminals |
 
+A manual session: `itm codex` (instead of `codex`), in the work folder or in
+any folder inside it (a clone of `repos/`, a worktree), opens the interactive
+Codex with the same protection as an autopilot session, and nothing written
+in `~/.codex/config.toml`:
+
+| What | How |
+| --- | --- |
+| The rules of the work folder | `project_root_markers=["itm.env"]`: the project is the work folder, so Codex reads its `AGENTS.md`, and the one of each folder down to the current one, also from `repos/<repo>` (with its default marker, `.git`, it would stop at the repo's root) |
+| The permission hook | `itm autopilot permission --agent codex --manual` on every tool call, failing closed (exit code 2 when it cannot run). It denies what the autopilot's hook denies (`gh`, `curl` and `wget`, `terraform plan` and `apply`, the connectors, `catalog/autopilot-deny.tsv`), with the rule `work-folder` of a manual session (the patch tool edits only `repos/`, `journal/`, `.itm/wt/` and the temporary folder), plus the deny list of a manual Claude Code session: its command entries (the environment, the URL of a remote, skipping the git hooks...) on each part of a compound command, and its file entries (`.env`, `*.pem`, `~/.ssh/`...) on an edit and on a shell command that names such a file, except an `itm` command (`itm show-config .env` masks it) |
+| No approvals | `--ask-for-approval never` and `--sandbox danger-full-access`: what the hook does not deny runs, like a Claude Code session in auto mode; Codex's hooks cannot ask the person (a `PreToolUse` hook only denies), so what a manual Claude Code session asks (`git push`, `itm comment`...) runs |
+| Hook trust | `--dangerously-bypass-hook-trust` for this run, with the hook written on its command line; it refuses to open when a folder from the work folder down to the current one has a `.codex/` of its own, which Codex would read as a project layer and whose hooks it would run. The work folder is a trusted project for this run only |
+| No connectors | `mcp_servers={}` and the features of apps, plugins, the browser and computer use off, as in an autopilot session |
+
+`--model`, `--effort`, `--resume <id or name>` and a first prompt pass to
+Codex; `--dry-run` prints the command line. `itm init` and `itm doctor` say
+that a manual session opens with `itm codex`; a bare `codex` gets none of
+this.
+
 What it does not do:
 
 - **The weekly cap:** Codex has no call that reads the week's usage before
@@ -592,9 +614,7 @@ What it does not do:
   minutes after the first `itm merge`): Claude Code only.
 - **The classifier of `itm merge`:** it does not run with Codex; an agent
   that cannot classify gives every pull request to the person.
-- **A manual session:** itm writes no permission settings for Codex, and
-  `itm init` and `itm doctor` say its manual sessions are unprotected; the
-  helper agents and skills are not installed either.
+- **The helper agents and skills** are not installed for a manual session.
 - **The `headless` launcher:** the interactive Codex needs a terminal; use
   `tmux` or `command`. With `headless`, and with a `.codex/` in a project
   layer, the pass takes no issue and resumes no session, and says why (a

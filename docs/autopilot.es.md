@@ -547,6 +547,10 @@ informan sus sesiones manuales como desprotegidas. `manual_notes()` da renglones
 que `itm init` e `itm doctor` muestran sobre lo que una sesión manual del
 agente recibe de esos permisos y lo que no.
 
+Un adaptador sin archivo de permisos puede abrir sus sesiones manuales con un
+comando de itm (`manual_launcher`, Codex: `itm codex`): `itm init` e
+`itm doctor` nombran ese comando en vez de informarlas desprotegidas.
+
 **Falla cerrado:** un adaptador cuyo control no puede negar cada cosa de
 `REQUIRED_DENIALS` no se lanza (`require_gate`). Una sesión termina corriendo
 `itm autopilot finish <n> --merged <pr>` o `--needs-person "<motivo>"`, con
@@ -583,6 +587,24 @@ fila `level` de `catalog/models.tsv`). El esfuerzo va como
 | La actividad | El turno terminó cuando el último evento de turno de su rollout es `task_complete`; la última actividad es cuando se escribió por última vez un rollout de la sesión |
 | La pantalla | `itm sessions watch` e `itm autopilot status` conocen la pantalla de Codex: el diálogo de aprobación, `Working (12s • esc to interrupt)`, la línea para la persona después de la viñeta `•` (contestada por un mensaje nuevo de la sesión o por uno de la persona, no por el texto de ejemplo del compositor) y las terminales en segundo plano |
 
+Una sesión manual: `itm codex` (en vez de `codex`), en la carpeta de trabajo o
+en cualquier carpeta adentro (un clon de `repos/`, un worktree), abre el Codex
+interactivo con la misma protección que una sesión del autopiloto, sin
+escribir nada en `~/.codex/config.toml`:
+
+| Qué | Cómo |
+| --- | --- |
+| Las reglas de la carpeta de trabajo | `project_root_markers=["itm.env"]`: el proyecto es la carpeta de trabajo, así que Codex lee su `AGENTS.md`, y el de cada carpeta hasta la actual, también desde `repos/<repo>` (con su marcador por defecto, `.git`, pararía en la raíz del repo) |
+| El hook de permisos | `itm autopilot permission --agent codex --manual` en cada llamada a una herramienta, cerrado ante una falla (código de salida 2 si no puede correr). Niega lo que niega el hook del autopiloto (`gh`, `curl` y `wget`, `terraform plan` y `apply`, los conectores, `catalog/autopilot-deny.tsv`), con la regla `work-folder` de una sesión manual (la herramienta de parches edita solo `repos/`, `journal/`, `.itm/wt/` y la carpeta temporal), más la lista deny de una sesión manual de Claude Code: sus entradas de comandos (el entorno, la URL de un remoto, saltear los hooks de git...) en cada parte de un comando compuesto, y sus entradas de archivos (`.env`, `*.pem`, `~/.ssh/`...) en una edición y en un comando de la shell que nombra uno de esos archivos, salvo un comando de `itm` (`itm show-config .env` lo enmascara) |
+| Sin aprobaciones | `--ask-for-approval never` y `--sandbox danger-full-access`: lo que el hook no niega corre, como una sesión de Claude Code en modo auto; los hooks de Codex no pueden preguntarle a la persona (un hook `PreToolUse` solo niega), así que lo que una sesión manual de Claude Code pregunta (`git push`, `itm comment`...) corre |
+| La confianza del hook | `--dangerously-bypass-hook-trust` para esta corrida, con el hook escrito en su línea de comandos; no abre si una carpeta desde la de trabajo hasta la actual tiene un `.codex/` propio, que Codex leería como capa de proyecto y cuyos hooks correría. La carpeta de trabajo es un proyecto de confianza solo para esta corrida |
+| Sin conectores | `mcp_servers={}` y apagadas las funciones de apps, plugins, el navegador y el uso de la computadora, como en una sesión del autopiloto |
+
+`--model`, `--effort`, `--resume <id o nombre>` y un primer prompt pasan a
+Codex; `--dry-run` imprime la línea de comandos. `itm init` e `itm doctor`
+dicen que una sesión manual se abre con `itm codex`; un `codex` a secas no
+recibe nada de esto.
+
 Lo que no hace:
 
 - **El tope semanal:** Codex no tiene una llamada que lea el uso de la semana
@@ -592,9 +614,8 @@ Lo que no hace:
   los minutos después del primer `itm merge`): solo Claude Code.
 - **El clasificador de `itm merge`:** no corre con Codex; un agente que no
   puede clasificar le da todo pull request a la persona.
-- **Una sesión manual:** itm no escribe permisos para Codex, e `itm init` e
-  `itm doctor` dicen que sus sesiones manuales quedan sin protección; tampoco
-  se instalan los agentes ayudantes ni las skills.
+- **Los agentes ayudantes y las skills** no se instalan para una sesión
+  manual.
 - **El lanzador `headless`:** el Codex interactivo necesita una terminal; usá
   `tmux` o `command`. Con `headless`, y con un `.codex/` en una capa de
   proyecto, la ronda no toma ningún issue ni reanuda ninguna sesión, y dice

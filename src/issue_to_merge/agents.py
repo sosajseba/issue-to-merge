@@ -308,6 +308,10 @@ class Adapter:
     # manual_settings_path: its manual sessions are unprotected, and both
     # commands say so instead of skipping it.
 
+    # The itm command that opens a manual session of the agent with its
+    # protection (Codex: `itm codex`), for an agent without a settings file.
+    manual_launcher = None
+
     def manual_settings_path(self, root):
         """The settings file of a manual session in the work folder, or None
         if the agent has no such settings."""
@@ -1150,6 +1154,8 @@ def configure_permission(parser):
     parser.add_argument("--root", required=True, help="the work folder of the session")
     parser.add_argument("--agent", choices=("claude", "codex", "grok"), default="claude",
                         help="the agent whose request it reads and answers (default: claude)")
+    parser.add_argument("--manual", action="store_true",
+                        help="the hook of a manual Codex session (itm codex): the rules of a manual session")
 
 
 def _execute_hook(module, args, stdin, stdout):
@@ -1161,7 +1167,11 @@ def _execute_hook(module, args, stdin, stdout):
             session = current_session()
         except ItmError:
             session = None
-        answer = module.decide(json.loads(stdin.read() or "{}"), args.root, session)
+        request = json.loads(stdin.read() or "{}")
+        if getattr(args, "manual", False) and module is codex:
+            answer = module.decide(request, args.root, session, manual=True)
+        else:
+            answer = module.decide(request, args.root, session)
     except Exception as error:  # noqa: BLE001 - the hook never breaks the session
         # Exit code 2 blocks the call (for either event of Codex), with the
         # reason on the standard error: no answer of the wrong event's shape.

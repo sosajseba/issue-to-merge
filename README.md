@@ -81,9 +81,9 @@ time.
 It works with any agent that reads `AGENTS.md`: Claude Code, Codex, Grok
 Build, Cursor, Copilot and others. The autopilot and `itm sessions watch`
 launch and follow Claude Code, Codex and Grok Build sessions; what Codex does
-not get yet (a price, the weekly cap, the classifier of `itm merge`,
-manual-session settings) is in
+not get yet (a price, the weekly cap, the classifier of `itm merge`) is in
 [docs/autopilot.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.md#codex),
+with its manual sessions opened by `itm codex`,
 and what Grok Build does not (the classifier of `itm merge`, the MCP servers
 of plugins, Claude Code's auto mode in a manual session) in
 [docs/autopilot.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.md#grok-build). Python 3.8+ with the standard library only: nothing to

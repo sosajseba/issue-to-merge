@@ -82,9 +82,9 @@ agente y toda persona, cada vez.
 Anda con cualquier agente que lea `AGENTS.md`: Claude Code, Codex, Grok
 Build, Cursor, Copilot y otros. El autopiloto e `itm sessions watch` lanzan y
 siguen sesiones de Claude Code, de Codex y de Grok Build; lo que Codex todavía
-no tiene (un precio, el tope semanal, el clasificador de `itm merge`, los
-permisos de una sesión manual) está en
+no tiene (un precio, el tope semanal, el clasificador de `itm merge`) está en
 [docs/autopilot.es.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.es.md#codex),
+con sus sesiones manuales abiertas con `itm codex`,
 y lo que no tiene Grok Build (el clasificador de `itm merge`, los servidores
 MCP de los plugins, el modo auto de Claude Code en una sesión manual) en
 [docs/autopilot.es.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.es.md#grok-build). Python 3.8+ solo con la biblioteca estándar: no hay nada que
