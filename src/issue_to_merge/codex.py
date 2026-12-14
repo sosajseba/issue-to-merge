@@ -33,13 +33,20 @@ through that rollout and those of its subagents (same session_id).
 What it does not do (docs/autopilot.md): a price in USD (only tokens), the
 weekly cap (ITM_AUTOPILOT_WEEKLY_CAP set stops the launches), the catch-up
 figures, the classifier of itm merge (an agent that cannot classify gives
-every pull request to the person), permission settings for a manual session,
-and the helper agents and skills.
+every pull request to the person), and the helper agents and skills.
+
+A manual session (`itm codex`, below) is the interactive Codex the person
+opens in the work folder with the same command line, except that the project
+root is the work folder (project_root_markers = itm.env: it reads the
+AGENTS.md of the work folder from any folder inside it) and the hook runs
+with --manual: the rules of a manual session (manual_reason).
 """
 import json
 import os
 import re
+import shlex
 import sys
+import tempfile
 from pathlib import Path
 
 from . import agents
@@ -159,27 +166,34 @@ def toml_string(text):
 ROOT_MARKER = ".git"
 
 
-def project_folders(root):
+# The root marker of a manual session: the work folder is the project, so
+# Codex reads its AGENTS.md from a session opened in any folder inside it (a
+# clone of repos/ is a git repository of its own, and with .git as the marker
+# Codex would stop at it).
+MANUAL_ROOT_MARKER = "itm.env"
+
+
+def project_folders(root, marker=ROOT_MARKER):
     """The folders whose .codex/ Codex reads as project layers for a session
-    started in root: from the project root (the first folder up with .git)
-    down to root. Without a .git anywhere up, every folder up to the root of
-    the disk: it never guesses fewer."""
+    started in root: from the project root (the first folder up with the
+    marker) down to root. Without the marker anywhere up, every folder up to
+    the root of the disk: it never guesses fewer."""
     root = Path(root).resolve()
     chain = [root] + list(root.parents)
     for index, folder in enumerate(chain):
-        if os.path.lexists(str(folder / ROOT_MARKER)):
+        if os.path.lexists(str(folder / marker)):
             return list(reversed(chain[:index + 1]))
     return list(reversed(chain))
 
 
-def project_layers(root):
+def project_layers(root, marker=ROOT_MARKER):
     """The .codex/ folders of the project layers of a session started in
     root, except the person's own Codex home. Any of them refuses the launch,
     without reading it: with the trust bypass Codex would run whatever hooks
     it brings, and a hook is a command with effects whatever itm decides."""
     home = codex_home().resolve()
     found = []
-    for folder in project_folders(root):
+    for folder in project_folders(root, marker):
         layer = folder / ".codex"
         if os.path.lexists(str(layer)) and layer.resolve() != home:
             found.append(layer)
@@ -272,17 +286,25 @@ def requests_of(request):
     return [dict(base, tool_name=tool, tool_input=data)]
 
 
-def decide(request, root, session):
+def decide(request, root, session, manual=False):
     """The decision of the Codex hook: the event's own answer, a deny with the
     first rule of agents.PERMISSION_RULES that denies, or {} (Codex goes on as
-    it would). The hook is only on the command line of an autopilot session:
-    without the marker it still decides (session (`?`, 0)), it never lets a
-    request through for lack of it."""
+    it would). The hook is only on the command line of an autopilot session
+    or of a manual one (`itm codex`, manual=True): without the marker it
+    still decides (session (`?`, 0)), it never lets a request through for
+    lack of it. A manual session decides with manual_reason; with the marker
+    of an autopilot session, the rules of the autopilot apply on top."""
     if not isinstance(request, dict):
-        return _deny("PreToolUse", "The permission hook of the autopilot could not read the request: denied.")
+        return _deny("PreToolUse", "The permission hook of itm could not read the request: denied.")
     event = request.get("hook_event_name") if request.get("hook_event_name") in ("PreToolUse", "PermissionRequest") \
         else "PreToolUse"
     for each in requests_of(request):
+        if manual:
+            reason = manual_reason(each, root)
+            if reason:
+                return _deny(event, reason)
+            if not session:
+                continue
         answer = agents.decide_permission(each, root, session or ("?", 0))
         decision = (answer.get("hookSpecificOutput") or {}).get("decision") or {}
         if decision.get("behavior") != "allow":
@@ -297,6 +319,340 @@ def _deny(event, message):
         return {"hookSpecificOutput": {"hookEventName": event, "decision": {"behavior": "deny", "message": message}}}
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                    "permissionDecisionReason": message}}
+
+
+# --- a manual session ----------------------------------------------------------------
+
+# What a manual session may edit with its patch tool: its repos (and their
+# worktrees), the journal and the worktrees of the work folder's own repo
+# (.itm/wt/, whose changes go through a pull request), and the temporary
+# folder. Never the rest of the work folder: its rules, catalogs and the
+# configuration of itm and of the agents.
+MANUAL_EDITABLE = (("repos",), ("journal",), (".itm", "wt"))
+# Folders inside those that a manual session never edits: git's own (its
+# configuration and hooks decide the controls) and an agent's configuration.
+MANUAL_GUARDED = (".git", ".codex", ".claude")
+
+
+def _manual_work_folder(tool, data, request, root):
+    """The rule work-folder of a manual session: an edit inside
+    MANUAL_EDITABLE of the work folder, or in the temporary folder."""
+    target = (data.get("file_path") or data.get("notebook_path") or "") if tool in agents.EDITORS else ""
+    if not target or not isinstance(target, str):
+        return None
+    base = Path(root).resolve()
+    cwd = request.get("cwd") if isinstance(request.get("cwd"), str) else ""
+    try:
+        destination = Path(cwd or str(base), os.path.expanduser(target)).resolve()
+    except (OSError, ValueError, RuntimeError):
+        return "A manual session edits only a file whose path can be resolved."
+    if any(agents._inside(destination, base.joinpath(*parts)) for parts in MANUAL_EDITABLE):
+        inner = destination.relative_to(base).parts if agents._inside(destination, base) else ()
+        guarded = [part for part in inner if part.lower() in MANUAL_GUARDED]
+        if guarded:
+            return ("A manual session does not edit %s/ of a repo (%s): its git configuration and hooks, and an "
+                    "agent's configuration, the person changes." % (guarded[0], destination.relative_to(base)))
+        return None
+    if not agents._inside(destination, base) and agents._inside(destination, Path(tempfile.gettempdir()).resolve()):
+        return None
+    where = destination.relative_to(base) if agents._inside(destination, base) else destination
+    return ("A manual session of the work folder edits only inside repos/, journal/ and .itm/wt/ or the "
+            "temporary folder (%s): what decides the session (rules, catalogs, configuration) the person "
+            "changes, or a branch of the work folder (itm branch work-folder --worktree)." % where)
+
+
+_CASELESS = sys.platform.startswith("win") or sys.platform == "darwin"
+
+
+def _glob_regex(pattern):
+    """A path pattern of the deny list of .claude/settings.json as a regular
+    expression: ** crosses folders, * does not, ~ is the home folder."""
+    if pattern.startswith("~/"):
+        pattern = Path(os.path.expanduser("~")).as_posix().rstrip("/") + pattern[1:]
+    out, index = [], 0
+    while index < len(pattern):
+        if pattern.startswith("**/", index):
+            out.append("(?:.*/)?")
+            index += 3
+        elif pattern.startswith("**", index):
+            out.append(".*")
+            index += 2
+        elif pattern[index] == "*":
+            out.append("[^/]*")
+            index += 1
+        else:
+            out.append(re.escape(pattern[index]))
+            index += 1
+    return re.compile("".join(out) + r"\Z", re.IGNORECASE if _CASELESS else 0)
+
+
+def _manual_lists():
+    """(command patterns, read patterns, edit patterns) of the deny list of a
+    manual Claude Code session (agents.MANUAL_DENY), as regular expressions,
+    plus the environment of a process read as a file."""
+    commands, reads, edits = [], [], []
+    for rule in agents.MANUAL_DENY:
+        kind, _, rest = rule.partition("(")
+        body = rest[:-1]
+        if kind == "Bash":
+            commands.append((re.compile("".join(".*" if part == "*" else re.escape(part)
+                                                for part in re.split(r"(\*)", body)) + r"\Z", re.S), rule))
+        elif kind == "Read":
+            reads.append((_glob_regex(body), rule))
+        elif kind == "Edit":
+            edits.append((_glob_regex(body), rule))
+    reads.append((_glob_regex("/proc/*/environ"), "the environment of a process"))
+    return commands, reads, edits
+
+
+MANUAL_COMMANDS, MANUAL_READS, MANUAL_EDITS = _manual_lists()
+# Where a command is cut into simple commands: the separators of the shell,
+# a subshell, a substitution and a redirection ({ of a group is a prefix).
+_PARTS = re.compile(r"&&|\|\||[;|&\n()`<>]|\$\(")
+# Words before the program that do not change which program it is.
+_PREFIXES = ("time", "nohup", "sudo", "doas", "exec", "command", "builtin", "nice", "then", "do", "else", "!", "{")
+# Options whose value is the text of a message, not a command.
+_MESSAGE_OPTIONS = ("-m", "--message", "--title", "--body", "--task")
+# Programs that run a text as a command.
+_SHELLS = ("bash", "sh", "zsh", "dash", "ksh", "fish", "eval", "source", ".")
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# Text that a shell may run as a command of its own (bash -c "...", eval "...").
+_NESTED = re.compile(r"[\s;&|<>()`]")
+# The bare programs of issue-to-merge and the subcommands that read
+# configuration with their own mask (itm show-config .env).
+_ITM = re.compile(r"^(?:itm|issue-to-merge)(?:\.exe)?$", re.IGNORECASE)
+_ITM_MASKED = ("show-config", "terraform-state")
+_DEPTH = 3
+
+
+def _parts(command):
+    """The simple commands of a command: cut at the separators outside
+    quotes; a command whose quotes do not close is cut at every separator."""
+    parts, current, quote, index = [], [], None, 0
+    while index < len(command):
+        char = command[index]
+        if quote:
+            if char == "\\" and quote == '"' and index + 1 < len(command):
+                current.append(command[index:index + 2])
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+            current.append(char)
+            index += 1
+            continue
+        if char == "\\" and index + 1 < len(command):
+            current.append(command[index:index + 2])
+            index += 2
+            continue
+        if char in "'\"":
+            quote = char
+            current.append(char)
+            index += 1
+            continue
+        found = _PARTS.match(command, index)
+        if found:
+            parts.append("".join(current))
+            current = []
+            index = found.end()
+            continue
+        current.append(char)
+        index += 1
+    if quote:
+        return _PARTS.split(command)
+    return parts + ["".join(current)]
+
+
+def _split(text):
+    """The words of a text as the shell would give them; a text whose quotes
+    do not close is cut at spaces, without its quotes."""
+    try:
+        if sys.platform.startswith("win"):
+            # Not posix: a backslash is a folder separator; quotes are kept in
+            # the word, and taken out here (e''nv is env).
+            return [re.sub("[\"']", "", word) for word in shlex.split(text, posix=False)]
+        return shlex.split(text, posix=True)
+    except ValueError:
+        return [word.strip("\"'") for word in text.split()]
+
+
+def _simple(part):
+    """(program, the words of a simple command from its program on, the
+    program as written): the assignments and prefixes before it dropped, and
+    the program without its folder, quotes or backslashes."""
+    words = _split(part)
+    while words and (_ASSIGNMENT.match(words[0]) or words[0] in _PREFIXES):
+        words = words[1:]
+    if not words:
+        return "", [], ""
+    program = re.sub(r"\.exe$", "", words[0].replace("\\", "/").rsplit("/", 1)[-1].replace("\\", ""), flags=re.I)
+    return program, [program] + words[1:], words[0]
+
+
+def _paths(word, cwd):
+    """A word of a command as the paths it may name: as written, with the
+    home folder and the variables expanded, resolved from the folder of the
+    session, and each one as a folder too (cd ~/.ssh)."""
+    found = []
+    for text in (word, os.path.expandvars(os.path.expanduser(word))):
+        found.append(text.replace("\\", "/"))
+        try:
+            found.append(Path(cwd or ".", text).resolve().as_posix())
+        except (OSError, ValueError, RuntimeError):
+            pass
+    return found + [path.rstrip("/") + "/" for path in found]
+
+
+def _read_reason(word, cwd):
+    for value in (word, word.split("=", 1)[1] if "=" in word else None):
+        if not value:
+            continue
+        for path in _paths(value, cwd):
+            for pattern, rule in MANUAL_READS:
+                if pattern.match(path):
+                    return ("A manual session does not read this file (%s): configuration is read with "
+                            "itm show-config, which masks it." % rule)
+    return None
+
+
+def _command_reason(command, cwd, depth=0):
+    """Why a shell command breaks the deny list, looking also into what it
+    may run as a command of its own (a quoted text: bash -c, eval)."""
+    if depth > _DEPTH:
+        return "A manual session runs only a command it can read (nested too deep)."
+    previous = ""
+    for word in _split(command):
+        word = word.strip()
+        # A word with a separator and text besides it (a quoted command), not
+        # an operator alone (&&), the whole command again, or the text of a
+        # message (itm commit -m "...", --title, --body, --task).
+        nested = word != command.strip() and _NESTED.search(word) and _PARTS.sub("", word).strip()
+        message, previous = previous in _MESSAGE_OPTIONS, word
+        if nested and not message:
+            reason = _command_reason(word, cwd, depth + 1)
+            if reason:
+                return reason
+    for part in _parts(command):
+        if not part.strip():
+            continue
+        program, words, written = _simple(part)
+        if program in _SHELLS:
+            # What a shell or eval runs: each word after the program that is
+            # not an option, and for eval all of them together.
+            for text in [word for word in words[1:] if not word.startswith("-")] + [" ".join(words[1:])]:
+                reason = _command_reason(text, cwd, depth + 1) if text.strip() and text != command else None
+                if reason:
+                    return reason
+        for text in (" ".join(words), " ".join(part.split())):
+            for pattern, rule in MANUAL_COMMANDS:
+                if text and pattern.match(text):
+                    return ("A manual session does not run this command (%s): it can show a credential or skip a "
+                            "control." % rule)
+        if _ITM.match(written) and len(words) > 1 and words[1] in _ITM_MASKED:
+            continue
+        for word in words + _split(part)[:1]:
+            reason = _read_reason(word, cwd)
+            if reason:
+                return reason
+    return None
+
+
+def _manual_deny_list(tool, data, request, root):
+    """The deny list of a manual Claude Code session (.claude/settings.json):
+    a command entry denies a simple command it matches (as Claude Code reads
+    each part of a compound command, and also after the assignments and
+    prefixes before the program, and inside a quoted text the shell may run);
+    a file entry denies an edit of that file, and a command or another tool
+    that names it (Codex reads files through the shell). It reads the words of
+    a command: a path built while it runs is not seen."""
+    cwd = request.get("cwd") if isinstance(request.get("cwd"), str) else ""
+    if tool in agents.EDITORS:
+        target = data.get("file_path") or data.get("notebook_path") or ""
+        if isinstance(target, str) and target:
+            for path in _paths(target, cwd):
+                for pattern, rule in MANUAL_EDITS + MANUAL_READS:
+                    if pattern.match(path):
+                        return "A manual session does not edit this file (%s)." % rule
+        return None
+    if tool == "Bash":
+        command = agents._command(tool, data)
+        return _command_reason(command, cwd) if command else None
+    # Another tool: any path it is given.
+    for key in ("path", "paths", "file", "file_path", "filename"):
+        values = data.get(key)
+        for value in values if isinstance(values, list) else [values]:
+            if isinstance(value, str) and value:
+                reason = _read_reason(value, cwd)
+                if reason:
+                    return reason
+    return None
+
+
+# Where a reason of the autopilot's rules tells the session to finish: a
+# manual session leaves that to the person instead.
+_NEEDS_PERSON = re.compile(r"[;:] if the (?:issue|fix) needs (?:it|one|more), finish with --needs-person\.")
+
+
+def manual_reason(request, root):
+    """Why a manual session may not do a request (one of requests_of), or
+    None. The rules of the autopilot (agents.PERMISSION_RULES), with the rule
+    work-folder of a manual session, and then the deny list of a manual
+    Claude Code session. A rule that cannot decide denies."""
+    tool = request.get("tool_name") if isinstance(request.get("tool_name"), str) else ""
+    data = request.get("tool_input") if isinstance(request.get("tool_input"), dict) else {}
+    rules = [(name, _manual_work_folder if name == "work-folder" else check)
+             for name, check in agents.PERMISSION_RULES] + [("manual-deny", _manual_deny_list)]
+    for _, check in rules:
+        try:
+            reason = check(tool, data, request, root)
+        except Exception as error:  # noqa: BLE001 - a rule that cannot decide denies
+            return "The permission hook of itm denies everything: %s." % error
+        if reason:
+            reason = reason.replace("An autopilot session", "A manual session of the work folder")
+            return _NEEDS_PERSON.sub("; if it is needed, the person does it.", reason)
+    return None
+
+
+def manual_command(executable, root, cwd, model=None, effort=None, resume=None, prompt=None):
+    """The command line of a manual session opened in cwd, inside the work
+    folder root: the options of an autopilot session (the hook, with
+    --manual, on every tool call; nobody is asked; no connector), with the
+    work folder as the project. Refuses what Codex would run unreviewed: a
+    .codex/ in a project layer."""
+    root, cwd = Path(root).resolve(), Path(cwd).resolve()
+    if not agents._inside(cwd, root):
+        raise ItmError("%s is not inside the work folder %s." % (cwd, root))
+    found = project_layers(cwd, MANUAL_ROOT_MARKER)
+    if found:
+        raise ItmError("Codex would read the project configuration of %s, and with the trust bypassed for the hook "
+                       "of itm it would run any hook it brings: take it out, or open the session elsewhere."
+                       % ", ".join(map(str, found)))
+    if model is not None and not agents._MODEL_RE.match(model):
+        raise ItmError("%r is not a model name" % (model,))
+    if effort is not None and effort not in agents.EFFORTS:
+        raise ItmError("%r is not an effort (%s)" % (effort, ", ".join(agents.EFFORTS)))
+    if prompt is not None and (not prompt.strip() or prompt.lstrip().startswith("-")):
+        raise ItmError("The prompt is a text that does not start with '-'.")
+    if resume is not None and (resume.startswith("-") or not resume.strip()):
+        raise ItmError("%r is not the id or the name of a Codex session" % (resume,))
+    hooks = '[{hooks=[{type="command",command=%s,timeout=60}]}]' % toml_string(
+        Codex.hook_line(root, manual=True))
+    argv = []
+    if model:
+        argv += ["--model", model]
+    if effort:
+        argv += ["-c", 'model_reasoning_effort="%s"' % effort]
+    argv += ["--sandbox", "danger-full-access", "--ask-for-approval", "never",
+             "--dangerously-bypass-hook-trust", "--enable", "hooks",
+             "-c", "hooks.PreToolUse=%s" % hooks, "-c", "hooks.PermissionRequest=%s" % hooks,
+             "-c", "mcp_servers={}",
+             "-c", "project_root_markers=[%s]" % toml_string(MANUAL_ROOT_MARKER),
+             "-c", "projects={%s={trust_level=\"trusted\"}}" % toml_string(str(root))]
+    for feature in DISABLED_FEATURES:
+        argv += ["--disable", feature]
+    if resume is not None:
+        return [executable, "resume"] + argv + [resume] + ([prompt] if prompt else [])
+    return [executable] + argv + ([prompt] if prompt else [])
 
 
 # --- the screen --------------------------------------------------------------------
@@ -345,6 +701,8 @@ class Codex(agents.Adapter):
     # and by the levels of catalog/models.tsv.
     models = {"small": "gpt-6-luna", "medium": "gpt-6.2-sol", "large": "gpt-6.3-astra"}
     watches = True
+    # Its manual sessions open with this command, not with a settings file.
+    manual_launcher = "itm codex"
 
     def __init__(self, cfg=None, home=None):
         super().__init__(cfg)
@@ -366,12 +724,16 @@ class Codex(agents.Adapter):
         return self.setting("ITM_AUTOPILOT_CODEX_COMMAND", "codex")
 
     def hook_command(self, root):
+        return self.hook_line(root)
+
+    @staticmethod
+    def hook_line(root, manual=False):
         """The hook, and exit code 2 with a reason if it fails to run at all
         (the interpreter, the package, a crash): Codex blocks the call on 2,
         so a hook that breaks denies instead of letting the call through."""
         line = agents._shell_line([agents._portable(sys.executable), "-m", "issue_to_merge", "autopilot",
                                    "permission", "--agent", "codex", "--root",
-                                   agents._portable(Path(root).resolve())])
+                                   agents._portable(Path(root).resolve())] + (["--manual"] if manual else []))
         if sys.platform.startswith("win"):
             return line + " || (echo the permission hook of the autopilot failed: denied 1>&2 & exit /b 2)"
         return line + " || { echo 'the permission hook of the autopilot failed: denied' >&2; exit 2; }"
@@ -598,6 +960,13 @@ class Codex(agents.Adapter):
         if CODEX_WORKING.search(text):
             return agents.SCREEN_WORKING
         return agents.SCREEN_PERSON
+
+    def manual_notes(self):
+        return [
+            "a manual Codex session is protected only when it is opened with `itm codex` (in the work folder or "
+            "any folder inside it): the itm hook on every tool call, no approvals, no connectors, and the AGENTS.md "
+            "of the work folder; a bare `codex` gets none of that",
+        ]
 
     def watch(self, text, marks=(agents.PERSON_MARK,)):
         """The same order as Claude Code: the approval dialog, a turn running,

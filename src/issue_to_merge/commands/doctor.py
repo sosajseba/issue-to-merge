@@ -192,6 +192,11 @@ def check_agent_settings(report, root, cfg):
     cls = agents.ADAPTERS.get(name) if name != "none" else None
     adapter = cls() if cls is not None else None
     path = adapter.manual_settings_path(root) if adapter is not None else None
+    if path is None and adapter is not None and adapter.manual_launcher:
+        report.ok("%s: a manual session opens with `%s`, which gives it its protection" % (name, adapter.manual_launcher))
+        for note in adapter.manual_notes():
+            report.note("%s: %s" % (name, note))
+        return
     if path is None:
         report.note("%s: the agent has no permission settings; its manual sessions are unprotected" % name)
         return

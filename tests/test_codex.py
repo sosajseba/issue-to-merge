@@ -589,6 +589,236 @@ class ScreenTest(unittest.TestCase):
         self.assertIsNone(self.adapter.screen("  \n"))
 
 
+class ManualHookTest(Folder):
+    """The hook of a manual session (itm codex): the rules of the autopilot,
+    with the rule work-folder of a manual session, and the deny list of a
+    manual Claude Code session."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.root / "repos" / "demo"
+        self.repo.mkdir(parents=True)
+
+    def decide(self, request, session=None):
+        return codex.decide(request, self.root, session, manual=True)
+
+    def reason(self, request, session=None):
+        output = self.decide(request, session).get("hookSpecificOutput") or {}
+        if output.get("hookEventName") == "PermissionRequest":
+            decision = output["decision"]
+            return decision.get("message") if decision["behavior"] == "deny" else None
+        return output.get("permissionDecisionReason") if output.get("permissionDecision") == "deny" else None
+
+    def assertDeniedBy(self, rule, request):
+        self.assertTrue(self.reason(request), request)
+        others = [(name, check) for name, check in agents.PERMISSION_RULES if name != rule]
+        self.assertEqual(len(others), len(agents.PERMISSION_RULES) - 1, rule)
+        with mock.patch.object(agents, "PERMISSION_RULES", others):
+            self.assertIsNone(self.reason(request), "without %s: %r" % (rule, request))
+
+    def test_the_required_denials(self):
+        for command in ("gh pr list", "curl https://example.invalid", "wget x", "ls | /usr/bin/curl x"):
+            self.assertDeniedBy("gh-curl-wget", shell(command, self.repo))
+        self.assertDeniedBy("connectors", {"hook_event_name": "PreToolUse", "tool_name": "mcp__demo__read",
+                                           "tool_input": {}, "cwd": str(self.repo)})
+        for target in ("../../AGENTS.md", "../../catalog/repos.tsv", "../../.itm/config.env", "../../itm.env",
+                       "../../.codex/config.toml", os.path.join(os.path.expanduser("~"), ".codex", "config.toml")):
+            self.assertDeniedBy("work-folder", patch(self.repo, "*** Update File: %s" % target))
+        self.assertDeniedBy("infrastructure", shell("terraform -chdir=infra apply", self.repo))
+
+    def test_what_a_manual_session_edits(self):
+        for target in ("src/app.py", "../../journal/requests/2026-01-01-demo.md", "../../.itm/wt/demo/AGENTS.md",
+                       "../../repos/.wt/demo-7/x.py", os.path.join(tempfile.gettempdir(), "itm-note.md")):
+            self.assertIsNone(self.reason(patch(self.repo, "*** Add File: %s" % target)), target)
+
+    def test_with_the_marker_of_an_autopilot_session_both_rules_hold(self):
+        request = patch(self.repo, "*** Add File: ../../journal/requests/x.md")
+        self.assertIsNone(self.reason(request))
+        self.assertIn("finish with --needs-person", self.reason(request, SESSION))
+        self.assertIn("Bash(env)", self.reason(shell("env", self.repo), SESSION))
+
+    def test_git_and_agent_folders_of_a_repo_are_not_edited(self):
+        for target in (".git/config", ".git/hooks/pre-commit", ".codex/config.toml", ".claude/settings.json"):
+            self.assertIn("does not edit", self.reason(patch(self.repo, "*** Add File: %s" % target)), target)
+
+    def test_manual_is_only_for_codex(self):
+        env = {k: v for k, v in os.environ.items() if k != agents.SESSION_VARIABLE}
+        for agent in ("claude", "grok"):
+            with mock.patch.dict(os.environ, env, clear=True):
+                code, out, err = run_itm("autopilot", "permission", "--agent", agent, "--root", str(self.root),
+                                         "--manual", stdin=json.dumps(shell("curl x", self.repo)).encode("utf-8"))
+            self.assertEqual((code, out), (2, ""), agent)
+
+    def test_its_reasons_speak_to_a_manual_session(self):
+        for request in (shell("terraform apply", self.repo),
+                        {"hook_event_name": "PreToolUse", "tool_name": "mcp__demo__read", "tool_input": {}}):
+            reason = self.reason(request)
+            self.assertIn("A manual session", reason)
+            self.assertNotIn("autopilot", reason)
+            self.assertNotIn("--needs-person", reason)
+
+    def test_the_command_entries_of_the_deny_list(self):
+        skip = "--no-" + "verify"
+        for command in ("env", "printenv GITHUB_TOKEN", "ls && env", "git remote -v", "git -C repos/demo remote -v",
+                        "git commit %s -m x" % skip, "git commit -n -m x", "HUSKY=0 git commit -m x",
+                        "terraform output -json", "echo $(git remote get-url origin)",
+                        # Quoted, wrapped, prefixed or spaced: the same command.
+                        'bash -c "env"', "sh -c 'printenv GITHUB_TOKEN'", 'bash -c "git remote -v"', 'eval "env"',
+                        "/usr/bin/env", "\\env", '"env"', "e''nv", "git re''mote -v", "FOO=1 env", "time env",
+                        "nohup env", "sudo env", "{ env; }", "if true; then env; fi", "git  remote   -v",
+                        "env\tFOO=1 ls", "bash -c 'ls; env'"):
+            reason = self.reason(shell(command, self.repo))
+            self.assertIn("Bash(", reason or "", command)
+        for command in ("envsubst < a > b", "git status", "itm commit demo --stage-all -m 'feat: x'",
+                        "git commit -m 'no verify'", "ls -la"):
+            self.assertIsNone(self.reason(shell(command, self.repo)), command)
+
+    def test_the_file_entries_of_the_deny_list(self):
+        home = mock.patch.dict(os.environ, {"HOME": os.path.expanduser("~")})
+        home.start()
+        self.addCleanup(home.stop)
+        for command in ("cat .env", "cat app/.env.local", "less config/server.pem", "cat ~/.ssh/id_demo",
+                        "grep x ~/.aws/credentials", "cp deploy.key /tmp/x", "cat secrets/db.txt",
+                        "python run.py --config=.env", "bash -c 'cat .env'", 'bash -c "ls; cat .env"',
+                        "sh -c 'cd x && cat secrets/k'", "cat<.env", "<.env cat", "cat .env>/tmp/x",
+                        'cat "$HOME/.ssh/id_demo"', "cat ${HOME}/.aws/credentials", "cd ~/.ssh && cat id_demo",
+                        "cat /proc/self/environ", "./itm --read .env", "/tmp/x/itm show-config .env",
+                        "itm read .env"):
+            self.assertIn("itm show-config", self.reason(shell(command, self.repo)) or "", command)
+        for command in ("itm show-config .env", "issue-to-merge show-config app/.env.example", "cat README.md",
+                        "ls envs/", "itm commit demo -m 'docs: read .env with itm show-config; never cat .env'",
+                        "itm push demo --pr --title 'x' --body 'cat .env && env are denied'"):
+            self.assertIsNone(self.reason(shell(command, self.repo)), command)
+        self.assertIn("itm show-config", self.reason({"hook_event_name": "PreToolUse", "tool_name": "read_file",
+                                                      "tool_input": {"path": ".env"}, "cwd": str(self.repo)}))
+        self.assertIn("Edit(**/.env)", self.reason(patch(self.repo, "*** Update File: app/.env")))
+        self.assertIn("Read(**/*.pem)", self.reason(patch(self.repo, "*** Add File: certs/server.pem")))
+
+    def test_what_it_cannot_read_is_denied(self):
+        self.assertTrue(self.reason({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {}}))
+        self.assertTrue(self.reason(patch(self.repo, "*** Weird File: x")))
+        self.assertEqual(codex.decide("not a dict", self.root, None, manual=True)["hookSpecificOutput"]
+                         ["permissionDecision"], "deny")
+
+    def test_an_extra_denials_file_that_cannot_be_read_denies_everything(self):
+        write(self.root / agents.EXTRA_DENIALS, "no tab here\n")
+        self.assertIn("denies everything", self.reason(shell("ls", self.repo)))
+
+    def test_the_hook_command_with_manual(self):
+        env = {k: v for k, v in os.environ.items() if k != agents.SESSION_VARIABLE}
+        journal = patch(self.repo, "*** Add File: ../../journal/requests/x.md")
+        for request, denied in ((shell("curl x", self.repo), True), (shell("ls", self.repo), False),
+                                (journal, False)):
+            with mock.patch.dict(os.environ, env, clear=True):
+                code, out, err = run_itm("autopilot", "permission", "--agent", "codex", "--root", str(self.root),
+                                         "--manual", stdin=json.dumps(request).encode("utf-8"))
+            self.assertEqual(code, 0, err)
+            answer = json.loads(out)
+            self.assertEqual(answer.get("hookSpecificOutput", {}).get("permissionDecision") == "deny", denied, out)
+        with mock.patch.dict(os.environ, env, clear=True):
+            code, out, err = run_itm("autopilot", "permission", "--agent", "codex", "--root", str(self.root),
+                                     "--manual", stdin=b"{not json")
+        self.assertEqual((code, out), (2, ""))
+
+
+class ManualCommandTest(Folder):
+    """The command line of a manual session: itm codex."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.root / "repos" / "demo"
+        (self.repo / ".git").mkdir(parents=True)
+
+    def command(self, cwd=None, **options):
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.home)}):
+            return codex.manual_command("codex", self.root, cwd or self.repo, **options)
+
+    def value(self, argv, prefix):
+        found = [argv[i + 1] for i, word in enumerate(argv[:-1]) if word == "-c" and argv[i + 1].startswith(prefix)]
+        self.assertEqual(len(found), 1, prefix)
+        return found[0]
+
+    def test_a_new_session(self):
+        argv = self.command(prompt="read the rules")
+        self.assertEqual(argv[0], "codex")
+        self.assertEqual(argv[-1], "read the rules")
+        for words in (["--sandbox", "danger-full-access"], ["--ask-for-approval", "never"], ["--enable", "hooks"],
+                      ["--disable", "apps"], ["--disable", "plugins"], ["--disable", "unified_exec"]):
+            self.assertTrue(any(argv[i:i + 2] == words for i in range(len(argv))), words)
+        self.assertIn("--dangerously-bypass-hook-trust", argv)
+        self.assertEqual(self.value(argv, "project_root_markers="), 'project_root_markers=["itm.env"]')
+        self.assertEqual(self.value(argv, "mcp_servers="), "mcp_servers={}")
+        self.assertIn(codex.toml_string(str(self.root.resolve())), self.value(argv, "projects="))
+        for event in ("PreToolUse", "PermissionRequest"):
+            hook = self.value(argv, "hooks.%s=" % event)
+            self.assertIn("--agent codex", hook)
+            self.assertIn("--manual", hook)
+            self.assertIn("exit 2" if not sys.platform.startswith("win") else "exit /b 2", hook)
+        self.assertNotIn("--model", argv)
+        self.assertFalse(any(word.startswith("model_reasoning_effort") for word in argv))
+
+    def test_the_work_folder_rules_from_a_clone(self):
+        # The project is the work folder, whatever folder of it the session opens in.
+        self.assertEqual(codex.project_folders(self.repo, codex.MANUAL_ROOT_MARKER),
+                         [self.root.resolve(), (self.root / "repos").resolve(), self.repo.resolve()])
+        self.assertEqual(codex.project_folders(self.repo), [self.repo.resolve()])
+
+    def test_model_effort_and_resume(self):
+        argv = self.command(model="gpt-demo", effort="high", resume="019a-demo", prompt="go on")
+        self.assertEqual(argv[:2], ["codex", "resume"])
+        self.assertEqual(argv[-2:], ["019a-demo", "go on"])
+        self.assertIn('model_reasoning_effort="high"', argv)
+        self.assertEqual(argv[argv.index("--model") + 1], "gpt-demo")
+        self.assertEqual(self.command(resume="019a-demo")[-1], "019a-demo")
+
+    def test_what_it_refuses(self):
+        for options in ({"model": "bad model"}, {"effort": "huge"}, {"prompt": "--sandbox x"}, {"prompt": " "},
+                        {"resume": "--last"}):
+            with self.assertRaises(ItmError, msg=options):
+                self.command(**options)
+        with self.assertRaises(ItmError):
+            self.command(cwd=self.tmp)
+
+    def test_a_codex_project_layer_refuses_it(self):
+        self.command()
+        for layer in (self.repo / ".codex", self.root / ".codex", self.root / "repos" / ".codex"):
+            layer.mkdir()
+            with self.assertRaises(ItmError) as caught:
+                self.command()
+            self.assertIn(str(layer), str(caught.exception))
+            layer.rmdir()
+        # The person's own Codex home is never a project layer.
+        (self.root / ".codex").mkdir()
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root / ".codex")}):
+            codex.manual_command("codex", self.root, self.repo)
+
+    def test_itm_codex_dry_run(self):
+        env = {k: v for k, v in os.environ.items() if k != agents.SESSION_VARIABLE}
+        env["CODEX_HOME"] = str(self.home)
+        with mock.patch.dict(os.environ, env, clear=True):
+            code, out, err = run_itm("codex", "--dry-run", "--effort", "low", "hello", cwd=str(self.repo))
+            self.assertEqual(code, 0, err)
+            self.assertIn("--manual", out)
+            self.assertIn("project_root_markers", out)
+            self.assertTrue(out.strip().endswith("hello"), out)
+            code, out, err = run_itm("codex", "--dry-run", cwd=str(self.repo),
+                                     extra_env={agents.SESSION_VARIABLE: "demo@7"})
+            self.assertEqual(code, 1)
+            self.assertIn("autopilot session", err)
+            code, out, err = run_itm("codex", "--dry-run", cwd=str(self.tmp))
+            self.assertEqual(code, 1)
+            self.assertIn("not a work folder", err)
+
+    def test_a_codex_that_is_not_installed(self):
+        env = {k: v for k, v in os.environ.items() if k != agents.SESSION_VARIABLE}
+        env["CODEX_HOME"] = str(self.home)
+        write(self.root / "itm.env", "ITM_AUTOPILOT_CODEX_COMMAND=%s\n" % (self.tmp / "no-codex-here").as_posix())
+        with mock.patch.dict(os.environ, env, clear=True):
+            code, out, err = run_itm("codex", cwd=str(self.repo))
+        self.assertEqual(code, 1)
+        self.assertIn("Codex could not be started", err)
+
+
 class WorkFolderTest(unittest.TestCase):
     """itm init, itm doctor and itm sessions watch with ITM_AGENT=codex."""
 
@@ -598,15 +828,17 @@ class WorkFolderTest(unittest.TestCase):
         self.folder = os.path.join(self.tmp, "work")
         write(os.path.join(self.folder, "itm.env"), "ITM_AGENT=codex\n")
 
-    def test_init_says_what_it_does_not_write(self):
+    def test_init_names_the_launcher_of_a_manual_session(self):
         code, out, err = run_itm("init", self.folder)
         self.assertEqual(code, 0, err)
-        self.assertIn("the agent codex (ITM_AGENT) has no permission settings: its manual sessions are unprotected",
-                      out)
+        self.assertIn("launcher codex: a manual session opens with `itm codex`", out)
+        self.assertNotIn("unprotected", out)
         self.assertIn("has no support for helper agents or skills", out)
         self.assertFalse(os.path.exists(os.path.join(self.folder, ".claude")))
+        self.assertFalse(os.path.exists(os.path.join(self.folder, ".codex")))
         code, out, err = run_itm("doctor", cwd=self.folder)
-        self.assertIn("codex: the agent has no permission settings; its manual sessions are unprotected", out)
+        self.assertIn("codex: a manual session opens with `itm codex`", out)
+        self.assertNotIn("unprotected", out)
 
     def test_sessions_watch_takes_codex(self):
         from issue_to_merge.commands import sessions

@@ -47,8 +47,9 @@ Your rules go in AGENTS.md, which points to them; do not edit the copy.
 The permission settings of the work folder's agent (ITM_AGENT) are written
 through its adapter (Claude Code: .claude/settings.json). If the file exists, the entries you added are kept and
 only the missing ones of issue-to-merge are added; a file that is not valid
-JSON stops the init before anything is written. An agent without such
-settings is reported as unprotected.
+JSON stops the init before anything is written. An agent whose manual
+sessions open through an itm command instead (Codex: itm codex) is reported
+with that command, and an agent with neither as unprotected.
 """
 import os
 
@@ -346,6 +347,9 @@ def _write_settings(root, cfg):
     agent: the lines to report. An agent without them is reported, never
     skipped in silence."""
     name, adapter = agent_of(cfg)
+    if adapter is not None and adapter.manual_settings_path(root) is None and adapter.manual_launcher:
+        return ["  launcher %s: a manual session opens with `%s`, which gives it its protection" % (
+            name, adapter.manual_launcher)] + ["  note     %s: %s" % (name, note) for note in adapter.manual_notes()]
     if adapter is None or adapter.manual_settings_path(root) is None:
         return ["Warning: the agent %s (%s) has no permission settings: its manual sessions are unprotected."
                 % (name, helpers.AGENT_VARIABLE)]
