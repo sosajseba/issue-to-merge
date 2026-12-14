@@ -68,9 +68,11 @@ request	docs	small	low
 
 - **`level` rows** say which model of the agent each level is (`small`,
   `medium`, `large`). The agent's own setting (`ITM_AUTOPILOT_CLAUDE_<LEVEL>`
-  for Claude Code, `ITM_AUTOPILOT_CODEX_<LEVEL>` for Codex) still wins over
-  the catalog. The catalog names models of the work folder's agent: with
-  Codex, Codex models.
+  for Claude Code, `ITM_AUTOPILOT_CODEX_<LEVEL>` for Codex,
+  `ITM_AUTOPILOT_GROK_<LEVEL>` for Grok Build) still wins over the catalog.
+  The catalog names models of the work folder's agent: with Codex, Codex
+  models; with Grok Build, any model `grok models` lists that the plan
+  includes.
 - **`request` rows** give a type of request its level, its effort (`low`,
   `medium`, `high`, `xhigh` or `max`) and, optionally, the effort to raise to
   (not below the effort; the session's record keeps it). A row replaces the

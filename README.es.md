@@ -79,12 +79,15 @@ agente y toda persona, cada vez.
   `itm sessions finish` se informa terminada y se le cierra la pestaña. Ver
   [docs/autopilot.es.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.es.md).
 
-Anda con cualquier agente que lea `AGENTS.md`: Claude Code, Codex, Cursor,
-Copilot y otros. El autopiloto e `itm sessions watch` lanzan y siguen sesiones
-de Claude Code y de Codex; lo que Codex todavía no tiene (un precio, el tope
-semanal, el clasificador de `itm merge`, los permisos de una sesión manual)
-está en
-[docs/autopilot.es.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.es.md#codex). Python 3.8+ solo con la biblioteca estándar: no hay nada que
+Anda con cualquier agente que lea `AGENTS.md`: Claude Code, Codex, Grok
+Build, Cursor, Copilot y otros. El autopiloto e `itm sessions watch` lanzan y
+siguen sesiones de Claude Code, de Codex y de Grok Build; lo que Codex todavía
+no tiene (un precio, el tope semanal, el clasificador de `itm merge`, los
+permisos de una sesión manual) está en
+[docs/autopilot.es.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.es.md#codex),
+y lo que no tiene Grok Build (el clasificador de `itm merge`, los servidores
+MCP de los plugins, el modo auto de Claude Code en una sesión manual) en
+[docs/autopilot.es.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.es.md#grok-build). Python 3.8+ solo con la biblioteca estándar: no hay nada que
 instalar aparte de git y Python. El CI lo prueba en Linux, macOS y Windows.
 
 ## Instalación

@@ -20,8 +20,8 @@ same controls as a manual session.
   itm autopilot install [--every 10m] [--enable]
                                   the system's scheduler runs the passes (systemd, launchd,
                                   the Task Scheduler); --enable turns it on
-  itm autopilot permission --root <folder> [--agent codex]
-                                             the permission hook of a Claude Code or Codex session (the agent calls it)
+  itm autopilot permission --root <folder> [--agent codex|grok]
+                                             the permission hook of a Claude Code, Codex or Grok Build session (the agent calls it)
   itm autopilot finish <n> --merged <pr>     how a session ends: its pull request was merged
   itm autopilot finish <n> --needs-person "<reason>"
                                              or what it cannot decide or do on its own

@@ -78,11 +78,15 @@ time.
   `itm sessions finish` is reported finished and its tab is closed. See
   [docs/autopilot.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.md).
 
-It works with any agent that reads `AGENTS.md`: Claude Code, Codex, Cursor,
-Copilot and others. The autopilot and `itm sessions watch` launch and follow
-Claude Code and Codex sessions; what Codex does not get yet (a price, the
-weekly cap, the classifier of `itm merge`, manual-session settings) is in
-[docs/autopilot.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.md#codex). Python 3.8+ with the standard library only: nothing to
+It works with any agent that reads `AGENTS.md`: Claude Code, Codex, Grok
+Build, Cursor, Copilot and others. The autopilot and `itm sessions watch`
+launch and follow Claude Code, Codex and Grok Build sessions; what Codex does
+not get yet (a price, the weekly cap, the classifier of `itm merge`,
+manual-session settings) is in
+[docs/autopilot.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.md#codex),
+and what Grok Build does not (the classifier of `itm merge`, the MCP servers
+of plugins, Claude Code's auto mode in a manual session) in
+[docs/autopilot.md](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.md#grok-build). Python 3.8+ with the standard library only: nothing to
 install besides git and Python. The CI tests it on Linux, macOS and Windows.
 
 ## Install

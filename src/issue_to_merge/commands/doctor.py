@@ -195,6 +195,8 @@ def check_agent_settings(report, root, cfg):
     if path is None:
         report.note("%s: the agent has no permission settings; its manual sessions are unprotected" % name)
         return
+    for note in adapter.manual_notes():
+        report.note("%s: %s" % (name, note))
     problems = adapter.manual_settings_problems(root)
     if problems:
         report.flag("%s: %s. itm init adds what is missing and keeps your entries" % (name, "; ".join(problems)))

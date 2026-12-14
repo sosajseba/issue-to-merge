@@ -210,13 +210,13 @@ class HookTest(Folder):
 
 class GateTest(unittest.TestCase):
     def test_either_module_can_be_imported_first(self):
-        for first in ("issue_to_merge.codex", "issue_to_merge.agents"):
+        for first in ("issue_to_merge.codex", "issue_to_merge.grok", "issue_to_merge.agents"):
             done = subprocess.run([sys.executable, "-c", "import %s; from issue_to_merge import agents; "
                                    "print(sorted(agents.ADAPTERS))" % first],
                                   env=dict(os.environ, PYTHONPATH=os.path.join(os.path.dirname(os.path.dirname(
                                       os.path.abspath(__file__))), "src")),
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            self.assertEqual(done.stdout.decode().strip(), "['claude', 'codex']", done.stderr.decode())
+            self.assertEqual(done.stdout.decode().strip(), "['claude', 'codex', 'grok']", done.stderr.decode())
 
     def test_codex_is_registered_and_passes_the_gate_with_its_rules(self):
         self.assertIs(type(agents.adapter("codex")), codex.Codex)

@@ -262,7 +262,7 @@ is a name of your own for the line it prints. Every 15 seconds
 template), reads its screen (the read template, required: without it the
 command stops and says so) and classifies it with the screen patterns of the
 work folder's agent (`ITM_AGENT`, or `--agent`: Claude Code, in `agents.py`,
-or Codex, in `codex.py`; another agent adds its own):
+Codex, in `codex.py`, or Grok Build, in `grok.py`; another agent adds its own):
 
 | State | When |
 | --- | --- |
@@ -543,7 +543,9 @@ the work folder), `write_manual_settings(root)` (create it, or add only what is
 missing and keep the person's entries) and `manual_settings_problems(root)`
 (what `itm doctor` flags). An adapter whose `manual_settings_path` returns
 `None` has none: `itm init` and `itm doctor` report its manual sessions as
-unprotected.
+unprotected. `manual_notes()` gives lines that `itm init` and `itm doctor`
+print about what a manual session of the agent gets from those settings and
+what not.
 
 **It fails closed:** an adapter whose gate cannot deny each control of
 `REQUIRED_DENIALS` is not launched (`require_gate`). A session ends by running
@@ -601,3 +603,47 @@ What it does not do:
   read as an edit, as with Claude Code: the rule covers the patch tool. A
   patch written through the shell (`apply_patch <<'EOF'`) is read as one only
   when Codex intercepts it and sends it to the hook as a patch.
+
+### Grok Build
+
+The third adapter is Grok Build (`ITM_AUTOPILOT_AGENT=grok`, and
+`ITM_AGENT=grok` for `itm sessions watch`), in `src/issue_to_merge/grok.py`,
+checked with grok 2.0.21. Its settings: `ITM_AUTOPILOT_GROK_COMMAND` (the
+executable, `grok`) and `ITM_AUTOPILOT_GROK_SMALL`, `_MEDIUM` and `_LARGE`
+(`grok-4.6`, `grok-4.7` and `claude-opus-5-5` by default; they win over a
+`level` row of `catalog/models.tsv`). Grok Build serves models of several
+providers (`grok models` lists them): a level can name any of them, as long as
+the plan includes it (Grok asks the person otherwise, and the watcher reports
+that session as waiting for the person). The effort goes as
+`--reasoning-effort`, with the same names.
+
+| What | How |
+| --- | --- |
+| The session | The interactive Grok, `grok --session-id <uuid> [PROMPT]`, with `-m <model>`, `--permission-mode dontAsk`, `--trust` and `--no-memory`; allow rules for reading, searching, the shell, subagents, the web, and edits only in `repos/` of the work folder and the temporary folder (only `repos/` when the temporary folder holds the work folder) |
+| Its own home | Each session runs with `GROK_HOME` at `.itm/autopilot/grok-home` in the work folder (outside git: the work folder stays clean), with the login of the person passed by its path (`GROK_AUTH_PATH`, the file is never read by itm). itm writes that home before each launch: the work folder trusted, automatic updates off, the MCP servers of Claude and Cursor off (`[compat.*] mcps = false`), workflows and memory off, and the permission hook. The person's user-level Claude hooks, which Grok reads, still run, as in a Claude Code session |
+| The permission gate | Grok's own rules on the command line deny `gh`, `curl` and `wget` (also by path or inside `bash -c`) by themselves, and also the plain `terraform plan` and `apply`, every `mcp__` tool and reading the person's `auth.json`. The `PreToolUse` hook of its home, with no matcher, runs `itm autopilot permission --agent grok` (the program and its arguments, no shell, with Python's `-I` so a module left in the work folder does not take the place of the package) before every tool call and denies with the same rules as Claude Code's hook: a shell command as a Bash command, each file tool (`write`, `search_replace`, `Write`, `StrReplace`, `Delete`...) as an edit, with the path Grok resolved too, any other tool that names paths (except the ones that only read) as an edit of each, an `mcp__` or `server__tool` tool or an MCP dispatcher as a connector, and the code tool (`Execute`) and a request it cannot read whole (truncated, without a tool) are denied. It has `failClosed = true`: if the hook cannot start or fails, Grok refuses the call (checked on a real session: every call refused). The edits outside `repos/` are held by the hook: in a terminal, `dontAsk` asks before such an edit instead of refusing it |
+| What its home loads | Before each launch or resume, `grok inspect --json` from the work folder, with that home: the work folder trusted, our hook loaded from the home once and no other hook from there, no MCP server, no hook of the project (a `.grok/` or `.claude/` hook of the work folder), no configuration layer of the work folder, and no permission rule (of a `.claude/settings.json` Grok reads) that allows every tool, an MCP tool or an edit outside `repos/` and the temporary folder. A plugin it finds enabled (the person's, or one of Claude's it reads) is turned off in that home, stays off for the next launches, and the check runs again; whatever is still there, nothing is launched or resumed, and the pass says why |
+| The session id | Grok takes it up front: `--session-id <uuid>` for a new session and `--resume <uuid>` for a resume, the same id, with the same options |
+| The cost | `grok usage <id>` with that home: the tokens of each model the session used (input without the cached part, cached, cache creation, output) and the price in dollars only when Grok reports one (`costUsdTicks`; with a subscription it does not) |
+| The activity | The session's transcript in that home (`agent-host/projects/*/agent-transcripts/<id>/<id>.jsonl`): the turn ended when the last message is the agent's with only text; the last activity is when the transcript was last written |
+| The weekly cap | `grok usage --json` gives the share of the week used (`usedPercent`) and when it resets; with `ITM_AUTOPILOT_WEEKLY_CAP` set, nothing is launched from that share up, or if it cannot be read |
+| The screen | `itm sessions watch` and `itm autopilot status` know Grok's screen: the approval card (`3 (●) Yes, proceed`, `2/4:select`), another card that asks the person (a model the plan does not include), the status row with its spinner and `[stop]`, the line for the person (answered by a new message of the session or a prompt of the person), the background row (`◎ 1 command · 2 monitors still running`) |
+
+What it does not do:
+
+- **The catch-up figures** of `itm autopilot summary`: Claude Code only.
+- **The classifier of `itm merge`:** it does not run with Grok; an agent that
+  cannot classify gives every pull request to the person.
+- **The MCP servers of a plugin:** plugins are turned off in the session's
+  home, and a work folder whose Grok still loads one, or any MCP server, is
+  not launched.
+- **The `headless` launcher:** the interactive Grok needs a terminal; use
+  `tmux` or `command`.
+- **A manual session:** `itm init` writes the same `.claude/settings.json` as
+  for Claude Code, which Grok reads (its deny, ask and allow rules), with
+  `AGENTS.md`, `CLAUDE.md` and the helper agents and skills of `.claude/`. It
+  does not get Claude Code's auto mode: what no rule decides goes to Grok's
+  own mode (auto-review by default), and in always-approve an ask rule asks
+  only for a shell command. `itm init` and `itm doctor` say so.
+- A command that writes through the shell (a redirection, `sed -i`) is not
+  read as an edit, as with Claude Code: the rule covers the file tools.
