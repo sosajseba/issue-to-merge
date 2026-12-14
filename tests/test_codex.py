@@ -631,10 +631,23 @@ class ManualHookTest(Folder):
                        "../../repos/.wt/demo-7/x.py", os.path.join(tempfile.gettempdir(), "itm-note.md")):
             self.assertIsNone(self.reason(patch(self.repo, "*** Add File: %s" % target)), target)
 
-    def test_with_the_marker_of_an_autopilot_session_its_rules_hold(self):
+    def test_with_the_marker_of_an_autopilot_session_both_rules_hold(self):
         request = patch(self.repo, "*** Add File: ../../journal/requests/x.md")
         self.assertIsNone(self.reason(request))
         self.assertIn("finish with --needs-person", self.reason(request, SESSION))
+        self.assertIn("Bash(env)", self.reason(shell("env", self.repo), SESSION))
+
+    def test_git_and_agent_folders_of_a_repo_are_not_edited(self):
+        for target in (".git/config", ".git/hooks/pre-commit", ".codex/config.toml", ".claude/settings.json"):
+            self.assertIn("does not edit", self.reason(patch(self.repo, "*** Add File: %s" % target)), target)
+
+    def test_manual_is_only_for_codex(self):
+        env = {k: v for k, v in os.environ.items() if k != agents.SESSION_VARIABLE}
+        for agent in ("claude", "grok"):
+            with mock.patch.dict(os.environ, env, clear=True):
+                code, out, err = run_itm("autopilot", "permission", "--agent", agent, "--root", str(self.root),
+                                         "--manual", stdin=json.dumps(shell("curl x", self.repo)).encode("utf-8"))
+            self.assertEqual((code, out), (2, ""), agent)
 
     def test_its_reasons_speak_to_a_manual_session(self):
         for request in (shell("terraform apply", self.repo),
@@ -648,7 +661,12 @@ class ManualHookTest(Folder):
         skip = "--no-" + "verify"
         for command in ("env", "printenv GITHUB_TOKEN", "ls && env", "git remote -v", "git -C repos/demo remote -v",
                         "git commit %s -m x" % skip, "git commit -n -m x", "HUSKY=0 git commit -m x",
-                        "terraform output -json", "echo $(git remote get-url origin)"):
+                        "terraform output -json", "echo $(git remote get-url origin)",
+                        # Quoted, wrapped, prefixed or spaced: the same command.
+                        'bash -c "env"', "sh -c 'printenv GITHUB_TOKEN'", 'bash -c "git remote -v"', 'eval "env"',
+                        "/usr/bin/env", "\\env", '"env"', "e''nv", "git re''mote -v", "FOO=1 env", "time env",
+                        "nohup env", "sudo env", "{ env; }", "if true; then env; fi", "git  remote   -v",
+                        "env\tFOO=1 ls", "bash -c 'ls; env'"):
             reason = self.reason(shell(command, self.repo))
             self.assertIn("Bash(", reason or "", command)
         for command in ("envsubst < a > b", "git status", "itm commit demo --stage-all -m 'feat: x'",
@@ -656,13 +674,23 @@ class ManualHookTest(Folder):
             self.assertIsNone(self.reason(shell(command, self.repo)), command)
 
     def test_the_file_entries_of_the_deny_list(self):
+        home = mock.patch.dict(os.environ, {"HOME": os.path.expanduser("~")})
+        home.start()
+        self.addCleanup(home.stop)
         for command in ("cat .env", "cat app/.env.local", "less config/server.pem", "cat ~/.ssh/id_demo",
                         "grep x ~/.aws/credentials", "cp deploy.key /tmp/x", "cat secrets/db.txt",
-                        "python run.py --config=.env", "bash -c 'cat .env'"):
+                        "python run.py --config=.env", "bash -c 'cat .env'", 'bash -c "ls; cat .env"',
+                        "sh -c 'cd x && cat secrets/k'", "cat<.env", "<.env cat", "cat .env>/tmp/x",
+                        'cat "$HOME/.ssh/id_demo"', "cat ${HOME}/.aws/credentials", "cd ~/.ssh && cat id_demo",
+                        "cat /proc/self/environ", "./itm --read .env", "/tmp/x/itm show-config .env",
+                        "itm read .env"):
             self.assertIn("itm show-config", self.reason(shell(command, self.repo)) or "", command)
         for command in ("itm show-config .env", "issue-to-merge show-config app/.env.example", "cat README.md",
-                        "ls envs/"):
+                        "ls envs/", "itm commit demo -m 'docs: read .env with itm show-config; never cat .env'",
+                        "itm push demo --pr --title 'x' --body 'cat .env && env are denied'"):
             self.assertIsNone(self.reason(shell(command, self.repo)), command)
+        self.assertIn("itm show-config", self.reason({"hook_event_name": "PreToolUse", "tool_name": "read_file",
+                                                      "tool_input": {"path": ".env"}, "cwd": str(self.repo)}))
         self.assertIn("Edit(**/.env)", self.reason(patch(self.repo, "*** Update File: app/.env")))
         self.assertIn("Read(**/*.pem)", self.reason(patch(self.repo, "*** Add File: certs/server.pem")))
 

@@ -36,7 +36,9 @@ its own: Codex would read it as a project layer and run any hook it brings.
 
 A bare `codex` in the work folder gets none of this. A command that writes
 through the shell (a redirection, sed -i) is not read as an edit; the rule
-covers the patch tool, as with the autopilot.
+covers the patch tool, as with the autopilot. The deny list is read on the
+words of a command: a path built while it runs (a glob, find -exec) is not
+seen.
 """
 import os
 import subprocess

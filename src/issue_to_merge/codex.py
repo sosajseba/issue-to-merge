@@ -39,7 +39,7 @@ A manual session (`itm codex`, below) is the interactive Codex the person
 opens in the work folder with the same command line, except that the project
 root is the work folder (project_root_markers = itm.env: it reads the
 AGENTS.md of the work folder from any folder inside it) and the hook runs
-with --manual: the rules of a manual session (manual_reasons).
+with --manual: the rules of a manual session (manual_reason).
 """
 import json
 import os
@@ -292,18 +292,19 @@ def decide(request, root, session, manual=False):
     it would). The hook is only on the command line of an autopilot session
     or of a manual one (`itm codex`, manual=True): without the marker it
     still decides (session (`?`, 0)), it never lets a request through for
-    lack of it. A manual session decides with manual_reasons; with the marker
-    of an autopilot session, the rules of the autopilot hold even then."""
+    lack of it. A manual session decides with manual_reason; with the marker
+    of an autopilot session, the rules of the autopilot apply on top."""
     if not isinstance(request, dict):
         return _deny("PreToolUse", "The permission hook of itm could not read the request: denied.")
     event = request.get("hook_event_name") if request.get("hook_event_name") in ("PreToolUse", "PermissionRequest") \
         else "PreToolUse"
     for each in requests_of(request):
-        if manual and not session:
+        if manual:
             reason = manual_reason(each, root)
             if reason:
                 return _deny(event, reason)
-            continue
+            if not session:
+                continue
         answer = agents.decide_permission(each, root, session or ("?", 0))
         decision = (answer.get("hookSpecificOutput") or {}).get("decision") or {}
         if decision.get("behavior") != "allow":
@@ -328,6 +329,9 @@ def _deny(event, message):
 # folder. Never the rest of the work folder: its rules, catalogs and the
 # configuration of itm and of the agents.
 MANUAL_EDITABLE = (("repos",), ("journal",), (".itm", "wt"))
+# Folders inside those that a manual session never edits: git's own (its
+# configuration and hooks decide the controls) and an agent's configuration.
+MANUAL_GUARDED = (".git", ".codex", ".claude")
 
 
 def _manual_work_folder(tool, data, request, root):
@@ -343,6 +347,11 @@ def _manual_work_folder(tool, data, request, root):
     except (OSError, ValueError, RuntimeError):
         return "A manual session edits only a file whose path can be resolved."
     if any(agents._inside(destination, base.joinpath(*parts)) for parts in MANUAL_EDITABLE):
+        inner = destination.relative_to(base).parts if agents._inside(destination, base) else ()
+        guarded = [part for part in inner if part.lower() in MANUAL_GUARDED]
+        if guarded:
+            return ("A manual session does not edit %s/ of a repo (%s): its git configuration and hooks, and an "
+                    "agent's configuration, the person changes." % (guarded[0], destination.relative_to(base)))
         return None
     if not agents._inside(destination, base) and agents._inside(destination, Path(tempfile.gettempdir()).resolve()):
         return None
@@ -350,6 +359,9 @@ def _manual_work_folder(tool, data, request, root):
     return ("A manual session of the work folder edits only inside repos/, journal/ and .itm/wt/ or the "
             "temporary folder (%s): what decides the session (rules, catalogs, configuration) the person "
             "changes, or a branch of the work folder (itm branch work-folder --worktree)." % where)
+
+
+_CASELESS = sys.platform.startswith("win") or sys.platform == "darwin"
 
 
 def _glob_regex(pattern):
@@ -371,12 +383,13 @@ def _glob_regex(pattern):
         else:
             out.append(re.escape(pattern[index]))
             index += 1
-    return re.compile("".join(out) + r"\Z", re.IGNORECASE if sys.platform.startswith("win") else 0)
+    return re.compile("".join(out) + r"\Z", re.IGNORECASE if _CASELESS else 0)
 
 
 def _manual_lists():
     """(command patterns, read patterns, edit patterns) of the deny list of a
-    manual Claude Code session (agents.MANUAL_DENY), as regular expressions."""
+    manual Claude Code session (agents.MANUAL_DENY), as regular expressions,
+    plus the environment of a process read as a file."""
     commands, reads, edits = [], [], []
     for rule in agents.MANUAL_DENY:
         kind, _, rest = rule.partition("(")
@@ -388,51 +401,170 @@ def _manual_lists():
             reads.append((_glob_regex(body), rule))
         elif kind == "Edit":
             edits.append((_glob_regex(body), rule))
+    reads.append((_glob_regex("/proc/*/environ"), "the environment of a process"))
     return commands, reads, edits
 
 
 MANUAL_COMMANDS, MANUAL_READS, MANUAL_EDITS = _manual_lists()
-# Where a command is cut into the simple commands Claude Code checks one by one.
-_PARTS = re.compile(r"&&|\|\||[;|&\n()`]|\$\(")
-# The programs of issue-to-merge: they read configuration with their own mask
-# (itm show-config .env), so their words are not read as files.
-_ITM = re.compile(r"^(?:\S*/)?(?:itm|issue-to-merge)(?:\.exe)?$", re.IGNORECASE)
+# Where a command is cut into simple commands: the separators of the shell,
+# a subshell, a substitution and a redirection ({ of a group is a prefix).
+_PARTS = re.compile(r"&&|\|\||[;|&\n()`<>]|\$\(")
+# Words before the program that do not change which program it is.
+_PREFIXES = ("time", "nohup", "sudo", "doas", "exec", "command", "builtin", "nice", "then", "do", "else", "!", "{")
+# Options whose value is the text of a message, not a command.
+_MESSAGE_OPTIONS = ("-m", "--message", "--title", "--body", "--task")
+# Programs that run a text as a command.
+_SHELLS = ("bash", "sh", "zsh", "dash", "ksh", "fish", "eval", "source", ".")
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# Text that a shell may run as a command of its own (bash -c "...", eval "...").
+_NESTED = re.compile(r"[\s;&|<>()`]")
+# The bare programs of issue-to-merge and the subcommands that read
+# configuration with their own mask (itm show-config .env).
+_ITM = re.compile(r"^(?:itm|issue-to-merge)(?:\.exe)?$", re.IGNORECASE)
+_ITM_MASKED = ("show-config", "terraform-state")
+_DEPTH = 3
 
 
-def _words(part, depth=0):
-    """The words of a simple command, a value after = (--config=.env) and,
-    once, the words of a quoted one (bash -c "cat .env")."""
+def _parts(command):
+    """The simple commands of a command: cut at the separators outside
+    quotes; a command whose quotes do not close is cut at every separator."""
+    parts, current, quote, index = [], [], None, 0
+    while index < len(command):
+        char = command[index]
+        if quote:
+            if char == "\\" and quote == '"' and index + 1 < len(command):
+                current.append(command[index:index + 2])
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+            current.append(char)
+            index += 1
+            continue
+        if char == "\\" and index + 1 < len(command):
+            current.append(command[index:index + 2])
+            index += 2
+            continue
+        if char in "'\"":
+            quote = char
+            current.append(char)
+            index += 1
+            continue
+        found = _PARTS.match(command, index)
+        if found:
+            parts.append("".join(current))
+            current = []
+            index = found.end()
+            continue
+        current.append(char)
+        index += 1
+    if quote:
+        return _PARTS.split(command)
+    return parts + ["".join(current)]
+
+
+def _split(text):
+    """The words of a text as the shell would give them; a text whose quotes
+    do not close is cut at spaces, without its quotes."""
     try:
-        words = shlex.split(part, posix=True)
+        if sys.platform.startswith("win"):
+            # Not posix: a backslash is a folder separator; quotes are kept in
+            # the word, and taken out here (e''nv is env).
+            return [re.sub("[\"']", "", word) for word in shlex.split(text, posix=False)]
+        return shlex.split(text, posix=True)
     except ValueError:
-        words = part.split()
-    found = []
-    for word in words:
-        found.append(word)
-        if "=" in word:
-            found.append(word.split("=", 1)[1])
-        if depth == 0 and len(word.split()) > 1:
-            found.extend(_words(word, 1))
-    return found
+        return [word.strip("\"'") for word in text.split()]
+
+
+def _simple(part):
+    """(program, the words of a simple command from its program on, the
+    program as written): the assignments and prefixes before it dropped, and
+    the program without its folder, quotes or backslashes."""
+    words = _split(part)
+    while words and (_ASSIGNMENT.match(words[0]) or words[0] in _PREFIXES):
+        words = words[1:]
+    if not words:
+        return "", [], ""
+    program = re.sub(r"\.exe$", "", words[0].replace("\\", "/").rsplit("/", 1)[-1].replace("\\", ""), flags=re.I)
+    return program, [program] + words[1:], words[0]
 
 
 def _paths(word, cwd):
-    """A word of a command as the paths it may name: as written, and resolved
-    from the folder of the session."""
-    word = word.replace("\\", "/")
-    found = [word, os.path.expanduser(word).replace("\\", "/")]
-    try:
-        found.append(Path(cwd or ".", os.path.expanduser(word)).resolve().as_posix())
-    except (OSError, ValueError, RuntimeError):
-        pass
-    return found
+    """A word of a command as the paths it may name: as written, with the
+    home folder and the variables expanded, resolved from the folder of the
+    session, and each one as a folder too (cd ~/.ssh)."""
+    found = []
+    for text in (word, os.path.expandvars(os.path.expanduser(word))):
+        found.append(text.replace("\\", "/"))
+        try:
+            found.append(Path(cwd or ".", text).resolve().as_posix())
+        except (OSError, ValueError, RuntimeError):
+            pass
+    return found + [path.rstrip("/") + "/" for path in found]
+
+
+def _read_reason(word, cwd):
+    for value in (word, word.split("=", 1)[1] if "=" in word else None):
+        if not value:
+            continue
+        for path in _paths(value, cwd):
+            for pattern, rule in MANUAL_READS:
+                if pattern.match(path):
+                    return ("A manual session does not read this file (%s): configuration is read with "
+                            "itm show-config, which masks it." % rule)
+    return None
+
+
+def _command_reason(command, cwd, depth=0):
+    """Why a shell command breaks the deny list, looking also into what it
+    may run as a command of its own (a quoted text: bash -c, eval)."""
+    if depth > _DEPTH:
+        return "A manual session runs only a command it can read (nested too deep)."
+    previous = ""
+    for word in _split(command):
+        word = word.strip()
+        # A word with a separator and text besides it (a quoted command), not
+        # an operator alone (&&), the whole command again, or the text of a
+        # message (itm commit -m "...", --title, --body, --task).
+        nested = word != command.strip() and _NESTED.search(word) and _PARTS.sub("", word).strip()
+        message, previous = previous in _MESSAGE_OPTIONS, word
+        if nested and not message:
+            reason = _command_reason(word, cwd, depth + 1)
+            if reason:
+                return reason
+    for part in _parts(command):
+        if not part.strip():
+            continue
+        program, words, written = _simple(part)
+        if program in _SHELLS:
+            # What a shell or eval runs: each word after the program that is
+            # not an option, and for eval all of them together.
+            for text in [word for word in words[1:] if not word.startswith("-")] + [" ".join(words[1:])]:
+                reason = _command_reason(text, cwd, depth + 1) if text.strip() and text != command else None
+                if reason:
+                    return reason
+        for text in (" ".join(words), " ".join(part.split())):
+            for pattern, rule in MANUAL_COMMANDS:
+                if text and pattern.match(text):
+                    return ("A manual session does not run this command (%s): it can show a credential or skip a "
+                            "control." % rule)
+        if _ITM.match(written) and len(words) > 1 and words[1] in _ITM_MASKED:
+            continue
+        for word in words + _split(part)[:1]:
+            reason = _read_reason(word, cwd)
+            if reason:
+                return reason
+    return None
 
 
 def _manual_deny_list(tool, data, request, root):
     """The deny list of a manual Claude Code session (.claude/settings.json):
-    a command entry denies a part of a compound command it matches, as
-    Claude Code reads it; a file entry denies an edit of that file, and a
-    shell command that names it (Codex reads files through the shell)."""
+    a command entry denies a simple command it matches (as Claude Code reads
+    each part of a compound command, and also after the assignments and
+    prefixes before the program, and inside a quoted text the shell may run);
+    a file entry denies an edit of that file, and a command or another tool
+    that names it (Codex reads files through the shell). It reads the words of
+    a command: a path built while it runs is not seen."""
     cwd = request.get("cwd") if isinstance(request.get("cwd"), str) else ""
     if tool in agents.EDITORS:
         target = data.get("file_path") or data.get("notebook_path") or ""
@@ -442,25 +574,17 @@ def _manual_deny_list(tool, data, request, root):
                     if pattern.match(path):
                         return "A manual session does not edit this file (%s)." % rule
         return None
-    command = agents._command(tool, data)
-    if not command:
-        return None
-    for part in _PARTS.split(command):
-        part = part.strip()
-        if not part:
-            continue
-        for pattern, rule in MANUAL_COMMANDS:
-            if pattern.match(part):
-                return "A manual session does not run this command (%s): it can show a credential or skip a control." % rule
-        words = _words(part)
-        if words and _ITM.match(words[0]):
-            continue
-        for word in words[1:]:
-            for path in _paths(word, cwd):
-                for pattern, rule in MANUAL_READS:
-                    if pattern.match(path):
-                        return ("A manual session does not read this file (%s): configuration is read with "
-                                "itm show-config, which masks it." % rule)
+    if tool == "Bash":
+        command = agents._command(tool, data)
+        return _command_reason(command, cwd) if command else None
+    # Another tool: any path it is given.
+    for key in ("path", "paths", "file", "file_path", "filename"):
+        values = data.get(key)
+        for value in values if isinstance(values, list) else [values]:
+            if isinstance(value, str) and value:
+                reason = _read_reason(value, cwd)
+                if reason:
+                    return reason
     return None
 
 

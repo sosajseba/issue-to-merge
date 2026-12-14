@@ -1192,6 +1192,10 @@ def execute_permission(args, stdin=None, stdout=None):
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
     agent = getattr(args, "agent", "claude")
+    if getattr(args, "manual", False) and agent != "codex":
+        # Only Codex has a manual hook: never the "decides nothing" of another agent.
+        sys.stderr.write("--manual is only for --agent codex: denied.\n")
+        return 2
     if agent in ("codex", "grok"):
         return _execute_hook(codex if agent == "codex" else grok, args, stdin, stdout)
     if not os.environ.get(SESSION_VARIABLE):
