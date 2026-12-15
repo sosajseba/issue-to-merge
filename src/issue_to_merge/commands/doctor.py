@@ -8,6 +8,15 @@ skills of its agent.
   itm doctor --fix        also puts identity, hooks and SSH of the repos in
                           order, and moves to SSH the GitHub remotes that are
                           on HTTPS (with git over SSH)
+  itm doctor --rules      only the references of the rules (the base ones in
+                          .itm/rules/ and the local AGENTS.md, CLAUDE.md and
+                          knowledge/) that no longer resolve: a command, an
+                          option, a catalog, a setting, a link or a path
+
+The rules report is for the person to read and prune: its findings never
+make the exit code fail. A line that is right as it is carries the marker
+<!-- itm-rules: ignore -->, and the report lists it as silenced. The full
+report says, in one line, how many references no longer resolve.
 
 An agent runs it at the start of a session. It does not reach the network
 (that is "itm credentials verify") and never shows the value of a credential
@@ -18,7 +27,7 @@ import os
 import platform
 import re
 
-from .. import agents, config, credstore, helpers, instances, locks, policy, ssh
+from .. import agents, config, credstore, helpers, instances, locks, policy, rulecheck, ssh
 from ..autopilot import rounds
 from .. import gitutil as git
 from ..base import ItmError
@@ -36,6 +45,8 @@ PENDING_IMPROVEMENT = re.compile(r"^- Status: *(proposed|accepted)", re.IGNORECA
 def configure(parser):
     parser.add_argument("--summary", action="store_true", help="only what needs attention")
     parser.add_argument("--fix", action="store_true", help="fix identity, hooks, SSH and remotes")
+    parser.add_argument("--rules", action="store_true",
+                        help="only the references of the rules that no longer resolve (a report, exit 0)")
 
 
 class Report:
@@ -334,8 +345,44 @@ def pending_improvements(root):
     return count
 
 
+def check_rules(report, root):
+    try:
+        base, local = rulecheck.check_work_folder(root)
+    except Exception as error:  # noqa: BLE001 - a report, it never stops the doctor
+        report.note("the rules could not be checked: %s" % error)
+        return
+    count = len(base.findings) + len(local.findings)
+    if count:
+        report.note("%d reference(s) in the rules no longer resolve: itm doctor --rules" % count)
+    else:
+        report.ok("every command, option, catalog, setting, link and path they name resolves")
+
+
+def rules_report(root):
+    try:
+        base, local = rulecheck.check_work_folder(root)
+    except ItmError:
+        raise
+    except Exception as error:  # noqa: BLE001 - said in one line, not a traceback
+        raise ItmError("the rules could not be checked: %s" % error)
+    print("Work folder: %s\n" % root)
+    rulecheck.print_report("Base rules (.itm/rules/: a stale one is refreshed with itm init)", base)
+    print()
+    rulecheck.print_report("Local rules (AGENTS.md, CLAUDE.md, knowledge/)", local)
+    count = len(base.findings) + len(local.findings)
+    print()
+    if count:
+        print("%d reference(s) no longer resolve: fix or remove each rule, or mark the line with %s"
+              % (count, rulecheck.MARKER))
+    else:
+        print("Every reference resolves.")
+    return 0
+
+
 def execute(args):
     root = config.require_root()
+    if args.rules:
+        return rules_report(root)
     cfg = config.load(root)
     report = Report(args.summary)
     present = config.config_present(cfg)
@@ -469,6 +516,10 @@ def execute(args):
                         % pending)
     else:
         report.note("there is no journal/: itm init creates it")
+    report.section_end()
+
+    report.section("Rules (itm doctor --rules)")
+    check_rules(report, root)
     report.section_end()
 
     report.section("Helper agents and skills (%s=%s)" % (helpers.AGENT_VARIABLE, helpers.agent_name(cfg)))
