@@ -49,7 +49,7 @@ class DoctorTest(GitCase):
     def doctor(self, summary=False, fix=False):
         out = io.StringIO()
         with redirect_stdout(out):
-            code = doctor.execute(Namespace(summary=summary, fix=fix))
+            code = doctor.execute(Namespace(summary=summary, fix=fix, rules=False))
         return code, out.getvalue()
 
     def test_in_order(self):
