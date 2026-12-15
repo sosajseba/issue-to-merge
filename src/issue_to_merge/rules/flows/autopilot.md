@@ -152,7 +152,8 @@ The script launches it for a merged pull request that an approver labeled
    escaped"): what brought the defect, why the tests, the mutations and the
    verification of the reverted pull request did not stop it (its
    verification line says what was run) and the control that would have
-   stopped it. If what broke cannot be seen, say so and list what was checked.
+   stopped it, with its level ([improvements](improvements.md), "Where a
+   correction goes"; at prose or review, why the levels above do not fit). If what broke cannot be seen, say so and list what was checked.
    The session does not record it or open issues for it: a manual session
    moves it to `journal/improvements/`.
 5. The CI and the end as in an issue.

@@ -60,8 +60,8 @@ without anybody asking for it:
    the verification (the screen or the path that was not seen) or the review.
    With evidence: the test, the output of `itm mutate`, the verification line
    of the pull request. If the gap is not found, say so.
-3. **The control that would have stopped it:** concrete and with a
-   destination. A test of the repo goes as an issue in that repo
+3. **The control that would have stopped it:** concrete, with its level
+   ("Where a correction goes", below) and a destination. A test of the repo goes as an issue in that repo
    ("Improvements to a repo", above) or in the same fix pull request, if it
    fits its plan; a verification step, a rule or a tool of the work folder goes
    as an entry in `journal/improvements/`, with the retro as evidence.
@@ -72,6 +72,26 @@ in the body of its pull request, in a `## Retro` section
 ([autopilot](autopilot.md), "A revert"), and the manual session that learns of
 that revert (or that reviews what the autopilot did) moves it to
 `journal/improvements/`.
+
+### Where a correction goes
+
+A correction that lives only in prose (a rule, a review comment) is advice an
+agent can disregard, and it tends to happen again; one that lives in the code
+or in an automatic check cannot. Every proposed control (of a correction, of a
+block, of a retro) says its level, the strongest that fits:
+
+1. **Code:** an API or a structure that makes the wrong thing hard to write,
+   or removing the example the agent copied.
+2. **Check:** a test, a lint rule, a type, a CI step, a control of
+   `itm merge`.
+3. **Verification:** a step the session runs and shows as evidence.
+4. **Prose:** a rule in `AGENTS.md`, a skill or a flow.
+5. **Review:** a person looks at it.
+
+A proposal at prose or review says why code, a check or a verification do not
+fit. And when the person corrects a change of the agent, first look for the
+file the agent copied the mistake from (another module, a test, an example, a
+rule that shows it): fix it, or propose fixing it, before adding a rule.
 
 ## 2. Record
 
@@ -138,6 +158,7 @@ record.
 
 - Detected: <YYYY-MM-DD>, in <request from journal/requests/ or a short description>
 - Signal: block | correction | knowledge | manual work | escaped defect
+- Level: code | check | verification | prose | review
 - Destination: <files that would change>
 - Status: proposed | accepted (no change yet) | postponed (<reason>) | discarded (<reason>)
 
@@ -146,7 +167,8 @@ record.
 discovered, the steps done by hand>
 
 ## Proposal
-<the concrete change and where it goes>
+<the concrete change and where it goes; at prose or review, why code, a
+check or a verification do not fit>
 
 ## How it is verified
 <the test or the criterion that shows the improvement works>

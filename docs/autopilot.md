@@ -96,7 +96,8 @@ same `## Zone` (paths in backticks), whoever runs it. Both fail closed: a
 number it cannot resolve, or a section with text and no `#N`, leaves the issue waiting with
 the reason. `revert` on a merged pull request, added by an approver, launches
 a session that reverts it; its pull request carries a `## Retro` section: why
-the reverted change got through and the control that would have stopped it.
+the reverted change got through and the control that would have stopped it,
+with its level (code, check, verification, prose or review).
 
 `itm issue`, in a repo of the autopilot, refuses an issue it would take that
 has no `## Acceptance criteria` (or a heading of the row's `criteria=`) with
