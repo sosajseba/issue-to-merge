@@ -138,7 +138,8 @@ class Demo:
         r[("GET", BASE + "/pulls")] = (200, [])
         r[("POST", BASE + "/pulls")] = self.open_pr
         r[("GET", BASE + "/pulls/%d" % PR)] = lambda q: (200, self.pr)
-        r[("GET", BASE + "/pulls/%d/files" % PR)] = (200, [{"filename": "src/app.py", "status": "modified"}])
+        r[("GET", BASE + "/pulls/%d/files" % PR)] = (200, [{"filename": "src/app.py", "status": "modified",
+                                                             "patch": "@@ -1 +1 @@\n-x = 1\n+x = 2"}])
         r[("GET", BASE + "/actions/workflows")] = (200, {"total_count": 1, "workflows": [
             {"id": 1, "name": "test", "path": WORKFLOW, "state": "active"}]})
         r[("GET", BASE + "/contents/" + WORKFLOW)] = (200, b"name: test\non:\n  pull_request:\n")

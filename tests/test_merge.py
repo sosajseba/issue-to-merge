@@ -221,7 +221,7 @@ class MergeCase(GitHubCase):
                    "head": {"sha": HEAD, "ref": "fix/5-thing", "repo": {"full_name": "%s/%s" % (OWNER, REPO)}},
                    "base": {"ref": "main"}, "changed_files": 1, "mergeable": True, "merged": False,
                    "html_url": "https://github.example.invalid/pull/5"}
-        self.files = [{"filename": "src/app.py", "status": "modified"}]
+        self.files = [{"filename": "src/app.py", "status": "modified", "patch": "@@ -1 +1 @@\n-x = 1\n+x = 2"}]
         self.workflows = [{"id": 1, "name": "test", "path": WORKFLOW, "state": "active"}]
         self.workflow_text = ON_EVERY_PR
         self.other_workflows = {}
@@ -322,6 +322,30 @@ class MergeTest(MergeCase):
         self.files.append({"filename": ".github/workflows/test.yml"})
         self.pr["changed_files"] = 2
         self.refused("it touches the CI or the GitHub configuration")
+
+    def test_a_new_check_suppression_without_its_reason_goes_to_the_person(self):
+        self.files[0]["patch"] = "@@ -1,2 +1,3 @@\n import os  # noqa\n-x = 1\n+x = f()  # type: ignore\n+y = 2"
+        self.refused("it adds a check suppression without its reason: src/app.py:2: # type: ignore. The person "
+                     "merges that pull request")
+        self.assertFalse(any("noqa" in line for line in self.lines), "the one already there does not count")
+
+    def test_a_new_check_suppression_with_its_reason_passes_and_shows_it(self):
+        self.files[0]["patch"] = "@@ -1 +1 @@\n-x = 1\n+x = f()  # type: ignore[misc]  # the stub lacks it"
+        self.assertTrue(self.merge()["merged"])
+        self.assertIn("  [OK] it adds a check suppression with its reason: src/app.py:1: # type: ignore -- the stub "
+                      "lacks it", self.lines)
+
+    def test_a_marker_of_the_work_folder_catalog(self):
+        write(self.tmp / "work" / "catalog" / "suppressions.tsv", "skipcq\tDeepSource\n")
+        self.files[0]["patch"] = "@@ -1 +1 @@\n-x = 1\n+x = 1  # skipcq"
+        self.refused("src/app.py:1: skipcq")
+        write(self.tmp / "work" / "catalog" / "suppressions.tsv", "skipcq\n")
+        self.lines = []
+        self.refused("catalog/suppressions.tsv:1: two columns")
+
+    def test_a_file_whose_diff_is_not_given_goes_to_the_person(self):
+        del self.files[0]["patch"]
+        self.refused("its new check suppressions cannot be seen: the diff of src/app.py is not given")
 
     def test_a_path_the_work_folder_reserves(self):
         self.reserve("demo\tsrc/app.py\tthe code of the controls")
@@ -485,7 +509,7 @@ class MergeTest(MergeCase):
             self.lines = []
             self.files = [{"filename": path}]
             self.refused("the code that decides who merges")
-        self.files = [{"filename": "src/issue_to_merge/classify_helpers.py"}]
+        self.files = [{"filename": "src/issue_to_merge/classify_helpers.py", "patch": "@@ -1 +1 @@\n-a\n+b"}]
         self.lines = []
         self.assertTrue(self.merge()["merged"])
 
@@ -647,7 +671,7 @@ class MergeTest(MergeCase):
 class DocumentationTest(MergeCase):
     def setUp(self):
         super().setUp()
-        self.files = [{"filename": "README.md"}, {"filename": "docs/guide.txt"}]
+        self.files = [{"filename": "README.md", "patch": "@@ -1 +1 @@\n-a\n+b"}, {"filename": "docs/guide.txt", "patch": "@@ -1 +1 @@\n-a\n+b"}]
         self.pr["changed_files"] = 2
         self.workflow_text = "on:\n  pull_request:\n    paths:\n      - 'src/**'\n      - '*.py'\n"
         self.runs = []

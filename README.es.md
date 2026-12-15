@@ -43,7 +43,11 @@ agente y toda persona, cada vez.
   infraestructura los mergea una persona, igual que las rutas que reserves por
   repo en `catalog/reserved.tsv`. Un repo que figura en `catalog/mutations.tsv`
   pide además una corrida de `itm mutate`, con todas las mutaciones en rojo,
-  sobre el head. Un repo puede traer esas filas él mismo, en su
+  sobre el head. Una supresión de un control que el pull request agrega
+  (`eslint-disable`, `@ts-ignore`, `# noqa`, `//nolint` y similares, más las
+  tuyas en `catalog/suppressions.tsv`) va a una persona, salvo que lleve su
+  motivo en la misma línea: los agentes copian las excepciones que leen. Un
+  repo puede traer esas filas él mismo, en su
   `.itm/catalog/`, para toda carpeta de trabajo que lo clone: las de la
   carpeta solo le suman. Cada merge queda anotado, e `itm autopilot summary` dice si
   lo que se mergeó sin una persona acertó: reversiones, bugs que causó,
@@ -145,7 +149,7 @@ commit`, `push`, `ci` y `merge` la reciben como `work-folder@<slug>`. `itm
 merge` te deja a vos lo que decide los controles: los permisos de los agentes
 (`.claude/`), `.itm/`, `itm.env`, los catálogos que aflojan los controles o el
 autopiloto (`profiles.tsv`, `reserved.tsv`, `mutations.tsv`, `autopilot.tsv`,
-`autopilot-deny.tsv`) y lo que `catalog/reserved.tsv` lista para
+`autopilot-deny.tsv`, `suppressions.tsv`) y lo que `catalog/reserved.tsv` lista para
 `work-folder`. Su CI lo agregás vos: sin uno, `itm merge` solo mergea un cambio
 de documentación. `itm update` quita el worktree cuando su rama se mergea.
 

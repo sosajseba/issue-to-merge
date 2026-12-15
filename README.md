@@ -41,7 +41,11 @@ time.
   up to date. Changes to `.github/`, permissions, secrets or infrastructure are
   merged by a person, and so are the paths you reserve per repo in
   `catalog/reserved.tsv`. A repo listed in `catalog/mutations.tsv` also needs
-  an `itm mutate` run, every mutation red, on the head. A repo can carry
+  an `itm mutate` run, every mutation red, on the head. A check suppression
+  the pull request adds (`eslint-disable`, `@ts-ignore`, `# noqa`, `//nolint`
+  and the like, plus yours in `catalog/suppressions.tsv`) goes to a person,
+  unless it carries its reason on the same line: agents copy the exceptions
+  they read. A repo can carry
   those rows itself, in its own `.itm/catalog/`, for every work folder that
   clones it: the work folder's rows only add to them. Every merge is
   recorded, and `itm autopilot summary` tells whether what was merged without
@@ -144,7 +148,7 @@ does not switch branch while other sessions read its rules, and `itm commit`,
 you what decides the controls: the agent permissions (`.claude/`), `.itm/`,
 `itm.env`, the catalogs that relax the controls or the autopilot
 (`profiles.tsv`, `reserved.tsv`, `mutations.tsv`, `autopilot.tsv`,
-`autopilot-deny.tsv`) and what `catalog/reserved.tsv` lists for `work-folder`.
+`autopilot-deny.tsv`, `suppressions.tsv`) and what `catalog/reserved.tsv` lists for `work-folder`.
 Its CI is yours to add: without one, `itm merge` only merges a change of
 documentation. `itm update` removes the worktree once its branch is merged.
 
