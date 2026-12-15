@@ -117,6 +117,20 @@ class RulesTest(unittest.TestCase):
         self.assertIn("`## Retro`", revert)
         self.assertIn("five signals", read("AGENTS.md"))
 
+    def test_a_correction_goes_to_the_strongest_level_that_fits(self):
+        improvements = read("flows/improvements.md")
+        levels = improvements.split("### Where a correction goes", 1)[1].split("\n## ", 1)[0]
+        order = [levels.index(name) for name in
+                 ("**Code:**", "**Check:**", "**Verification:**", "**Prose:**", "**Review:**")]
+        self.assertEqual(order, sorted(order), "from the strongest to the weakest")
+        self.assertIn("A proposal at prose or review says why", levels)
+        self.assertIn("the agent copied the mistake from", " ".join(levels.split()))
+        self.assertIn("- Level: code | check | verification | prose | review", improvements)
+        self.assertIn("with its level\n   (\"Where a correction goes\", below)", improvements)
+        revert = read("flows/autopilot.md").split("## A revert", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("with its level ([improvements](improvements.md), \"Where a\n   correction goes\"",
+                      revert)
+
     def test_gaps_found_porting_the_flows_are_covered(self):
         development = read("flows/development.md")
         branches = read("flows/branches.md")

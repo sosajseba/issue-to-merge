@@ -98,7 +98,7 @@ puede resolver, o una sección con texto y sin ningún `#N`, deja el issue
 esperando, con el motivo. `revert` en un pull request mergeado, puesta por un
 aprobador, lanza una sesión que lo revierte; su pull request lleva una sección
 `## Retro`: por qué pasó el cambio revertido y el control que lo hubiera
-frenado.
+frenado, con su nivel (código, chequeo, verificación, prosa o revisión).
 
 `itm issue`, en un repo del autopiloto, frena un issue que tomaría y no tiene
 `## Acceptance criteria` (o un título del `criteria=` de su fila) con al menos
