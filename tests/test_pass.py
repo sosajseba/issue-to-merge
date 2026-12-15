@@ -1615,6 +1615,7 @@ class TaskInSessionTest(PassCase):
         self.assertEqual(code, 0, err)
         self.assertIn("Revert the merged pull request #20", out)
         self.assertIn("`## Retro`", out)
+        self.assertIn("with its level: code, check, verification, prose or review", out)
 
 
 class MergeModeTest(PassCase):

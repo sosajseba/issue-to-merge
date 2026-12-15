@@ -82,7 +82,7 @@ asks, with plain git and the same confirmations.
 | `itm usage` | Tokens consumed per model, day, project or session, without network | available |
 | `itm setup` | Identity and GitHub account of the work folder | available |
 | `itm credentials` | Which credentials exist; load one (the person, in their own terminal); verify them | available |
-| `itm doctor` | The state of the work folder, its repos, hooks, worktrees and locks, without network | available |
+| `itm doctor` | The state of the work folder, its repos, hooks, worktrees and locks, without network; `--rules`, the references of the rules that no longer resolve | available |
 | `itm measure` | Page load of a public site, desktop and mobile | available |
 | `itm instance` | Choose, reserve and prepare the instance of the local environment of a worktree | available |
 | `itm seed` | Apply a file to the instance of a copy, with the repo's own `--seed` | available |
@@ -371,6 +371,13 @@ becomes a proposed change ([improvements](flows/improvements.md)):
   twice) goes, at the moment, in one line with `itm report`, and the work goes
   on: `itm autopilot summary` shows when the same thing repeats across
   sessions, which is the sign of a broken environment;
+- the rules themselves go stale: `itm doctor --rules` reports, with file and
+  line, the commands, options, catalogs, `ITM_*` settings, links and paths
+  that the base rules and the local ones (`AGENTS.md`, `CLAUDE.md`,
+  `knowledge/`) name and that no longer exist. It is a report for the person,
+  never a failure: each finding is a rule to fix or remove, and a line that is
+  right as it is carries `<!-- itm-rules: ignore -->`, which the report lists.
+  The full `itm doctor` counts them in one line;
 - each one is recorded in `journal/improvements/YYYY-MM-DD-<slug>.md`, with
   the evidence and the concrete change;
 - a block that stops the request is proposed at once; the rest when the

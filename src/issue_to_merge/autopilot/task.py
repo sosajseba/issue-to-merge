@@ -91,7 +91,8 @@ def render(item, repo, kind, comments, left):
                   % (number, repo.full_name, repo.label("revert")), "",
                   "The body of the revert pull request carries a `## Retro` section: what brought the "
                   "defect, why the tests, the mutations and the verification did not stop it, and the "
-                  "control that would have (the rules, \"A revert\").", ""]
+                  "control that would have, with its level: code, check, verification, prose or review "
+                  "(at prose or review, why the levels above do not fit; the rules, \"A revert\").", ""]
     else:
         lines += ["Issue #%d of %s." % (number, repo.full_name), ""]
         lines += [(item.get("body") or "").replace("\r", "").strip() or "(no body)", ""]

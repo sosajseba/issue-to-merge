@@ -5,6 +5,7 @@ import os
 import re
 import unittest
 
+from issue_to_merge import rulecheck
 from issue_to_merge.cli import COMMANDS
 from issue_to_merge.commands.init import RULES_SOURCE, rule_files
 
@@ -86,6 +87,14 @@ class RulesTest(unittest.TestCase):
                 self.assertTrue(path.startswith(RULES_SOURCE + os.sep),
                                 "%s links outside the rules: %s" % (rel, target))
 
+    def test_no_stale_references(self):
+        # What `itm doctor --rules` reports in a work folder, here it fails
+        # the CI: a base rule that names a command, an option, a catalog, a
+        # setting or a link that is gone.
+        report = rulecheck.check_base(RULES_SOURCE)
+        self.assertEqual(report.findings, [], "the base rules name what no longer exists")
+        self.assertIn("`itm doctor --rules`", read("AGENTS.md").split("## The work folder learns", 1)[1])
+
     def test_no_leftovers_of_the_original_workspace(self):
         # The rules were ported from a workspace whose tool was `ws` and whose
         # folders had other names: none of that applies in a work folder.
@@ -107,6 +116,20 @@ class RulesTest(unittest.TestCase):
         revert = read("flows/autopilot.md").split("## A revert", 1)[1].split("\n## ", 1)[0]
         self.assertIn("`## Retro`", revert)
         self.assertIn("five signals", read("AGENTS.md"))
+
+    def test_a_correction_goes_to_the_strongest_level_that_fits(self):
+        improvements = read("flows/improvements.md")
+        levels = improvements.split("### Where a correction goes", 1)[1].split("\n## ", 1)[0]
+        order = [levels.index(name) for name in
+                 ("**Code:**", "**Check:**", "**Verification:**", "**Prose:**", "**Review:**")]
+        self.assertEqual(order, sorted(order), "from the strongest to the weakest")
+        self.assertIn("A proposal at prose or review says why", levels)
+        self.assertIn("the agent copied the mistake from", " ".join(levels.split()))
+        self.assertIn("- Level: code | check | verification | prose | review", improvements)
+        self.assertIn("with its level\n   (\"Where a correction goes\", below)", improvements)
+        revert = read("flows/autopilot.md").split("## A revert", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("with its level ([improvements](improvements.md), \"Where a\n   correction goes\"",
+                      revert)
 
     def test_gaps_found_porting_the_flows_are_covered(self):
         development = read("flows/development.md")
