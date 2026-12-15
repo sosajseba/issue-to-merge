@@ -5,6 +5,7 @@ import os
 import re
 import unittest
 
+from issue_to_merge import rulecheck
 from issue_to_merge.cli import COMMANDS
 from issue_to_merge.commands.init import RULES_SOURCE, rule_files
 
@@ -85,6 +86,14 @@ class RulesTest(unittest.TestCase):
                 self.assertTrue(os.path.isfile(path), "%s links to %s" % (rel, target))
                 self.assertTrue(path.startswith(RULES_SOURCE + os.sep),
                                 "%s links outside the rules: %s" % (rel, target))
+
+    def test_no_stale_references(self):
+        # What `itm doctor --rules` reports in a work folder, here it fails
+        # the CI: a base rule that names a command, an option, a catalog, a
+        # setting or a link that is gone.
+        report = rulecheck.check_base(RULES_SOURCE)
+        self.assertEqual(report.findings, [], "the base rules name what no longer exists")
+        self.assertIn("`itm doctor --rules`", read("AGENTS.md").split("## The work folder learns", 1)[1])
 
     def test_no_leftovers_of_the_original_workspace(self):
         # The rules were ported from a workspace whose tool was `ws` and whose
