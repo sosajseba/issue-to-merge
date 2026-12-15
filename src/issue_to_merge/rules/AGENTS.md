@@ -29,6 +29,7 @@ and it stops to ask about anything outside that.
 | `catalog/config-names.tsv` | Optional: name fragments that mark a file as configuration for `itm read`, on top of the base ones (`credencial`, in another language): fragment, reason. A malformed row stops `itm read` until it is fixed |
 | `catalog/classify.tsv` | Optional: the approvals of the classifier of `itm merge`: digest of its instructions, model, the evaluation it passed. Without a row it runs in shadow |
 | `catalog/classify-labels.tsv` | Optional: pull requests whose decision is known, for `itm classify evaluate`: repo, number, person or session, why |
+| `catalog/suppressions.tsv` | Optional: markers of a check suppression that `itm merge` looks for in the lines a pull request adds, on top of the base ones (`eslint-disable`, `@ts-ignore`, `# noqa`, `//nolint`...): marker, reason. A malformed row stops every merge until it is fixed |
 | `catalog/mutations.tsv` | Optional: repos whose pull requests need an `itm mutate` run, every mutation red, on the head before `itm merge`: repo, reason |
 | `.itm/catalog/` of a repo | Optional, versioned in the repo: the rows it carries for itself, in any work folder: `instances.tsv`, `mutations.tsv`, `serial-suites.tsv` and `reserved.tsv`, with the columns of the work folder's file without the repo. The work folder's rows only add to them (a reserved path, a required mutation), never take them away; a change to them is merged by the person, and `itm init` and `itm update` say which work folder rows repeat them |
 | `catalog/models.tsv` | Optional: the model of each level and the level and effort of each type of request of an autopilot session ([models](flows/models.md)) |
@@ -204,7 +205,11 @@ control.
   it does not merge and says which. Pull requests that touch `.github/`,
   infrastructure, permissions, secrets or a path reserved in
   `catalog/reserved.tsv` or in the repo's own `.itm/catalog/`, or that change
-  that catalog, are merged by the person: `itm merge` refuses them.
+  that catalog, are merged by the person: `itm merge` refuses them. So is
+  one that adds a check suppression (`eslint-disable`, `@ts-ignore`,
+  `# noqa`, `//nolint`, those of `catalog/suppressions.tsv`...) without its
+  reason on the same line (`-- <why>`): agents copy the exceptions they read,
+  so an exception is decided, never left in passing.
   On top, a classifier reads the diff and says who merges it by what it
   changes (`itm classify --help`): once the person approves it in
   `catalog/classify.tsv`, a person decision stops any pull request, and a

@@ -181,6 +181,13 @@ request only if the person asks.
   the tests read; when in doubt, it asks for everything.
 - If a control does not pass, it is not forced: fix the cause (a red CI, a
   branch behind) or tell the person. Never a merge through `itm api`.
+- A check suppression the pull request adds (`eslint-disable`, `@ts-ignore`,
+  `# noqa`, `//nolint`, those of `catalog/suppressions.tsv`...) is listed by
+  `itm merge` with its file and line. Without its reason on the same line
+  (`// eslint-disable-next-line no-console -- the CLI writes to it`; `#` or
+  `//` after the marker for tools that read what follows it), the person
+  merges it: fix the cause rather than silence the check, and when the
+  exception is deliberate, write why.
 - Pull requests that touch `.github/`, infrastructure, permissions, secrets or
   a path of the repo reserved in `catalog/reserved.tsv` or in the repo's own
   `.itm/catalog/` (its `--help` has the format), or that change that

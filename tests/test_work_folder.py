@@ -185,7 +185,7 @@ class WorkFolderMergeTest(MergeCase):
         subprocess.run(["git"] + list(args), check=True, stdout=subprocess.DEVNULL)
 
     def touches(self, *paths):
-        self.files = [{"filename": p, "status": "modified"} for p in paths]
+        self.files = [{"filename": p, "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"} for p in paths]
         self.pr["changed_files"] = len(self.files)
 
     def assertRefused(self, name, fragment):
@@ -208,7 +208,8 @@ class WorkFolderMergeTest(MergeCase):
 
     def test_the_catalogs_that_relax_the_controls(self):
         for path in ("catalog/profiles.tsv", "catalog/reserved.tsv", "catalog/mutations.tsv", "catalog/autopilot.tsv",
-                     "catalog/autopilot-deny.tsv", "catalog/classify.tsv", "catalog/classify-labels.tsv"):
+                     "catalog/autopilot-deny.tsv", "catalog/classify.tsv", "catalog/classify-labels.tsv",
+                     "catalog/suppressions.tsv"):
             self.touches(path)
             self.assertRefused("work-folder", "a catalog that relaxes the controls or the autopilot: " + path)
 

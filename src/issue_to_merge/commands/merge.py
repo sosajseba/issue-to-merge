@@ -38,7 +38,33 @@ not merge):
     and wait for the CI again: two pull requests green apart can break the
     default branch together) and GitHub gives it as mergeable, without
     conflicts;
+  - it adds no check suppression without its reason (below);
   - the classifier (below) does not give it to the person.
+
+The check suppressions: agents extend the patterns they read, and a
+suppression left in a file is copied by the next one. The lines the pull
+request adds (not the ones already there, the removed ones or one only moved:
+the same text removed elsewhere in the pull request) are searched for the
+markers of eslint-disable (all its forms), @ts-ignore, @ts-expect-error,
+@ts-nocheck, # noqa, # type: ignore, # pragma: no cover, # pylint: disable,
+# nosec, Rust #[allow( / #![allow( / #[expect(, Go //nolint, NOLINT,
+@SuppressWarnings(, #pragma warning disable, rubocop:disable, biome-ignore,
+istanbul and c8 ignore, @phpstan-ignore and swiftlint:disable, and those of
+catalog/suppressions.tsv of the work folder (two columns separated by TAB:
+the marker, its literal text with case ignored, and why; a malformed row or a
+file that cannot be read stops every merge). Each one is listed with its file
+and line. One with its reason passes, shown with it: on the same line, after
+the marker, -- (or a further comment, # or //, for tools that read what
+follows the marker) and at least two words:
+
+  // eslint-disable-next-line no-console -- the CLI writes to the console
+  //nolint:errcheck // closing a read-only file never fails here
+
+One without its reason goes to the person, like a reserved path. Known
+limits: a marker inside a string closed on the same line does not count; one
+in a string of several lines (a fixture of a test) does. A file whose diff
+GitHub does not give (binary, too large) goes to the person, unless it is
+provably empty or a pure rename.
 
 The classifier: with every other control passed except the reserved paths, a
 model reads the diff of the head and says who merges it by what it changes
@@ -56,8 +82,8 @@ head, also goes in the row of the log of merges.
 In the work folder's own repo, the person also merges what decides the
 controls: the agent permissions (.claude/) and its shared settings (itm.env,
 an environment file), above, its local state (.itm/) and the catalogs that relax the controls or the autopilot
-(catalog/profiles.tsv, reserved.tsv, mutations.tsv, autopilot.tsv and
-autopilot-deny.tsv). catalog/reserved.tsv reserves more paths of it under the
+(catalog/profiles.tsv, reserved.tsv, mutations.tsv, autopilot.tsv,
+autopilot-deny.tsv and suppressions.tsv). catalog/reserved.tsv reserves more paths of it under the
 name work-folder.
 
 catalog/reserved.tsv of the work folder adds paths of a repo that the person
@@ -132,7 +158,7 @@ import re
 import time
 from pathlib import Path
 
-from .. import classify, config, github, merges, repocatalog, session
+from .. import classify, config, github, merges, repocatalog, session, suppressions
 from .. import gitutil as git
 from ..base import ItmError, info, warn
 from ..github import GitHubError
@@ -188,8 +214,8 @@ RESERVED = [
 # what decides the controls.
 WORK_FOLDER_RESERVED = [
     (re.compile(r"^\.itm(/|$)", _I), "the local state of the work folder (.itm/)"),
-    (re.compile(r"^catalog/(profiles|reserved|mutations|autopilot|autopilot-deny|classify|classify-labels)\.tsv$",
-                _I), "a catalog that relaxes the controls or the autopilot"),
+    (re.compile(r"^catalog/(profiles|reserved|mutations|autopilot|autopilot-deny|classify|classify-labels"
+                r"|suppressions)\.tsv$", _I), "a catalog that relaxes the controls or the autopilot"),
 ]
 
 # The paths each work folder reserves on top of those, per repo.
@@ -641,6 +667,12 @@ def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sl
     held = {path for path, _ in reserved_paths(files, extra)}
     kind_paths = [(path, reason) for path, reason in reserved_paths(files, by_kind) if path not in held]
     notes = []
+    # Each rename without a patch with the blob of its previous name, so that
+    # a pure rename is seen (classify.unseen).
+    seen = classify.with_previous_blobs(gh, "%s/%s" % (owner, repo), (pr.get("base") or {}).get("sha"), sha, files)
+    more_problems, more_notes = check_suppressions(root, seen)
+    problems.extend(more_problems)
+    notes.extend(more_notes)
     docs = only_documentation(gh, base, sha, files, pr.get("changed_files"))
     if docs:
         notes.append(("--", "it only changes documentation that no pull request workflow looks at (.md or docs/): "
@@ -667,7 +699,6 @@ def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sl
         for path, reason in kind_paths:
             problems.append("it touches %s: %s. The person merges that pull request" % (reason, path))
         return pr, problems, notes
-    seen = classify.with_previous_blobs(gh, "%s/%s" % (owner, repo), (pr.get("base") or {}).get("sha"), sha, files)
     decision = (classifier or classify_head)(root, "%s/%s" % (owner, repo), num, pr, seen)
     try:
         models = classify.approved_models(root)
@@ -696,6 +727,29 @@ def check(gh, owner, repo, num, pushed, root, clone=None, pause=3, sleep=time.sl
         for path, reason in kind_paths:
             notes.append(("OK", "it touches %s: %s, and the classifier lets it go" % (reason, path)))
     return pr, problems, notes
+
+
+def check_suppressions(root, files):
+    """(problems, notes) of the check suppressions the pull request adds
+    (suppressions.py): one without its reason, or a diff that cannot be read,
+    goes to the person; one with its reason passes, and is shown with it. A
+    catalog/suppressions.tsv that cannot be read stops the merge."""
+    try:
+        markers = suppressions.load_markers(root)
+    except ItmError as error:
+        return [str(error)], []
+    found, unseen = suppressions.added(files, markers)
+    problems, notes = [], []
+    for why in unseen:
+        problems.append("its new check suppressions cannot be seen: %s. The person merges that pull request" % why)
+    for path, line, name, reason in found:
+        if reason:
+            notes.append(("OK", "it adds a check suppression with its reason: %s:%s: %s -- %s"
+                          % (path, line, name, reason)))
+        else:
+            problems.append("it adds a check suppression without its reason: %s:%s: %s. The person merges that "
+                            "pull request" % (path, line, name))
+    return problems, notes
 
 
 def classify_head(root, full_name, num, pr, files):
