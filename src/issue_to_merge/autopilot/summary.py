@@ -52,12 +52,21 @@ the account of the token) merged in the period that have no row go in as
 merged by the person (itm ci --wait-merge already records the ones it saw).
 It looks in the repos of the log, of catalog/repos.tsv (in the account of
 ITM_GITHUB_OWNER), of catalog/autopilot.tsv and the work folder's own; a repo
-it cannot read is said, and the rest goes on. That is the only thing it
-writes, and only in the log.
+it cannot read is said, and the rest goes on. That, what GitHub said of each
+pull request (.itm/quality/aftermath.jsonl) and that the catch-up read every
+repo (.itm/quality/caught-up.jsonl), both for the targets, are the only things
+it writes.
+
+Last, the targets (targets.py): the last 30 days against the 30 before, the
+share merged without the person (overall and per repo) and the median to
+merge, the share reverted or with a bug after (a clean look counts from 7
+days after the merge), how long what the person merged waited from ready, the quadrant of the two by two with its
+suggestion (or too little data), and the classifier in shadow: its decisions
+against who merged and what happened after, and its last evaluation.
 """
 import datetime
 
-from .. import catalog, config, github, merges, reports
+from .. import catalog, config, github, merges, reports, targets
 from ..base import ItmError, info, warn
 from ..github import GitHubError
 from . import rounds, settings as autopilot_settings
@@ -115,7 +124,10 @@ def summary(root, days, out=info, gh=None, owner=None):
         reports.summary(root, since, out=out)
     except ItmError as error:
         warn(str(error))
-    quality(root, since, merged, history, out=out, gh=gh)
+    seen = quality(root, since, merged, history, out=out, gh=gh) or {}
+    if seen:
+        targets.remember(root, seen)
+    targets.report(root, rounds.now(), history, seen, out=out)
     return rows
 
 
@@ -151,7 +163,9 @@ def repos_to_look_at(root, owner=None):
 
 def catch_up_log(root, gh, since, owner=None, out=info):
     """The own merges of the period without a row go into the log as merged
-    by the person (merges.catch_up), repo by repo."""
+    by the person (merges.catch_up), repo by repo. A catch-up that read
+    every repo is kept for the targets: from then on the share without the
+    person is complete."""
     try:
         me = (gh.get("user") or {}).get("login")
     except GitHubError as error:
@@ -159,15 +173,19 @@ def catch_up_log(root, gh, since, owner=None, out=info):
         return 0
     if not me:
         return 0
-    added = 0
+    added, whole = 0, True
     for full_name in repos_to_look_at(root, owner):
         try:
             added += merges.catch_up(gh, root, [full_name], since, me)
         except (GitHubError, ItmError) as error:
+            whole = False
             warn("the merges of %s could not be read on GitHub: %s" % (full_name, error))
         except OSError as error:
+            whole = False
             warn("the log of merges could not be written: %s" % error)
             break
+    if whole:
+        targets.remember_catch_up(root, since)
     if added:
         out("The log of merges took %d pull request%s merged by the person on GitHub." % (
             added, "" if added == 1 else "s"))
@@ -284,7 +302,7 @@ def quality(root, since, merged, history, out=info, gh=None):
     merge_rows = [dict(row) for row in log if merges.by(row) == merges.BY_ITM]
     person_rows = [dict(row) for row in log if merges.by(row) == merges.BY_PERSON]
     if not autopilot_rows and not merge_rows and not person_rows:
-        return
+        return {}
     labels = _revert_labels(root) if gh is not None else {}
     seen = {}
     for row in autopilot_rows + merge_rows + person_rows:
@@ -314,6 +332,7 @@ def quality(root, since, merged, history, out=info, gh=None):
         if len(versions) > 1:
             for name, some in sorted(versions.items()):
                 out("  version %s: %s" % (name, quality_line(some, start)))
+    return seen
 
 
 def execute(args):
