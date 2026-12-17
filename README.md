@@ -182,15 +182,17 @@ adds what is missing; `itm doctor` warns when one of its entries is gone. An
 agent without such settings (or `ITM_AGENT=none`) is reported as unprotected:
 its manual sessions rely only on the hooks and on you.
 
-For your agent (Claude Code first; `ITM_AGENT` in `itm.env`, or `none`), `itm
-init` also installs three helper agents on a smaller model and medium effort,
+For your agent (Claude Code, Grok Build or Codex; `ITM_AGENT` in `itm.env`,
+or `none`), `itm init` also installs three helper agents on a smaller model and medium effort,
 with read-only tools: an **explorer** that finds where something is and returns
 the paths and the lines, an **output reader** that reports each failing case of
 a saved test, `itm mutate` or CI output, and a **reviewer** that checks a diff or an analysis
 against the code without knowing your session's conclusion. And two skills,
 **request** and **development**, that point to the flows. What they return is
 verified by the main session before it states it. A helper you edit is kept;
-`itm doctor` lists what is installed.
+`itm doctor` lists what is installed. Codex takes the same ones in its own
+form: the skills in `.agents/skills/`, and the helper agents as roles of its
+subagents on the command line of `itm codex` and of the autopilot.
 
 ## Commands
 

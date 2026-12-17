@@ -26,6 +26,13 @@ worktree). It runs the interactive Codex (ITM_AUTOPILOT_CODEX_COMMAND,
   - no approval prompts and no sandbox: what the hook does not deny runs,
     like a Claude Code session in auto mode;
   - no MCP server, connector, plugin, browser or computer use;
+  - the helpers of a Claude Code session, from the same definitions: the
+    skills development and request, written in .agents/skills/ of the work
+    folder (where Codex reads a project's skills; a file you edited is
+    kept), and the helper agents explorer, output-reader and reviewer as
+    roles of subagents (`-c agents=...`, the whole table for this run), each
+    with its instructions, the Codex model of its level, its effort and a
+    read-only sandbox, written in .itm/autopilot/codex-agents/;
   - the hook trusted for this run only, and the work folder as a trusted
     project for this run only. Nothing is written in ~/.codex/config.toml:
     another folder, or a bare `codex`, keeps the person's own configuration.
@@ -33,6 +40,9 @@ worktree). It runs the interactive Codex (ITM_AUTOPILOT_CODEX_COMMAND,
 Because the trust of the hooks is bypassed for this run, it refuses to open
 when a folder from the work folder down to the current one has a .codex/ of
 its own: Codex would read it as a project layer and run any hook it brings.
+It also refuses when one of those folders below the work folder has a
+.agents/skills/ (a repo's skills): a repo does not bring its own skills into
+the session.
 
 A bare `codex` in the work folder gets none of this. A command that writes
 through the shell (a redirection, sed -i) is not read as an edit; the rule
@@ -70,6 +80,8 @@ def execute(args):
     if args.dry_run:
         print(" ".join(agents._shell_line([word]) for word in argv))
         return 0
+    for line in codex.prepare_helpers(root, cfg, adapter.models):
+        print("helper   %s" % line)
     sys.stdout.flush()
     try:
         if sys.platform.startswith("win"):

@@ -23,6 +23,19 @@ The command of a session is the interactive Codex (`codex [PROMPT]`, and
   -c mcp_servers={} and --disable apps, plugins, ...
                                        no MCP server, connector or plugin: the
                                        hook also denies any mcp__ tool
+  -c agents={reviewer=..., ...}        the helper agents as roles of
+                                       subagents (roles_value)
+
+The helpers of a Claude Code session, from the same definitions
+(helpers.py): the skills (development, request) in .agents/skills/ of the
+work folder, where Codex reads the skills of a project, written before each
+launch with the record that never overwrites an edit; and the helper agents
+(explorer, output-reader, reviewer) as roles, each with its instructions,
+the Codex model of its level, its effort and a read-only sandbox, in files
+of .itm/autopilot/codex-agents/ written before each launch. A .agents/skills/
+in another folder Codex would read as the project's (a repo's, a folder
+above the work folder) refuses the launch: a repo does not bring its own
+skills into a session.
 
 Codex does not take a session id up front. itm keeps its own id (a UUID, the
 record's session_id) and writes it in the first prompt as a tag; the Codex id
@@ -32,8 +45,8 @@ through that rollout and those of its subagents (same session_id).
 
 What it does not do (docs/autopilot.md): a price in USD (only tokens), the
 weekly cap (ITM_AUTOPILOT_WEEKLY_CAP set stops the launches), the catch-up
-figures, the classifier of itm merge (an agent that cannot classify gives
-every pull request to the person), and the helper agents and skills.
+figures and the classifier of itm merge (an agent that cannot classify gives
+every pull request to the person).
 
 A manual session (`itm codex`, below) is the interactive Codex the person
 opens in the work folder with the same command line, except that the project
@@ -49,7 +62,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import agents
+from . import agents, helpers
 from .base import ItmError
 
 # The tag of the first prompt: how itm finds the rollout of the session.
@@ -184,6 +197,95 @@ def project_folders(root, marker=ROOT_MARKER):
         if os.path.lexists(str(folder / marker)):
             return list(reversed(chain[:index + 1]))
     return list(reversed(chain))
+
+
+# Where Codex reads the skills of a project, in each folder of the project.
+SKILLS = (".agents", "skills")
+# Where the roles of the helper agents are written, in the work folder.
+ROLES = agents.STATE_DIR / "codex-agents"
+
+
+def skill_layers(root, work_folder, marker=ROOT_MARKER):
+    """The .agents/skills/ folders Codex would read as the project's for a
+    session started in root, except the work folder's own (itm writes it)
+    and the person's (~/.agents, Codex reads it anyway): a repo's, or one in a
+    folder above the work folder. Any of them refuses the launch."""
+    own = (Path(work_folder).resolve().joinpath(*SKILLS),
+           Path(os.path.expanduser("~")).resolve().joinpath(*SKILLS))
+    found = []
+    for folder in project_folders(root, marker):
+        layer = folder.joinpath(*SKILLS)
+        if os.path.lexists(str(layer)) and layer not in own:
+            found.append(layer)
+    return found
+
+
+def _skills_refusal(found):
+    return ("Codex would read the skills of %s as the project's: a session gets only the skills of the work folder "
+            "and the person's own; take them out" % ", ".join(map(str, found)))
+
+
+def role_file(root, name):
+    return Path(root).resolve() / ROLES / ("%s.toml" % name)
+
+
+# Codex has no tool that only reads a file: a reader reads through the
+# shell. Its instructions (written for Claude Code's Read, Grep and Glob) get
+# this after them; the read-only sandbox holds whatever it runs.
+READ_THROUGH_SHELL = (
+    "In this Codex session you read through the shell: run only commands that read (cat, sed -n, head, tail, rg, "
+    "grep, ls, find, wc, git diff, git log, git show, git status) and never one that edits, installs, runs tests or "
+    "publishes. Your sandbox only reads.")
+
+
+def role_text(reader, model):
+    """The configuration of the role of a helper agent: its instructions
+    (with READ_THROUGH_SHELL), the Codex model of its level, its effort, and
+    a sandbox that only reads."""
+    return "\n".join([
+        "# Written by issue-to-merge before each Codex session of the work folder: any change is replaced.",
+        "model = %s" % toml_string(model),
+        "model_reasoning_effort = %s" % toml_string(reader.effort),
+        'sandbox_mode = "read-only"',
+        "developer_instructions = %s" % toml_string(reader.instructions + "\n" + READ_THROUGH_SHELL + "\n"), ""])
+
+
+def write_roles(root, models):
+    """Write the role of each helper agent (helpers.readers()) for a session
+    of the work folder root, with models (level -> Codex model)."""
+    for reader in helpers.readers():
+        path = role_file(root, reader.name)
+        helpers._no_links(Path(root).resolve(), path.relative_to(Path(root).resolve()).as_posix())
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".tmp")
+        if os.path.lexists(str(temporary)):
+            os.unlink(str(temporary))
+        with open(str(temporary), "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(role_text(reader, models[reader.level]))
+        os.replace(str(temporary), str(path))
+
+
+def roles_value(root):
+    """The roles of the helper agents as the TOML value of agents for -c: the
+    whole table, so the roles of the session are these (and Codex's own)."""
+    return "{%s}" % ",".join("%s={description=%s,config_file=%s}" % (
+        toml_string(reader.name), toml_string(reader.description), toml_string(str(role_file(root, reader.name))))
+        for reader in helpers.readers())
+
+
+def prepare_helpers(root, cfg, models):
+    """Before a session opens: the skills in .agents/skills/ of the work
+    folder (helpers.install_for, never over an edit) and the roles of the
+    helper agents. The lines to report of the skills written. With
+    ITM_AGENT=none, nothing: the work folder asked for no helpers."""
+    if helpers.agent_name(cfg) == "none":
+        return []
+    written = helpers.install_for(root, cfg, "codex")
+    try:
+        write_roles(root, models)
+    except OSError as error:
+        raise ItmError("the roles of the helper agents could not be written in %s: %s" % (Path(root) / ROLES, error))
+    return written
 
 
 def project_layers(root, marker=ROOT_MARKER):
@@ -331,7 +433,7 @@ def _deny(event, message):
 MANUAL_EDITABLE = (("repos",), ("journal",), (".itm", "wt"))
 # Folders inside those that a manual session never edits: git's own (its
 # configuration and hooks decide the controls) and an agent's configuration.
-MANUAL_GUARDED = (".git", ".codex", ".claude")
+MANUAL_GUARDED = (".git", ".codex", ".claude", ".agents")
 
 
 def _manual_work_folder(tool, data, request, root):
@@ -617,8 +719,9 @@ def manual_command(executable, root, cwd, model=None, effort=None, resume=None, 
     """The command line of a manual session opened in cwd, inside the work
     folder root: the options of an autopilot session (the hook, with
     --manual, on every tool call; nobody is asked; no connector), with the
-    work folder as the project. Refuses what Codex would run unreviewed: a
-    .codex/ in a project layer."""
+    work folder as the project, and the roles of the helper agents. Refuses
+    what Codex would run unreviewed, a .codex/ in a project layer, and the
+    skills a repo brings (a .agents/skills/ below the work folder)."""
     root, cwd = Path(root).resolve(), Path(cwd).resolve()
     if not agents._inside(cwd, root):
         raise ItmError("%s is not inside the work folder %s." % (cwd, root))
@@ -627,6 +730,9 @@ def manual_command(executable, root, cwd, model=None, effort=None, resume=None, 
         raise ItmError("Codex would read the project configuration of %s, and with the trust bypassed for the hook "
                        "of itm it would run any hook it brings: take it out, or open the session elsewhere."
                        % ", ".join(map(str, found)))
+    found = skill_layers(cwd, root, MANUAL_ROOT_MARKER)
+    if found:
+        raise ItmError("%s, or open the session elsewhere." % _skills_refusal(found))
     if model is not None and not agents._MODEL_RE.match(model):
         raise ItmError("%r is not a model name" % (model,))
     if effort is not None and effort not in agents.EFFORTS:
@@ -645,7 +751,7 @@ def manual_command(executable, root, cwd, model=None, effort=None, resume=None, 
     argv += ["--sandbox", "danger-full-access", "--ask-for-approval", "never",
              "--dangerously-bypass-hook-trust", "--enable", "hooks",
              "-c", "hooks.PreToolUse=%s" % hooks, "-c", "hooks.PermissionRequest=%s" % hooks,
-             "-c", "mcp_servers={}",
+             "-c", "mcp_servers={}", "-c", "agents=%s" % roles_value(root),
              "-c", "project_root_markers=[%s]" % toml_string(MANUAL_ROOT_MARKER),
              "-c", "projects={%s={trust_level=\"trusted\"}}" % toml_string(str(root))]
     for feature in DISABLED_FEATURES:
@@ -696,13 +802,15 @@ def _waits_for_person(text, marks):
 
 class Codex(agents.Adapter):
     name = "codex"
-    helpers = None
     # The default models of each level, overridable by ITM_AUTOPILOT_CODEX_<LEVEL>
     # and by the levels of catalog/models.tsv.
     models = {"small": "gpt-6-luna", "medium": "gpt-6.2-sol", "large": "gpt-6.3-astra"}
     watches = True
     # Its manual sessions open with this command, not with a settings file.
     manual_launcher = "itm codex"
+    # The skills of Claude Code, where Codex reads a project's; the helper
+    # agents go as roles on the command line (roles_value).
+    helpers = (("claude/skills", ".agents/skills"),)
 
     def __init__(self, cfg=None, home=None):
         super().__init__(cfg)
@@ -752,17 +860,23 @@ class Codex(agents.Adapter):
             return ("Codex would read the project configuration of %s, and with the trust bypassed for the hook of "
                     "itm it would run any hook it brings; take it out of the work folder and the folders above it up "
                     "to the one with .git" % ", ".join(map(str, found)))
+        found = skill_layers(root, root)
+        if found:
+            return "%s of the folders above the work folder up to the one with .git" % _skills_refusal(found)
         if launcher == "headless":
             return ("the interactive Codex needs a terminal and the headless launcher gives it none; use tmux or "
                     "command (ITM_AUTOPILOT_LAUNCHER)")
         return None
 
     def prepare(self, root):
-        """Nothing to write: the hook goes on the command line. It refuses
-        what not_launchable refuses (a resume goes through here too)."""
+        """The hook goes on the command line; the helpers are written: the
+        skills in .agents/skills/ of the work folder and the roles of the
+        helper agents (prepare_helpers). It refuses what not_launchable
+        refuses (a resume goes through here too)."""
         reason = self.not_launchable(root)
         if reason:
             raise ItmError("%s: nothing is launched." % reason)
+        prepare_helpers(root, self.cfg, self.models)
         return None
 
     def options(self, root, model, effort):
@@ -779,6 +893,8 @@ class Codex(agents.Adapter):
                 "--enable", "hooks",
                 "-c", "hooks.PreToolUse=%s" % hooks, "-c", "hooks.PermissionRequest=%s" % hooks,
                 "-c", "mcp_servers={}",
+                # The helper agents, written by prepare().
+                "-c", "agents=%s" % roles_value(root),
                 # The project layers are the ones prepare() checked.
                 "-c", "project_root_markers=[%s]" % toml_string(ROOT_MARKER),
                 # The work folder trusted for this run only: the interactive
@@ -964,8 +1080,9 @@ class Codex(agents.Adapter):
     def manual_notes(self):
         return [
             "a manual Codex session is protected only when it is opened with `itm codex` (in the work folder or "
-            "any folder inside it): the itm hook on every tool call, no approvals, no connectors, and the AGENTS.md "
-            "of the work folder; a bare `codex` gets none of that",
+            "any folder inside it): the itm hook on every tool call, no approvals, no connectors, the AGENTS.md "
+            "of the work folder, the skills of .agents/skills/ and the helper agents as roles of subagents; a bare "
+            "`codex` gets none of that",
         ]
 
     def watch(self, text, marks=(agents.PERSON_MARK,)):
