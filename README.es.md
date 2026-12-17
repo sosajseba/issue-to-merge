@@ -184,8 +184,8 @@ entradas y solo agrega lo que falta; `itm doctor` avisa cuando falta una de sus
 entradas. Un agente sin esos permisos (o `ITM_AGENT=none`) se informa como
 desprotegido: sus sesiones manuales dependen solo de los hooks y de vos.
 
-Para tu agente (primero Claude Code; `ITM_AGENT` en `itm.env`, o `none`), `itm
-init` instala además tres agentes auxiliares en un modelo más chico y con
+Para tu agente (Claude Code, Grok Build o Codex; `ITM_AGENT` en `itm.env`, o
+`none`), `itm init` instala además tres agentes auxiliares en un modelo más chico y con
 esfuerzo medio, con herramientas de solo lectura: un **explorador** que busca
 dónde está algo y devuelve las rutas y las líneas, un **lector de salidas** que informa cada caso
 que falló de una salida guardada de tests, de `itm mutate` o del CI, y un
@@ -193,7 +193,9 @@ que falló de una salida guardada de tests, de `itm mutate` o del CI, y un
 conclusión de tu sesión. Y dos skills, **request** y **development**, que
 apuntan a los flujos. Lo que devuelven lo verifica la sesión principal antes
 de afirmarlo. Un auxiliar que editás se conserva; `itm doctor` lista lo
-instalado.
+instalado. Codex recibe los mismos en su forma: las skills en
+`.agents/skills/`, y los agentes auxiliares como roles de sus subagentes en la
+línea de comando de `itm codex` y del autopiloto.
 
 ## Comandos
 

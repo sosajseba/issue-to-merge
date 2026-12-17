@@ -21,6 +21,12 @@ Grok's own rules, on the command line:
   --deny Bash(gh:*), curl, wget, terraform plan and apply (agents.DENY_RULES)
   --deny mcp__*                        no MCP tool
   --deny Read(<the person's auth.json>)
+  --rules <the model of each helper agent>
+                                       the helper agents of .claude/agents/
+                                       name a Claude Code model, which a Grok
+                                       plan may not include: the session
+                                       spawns each with the model of its
+                                       level (reader_rules)
 
 gh, curl and wget are denied by those rules alone (by path or inside bash -c
 too). The rest of the gate is the permission hook, `itm autopilot permission
@@ -62,7 +68,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import agents, codex
+from . import agents, codex, helpers
 from .base import ItmError
 
 HOME = agents.STATE_DIR / "grok-home"
@@ -129,6 +135,15 @@ def auth_path(environ=None):
     environ = os.environ if environ is None else environ
     own = environ.get("GROK_AUTH_PATH")
     return Path(os.path.expanduser(own)) if own else person_home(environ) / "auth.json"
+
+
+def reader_rules(models):
+    """The rule, appended to the system prompt of a session, that names the
+    model of each helper agent: the Grok model of the level its definition
+    names (helpers.readers())."""
+    return ("The helper agents of the work folder (.claude/agents/) name a Claude Code model in their definition: "
+            "when you spawn one, pass the model of its level instead: %s."
+            % ", ".join("%s with model %s" % (reader.name, models[reader.level]) for reader in helpers.readers()))
 
 
 def _pairs(argv):
@@ -426,7 +441,7 @@ def _waits_for_person(text, marks):
 class Grok(agents.Adapter):
     name = "grok"
     # Grok reads the agents and skills of .claude/: the helpers of Claude Code.
-    helpers = ("claude", ".claude")
+    helpers = (("claude", ".claude"),)
     # The default models of each level, overridable by ITM_AUTOPILOT_GROK_<LEVEL>
     # and by the levels of catalog/models.tsv; any model `grok models` lists.
     models = {"small": "grok-4.6", "medium": "grok-4.7", "large": "claude-opus-5-5"}
@@ -738,6 +753,7 @@ class Grok(agents.Adapter):
             argv += ["--deny", rule]
         # The person's login: the session has its path, not its content.
         argv += ["--deny", "Read(%s)" % agents._portable(auth_path())]
+        argv += ["--rules", reader_rules(self.models)]
         return argv
 
     def command(self, root, session_id, prompt, model, effort, resume=False):
@@ -907,7 +923,9 @@ class Grok(agents.Adapter):
     def manual_notes(self):
         return [
             "a manual Grok Build session reads .claude/settings.json (its deny, ask and allow rules), AGENTS.md, "
-            "CLAUDE.md and the helper agents and skills of .claude/",
+            "CLAUDE.md and the helper agents and skills of .claude/; a helper agent names a Claude Code model "
+            "(haiku, sonnet), and with a plan that does not include it the session has to spawn it with a Grok "
+            "model",
             "it does not get Claude Code's auto mode: what no rule decides goes to Grok's own mode (auto-review by "
             "default), and in always-approve an ask rule asks only for a shell command",
         ]

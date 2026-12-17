@@ -176,11 +176,14 @@ command (a diff, a log, a file from another branch) is left in a file by
 whoever calls them.
 
 `itm init` installs the three for the agent of the work folder (for Claude
-Code, in `.claude/agents/`): `explorer`, `output-reader` and `reviewer`, with
-read-only tools and medium effort (not the session's), and two skills that point to these flows, `request` and
-`development`. A file you edit is yours: `itm init` keeps it. With an agent
-that has no support for helper agents (`itm doctor` says so), the main
-session does that reading itself, with the same rules.
+Code and Grok Build, in `.claude/agents/`): `explorer`, `output-reader` and
+`reviewer`, with read-only tools and medium effort (not the session's), and two skills that point to these flows, `request` and
+`development`. A file you edit is yours: `itm init` keeps it. A Codex session
+gets the same ones from the same files: the skills in `.agents/skills/`, and
+the three helper agents as roles of its subagents, which read through the
+shell in a sandbox that only reads. With an agent that has no support for
+helper agents (`itm doctor` says so), the main session does that reading
+itself, with the same rules.
 
 - **Goes to a reader:** reading a lot to get a little, what can be read in
   parallel, and a second look.

@@ -290,5 +290,68 @@ class DoctorHelpersTest(unittest.TestCase):
         self.assertIn("[..]  there is no adapter for the agent 'other-agent'", out)
 
 
+class OneSourceTest(unittest.TestCase):
+    """The helpers of every agent come from the files itm init writes for
+    Claude Code, and stay in sync with them."""
+
+    def test_every_agent_with_helpers_takes_them_from_the_claude_files(self):
+        from issue_to_merge import codex, grok  # noqa: F401 - registers the adapters
+        source = Path(helpers.SOURCE)
+        for name, adapter in agents.ADAPTERS.items():
+            for folder, _ in adapter.helpers or ():
+                self.assertTrue(folder == "claude" or folder.startswith("claude/"), name)
+                self.assertTrue((source / folder).is_dir(), name)
+        self.assertEqual(sorted(path.name for path in source.iterdir()), ["claude"])
+
+    def test_codex_installs_the_same_skills(self):
+        from issue_to_merge import codex  # noqa: F401
+        _, files, _ = helpers.files_for(None, "codex")
+        _, claude_files, _ = helpers.files_for(None, "claude")
+        skills = {rel[len(".agents/skills/"):]: src for rel, src in files}
+        self.assertEqual(skills, {rel[len(".claude/skills/"):]: src for rel, src in claude_files
+                                  if rel.startswith(".claude/skills/")})
+
+    def test_the_readers_are_the_claude_definitions(self):
+        found = {reader.name: reader for reader in helpers.readers()}
+        self.assertEqual(sorted(found), ["explorer", "output-reader", "reviewer"])
+        for path in Path(helpers.READERS).glob("*.md"):
+            text = path.read_text(encoding="utf-8")
+            keys = front_matter(text)
+            reader = found[keys["name"]]
+            self.assertEqual(reader.description, keys["description"])
+            self.assertEqual(reader.effort, keys["effort"])
+            self.assertEqual(reader.level, helpers.READER_LEVELS[keys["model"]])
+            self.assertEqual(reader.instructions.strip(), text.split("\n---\n", 1)[1].strip())
+
+    def test_codex_roles_and_grok_rules_carry_every_reader(self):
+        from issue_to_merge import codex, grok
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        models = {"small": "model-s", "medium": "model-m", "large": "model-l"}
+        codex.write_roles(tmp, models)
+        rules = grok.reader_rules(models)
+        for reader in helpers.readers():
+            text = codex.role_file(tmp, reader.name).read_text(encoding="utf-8")
+            self.assertIn(codex.toml_string(reader.instructions + "\n" + codex.READ_THROUGH_SHELL + "\n"), text)
+            self.assertIn('model = "%s"' % models[reader.level], text)
+            self.assertIn('model_reasoning_effort = "%s"' % reader.effort, text)
+            self.assertIn(codex.toml_string(reader.description), codex.roles_value(tmp))
+            self.assertIn("%s with model %s" % (reader.name, models[reader.level]), rules)
+
+    def test_a_definition_another_agent_cannot_run_is_refused(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        good = "---\nname: demo\ndescription: reads\ntools: Read, Grep\nmodel: haiku\neffort: low\n---\n\nRead.\n"
+        write(str(tmp / "demo.md"), good)
+        with mock.patch.object(helpers, "READERS", tmp):
+            self.assertEqual(helpers.readers()[0].level, "small")
+            for bad in (good.replace("haiku", "gpt-x"), good.replace("low", "extreme"),
+                        good.replace("Read, Grep", "Read, Bash"), good.replace("name: demo", "name: other"),
+                        "no frontmatter\n"):
+                write(str(tmp / "demo.md"), bad)
+                with self.assertRaises(Exception, msg=bad):
+                    helpers.readers()
+
+
 if __name__ == "__main__":
     unittest.main()

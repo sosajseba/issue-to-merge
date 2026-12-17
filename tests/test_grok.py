@@ -267,6 +267,20 @@ class CommandTest(Folder):
             argv = grok.Grok().command(self.root, SID, "x", "grok-4.7", "low")
         self.assertEqual(argv[argv.index("Read(%s)" % agents._portable(self.tmp / "auth.json")) - 1], "--deny")
 
+    def test_the_helper_agents_get_the_grok_model_of_their_level(self):
+        # Their definitions name a Claude Code model, which a Grok plan may not
+        # include: the session is told the model of each one's level.
+        adapter = grok.Grok(Config({"ITM_AUTOPILOT_GROK_SMALL": "grok-demo-small"}))
+        for resume in (False, True):
+            argv = adapter.command(self.root, SID, "x", "grok-4.7", "low", resume=resume)
+            rules = argv[argv.index("--rules") + 1]
+            self.assertIn("explorer with model grok-demo-small", rules)
+            self.assertIn("output-reader with model grok-demo-small", rules)
+            self.assertIn("reviewer with model %s" % adapter.models["medium"], rules)
+        adapter.use_catalog(agents.ModelCatalog(levels={"medium": "muse-spark-1.3"}))
+        argv = adapter.command(self.root, SID, "x", "grok-4.7", "low")
+        self.assertIn("reviewer with model muse-spark-1.3", argv[argv.index("--rules") + 1])
+
     def test_a_resumed_session_keeps_its_id(self):
         argv = grok.Grok().command(self.root, SID, "go on", "grok-4.7", "medium", resume=True)
         self.assertEqual(argv[1:3], ["--resume", SID])

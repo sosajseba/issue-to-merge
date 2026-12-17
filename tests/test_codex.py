@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from issue_to_merge import agents, codex
+from issue_to_merge import agents, codex, helpers
 from issue_to_merge.base import ItmError
 from issue_to_merge.config import Config
 
@@ -383,6 +383,103 @@ class CommandTest(Folder):
             self.root, SID, "x", "m", "low")[0], "/opt/codex")
 
 
+def roles(argv):
+    """The table of roles of a command line (-c agents=...), parsed, or None
+    before Python 3.11 (no tomllib)."""
+    found = [argv[i + 1] for i, word in enumerate(argv[:-1]) if word == "-c" and argv[i + 1].startswith("agents=")]
+    assert len(found) == 1, found
+    for name in ("explorer", "output-reader", "reviewer"):
+        assert '"%s"={description=' % name in found[0], found[0]
+    try:
+        import tomllib
+    except ImportError:
+        return None
+    return tomllib.loads(found[0])["agents"]
+
+
+class HelpersTest(Folder):
+    """The skills and the helper agents of a Codex session."""
+
+    def test_prepare_writes_the_skills_and_the_roles(self):
+        adapter = codex.Codex(Config({"ITM_AUTOPILOT_CODEX_MEDIUM": "gpt-demo-medium"}), home=self.home)
+        adapter.prepare(self.root)
+        source = Path(helpers.SKILLS)
+        for name in ("development", "request"):
+            self.assertEqual((self.root / ".agents" / "skills" / name / "SKILL.md").read_bytes(),
+                             (source / name / "SKILL.md").read_bytes().replace(b"\r\n", b"\n"))
+        reviewer = (self.root / codex.ROLES / "reviewer.toml").read_text(encoding="utf-8")
+        self.assertIn('model = "gpt-demo-medium"', reviewer)
+        self.assertIn('model_reasoning_effort = "medium"', reviewer)
+        self.assertIn('sandbox_mode = "read-only"', reviewer)
+        self.assertIn('model = "%s"' % adapter.models["small"],
+                      (self.root / codex.ROLES / "explorer.toml").read_text(encoding="utf-8"))
+
+    def test_the_roles_on_the_command_line(self):
+        adapter = codex.Codex(home=self.home)
+        adapter.prepare(self.root)
+        argv = adapter.command(self.root, SID, "x", "m", "low")
+        table = roles(argv)
+        if table is None:
+            return
+        self.assertEqual(sorted(table), ["explorer", "output-reader", "reviewer"])
+        for name, role in table.items():
+            self.assertEqual(Path(role["config_file"]), (self.root / codex.ROLES / ("%s.toml" % name)).resolve())
+            self.assertTrue(Path(role["config_file"]).is_file())
+            self.assertTrue(role["description"])
+
+    def test_an_edited_skill_is_kept(self):
+        write(self.root / ".agents" / "skills" / "development" / "SKILL.md", "my own flow\n")
+        codex.Codex(home=self.home).prepare(self.root)
+        self.assertEqual((self.root / ".agents" / "skills" / "development" / "SKILL.md").read_text(encoding="utf-8"),
+                         "my own flow\n")
+
+    def test_a_link_on_the_way_is_not_written_through(self):
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        try:
+            os.symlink(str(elsewhere), str(self.root / ".agents"))
+        except (OSError, NotImplementedError):
+            self.skipTest("no symbolic links here")
+        with self.assertRaisesRegex(ItmError, "symbolic link"):
+            codex.Codex(home=self.home).prepare(self.root)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_none_writes_no_helpers(self):
+        codex.Codex(Config({"ITM_AGENT": "none"}), home=self.home).prepare(self.root)
+        self.assertFalse((self.root / ".agents").exists())
+        self.assertFalse((self.root / codex.ROLES).exists())
+
+    def test_a_link_on_the_way_to_the_roles_is_not_written_through(self):
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        try:
+            os.symlink(str(elsewhere), str(self.root / ".itm"))
+        except (OSError, NotImplementedError):
+            self.skipTest("no symbolic links here")
+        with self.assertRaisesRegex(ItmError, "symbolic link"):
+            codex.Codex(home=self.home).prepare(self.root)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_skills_a_repo_or_a_folder_above_brings_refuse_the_launch(self):
+        adapter = codex.Codex(home=self.home)
+        # The work folder's own, and a repo's (not read from the work folder).
+        write(self.root / ".agents" / "skills" / "mine" / "SKILL.md", "---\nname: mine\n---\n")
+        write(self.worktree / ".agents" / "skills" / "theirs" / "SKILL.md", "---\nname: theirs\n---\n")
+        self.assertIsNone(adapter.not_launchable(self.root, "tmux"))
+        # A folder above, read as the project's without a .git in the work folder.
+        write(self.tmp / ".agents" / "skills" / "above" / "SKILL.md", "---\nname: above\n---\n")
+        self.assertIn("skills of %s" % (self.tmp / ".agents" / "skills"), adapter.not_launchable(self.root, "tmux"))
+        with self.assertRaisesRegex(ItmError, "nothing is launched"):
+            adapter.prepare(self.root)
+        (self.root / ".git").mkdir()
+        self.assertIsNone(adapter.not_launchable(self.root, "tmux"))
+
+    def test_the_skills_of_the_person_are_not_refused(self):
+        write(self.tmp / ".agents" / "skills" / "own" / "SKILL.md", "---\nname: own\n---\n")
+        with mock.patch.dict(os.environ, {"HOME": str(self.tmp), "USERPROFILE": str(self.tmp)}):
+            self.assertIsNone(codex.Codex(home=self.home).not_launchable(self.root, "tmux"))
+
+
 class RolloutTest(Folder):
     def setUp(self):
         super().setUp()
@@ -638,7 +735,8 @@ class ManualHookTest(Folder):
         self.assertIn("Bash(env)", self.reason(shell("env", self.repo), SESSION))
 
     def test_git_and_agent_folders_of_a_repo_are_not_edited(self):
-        for target in (".git/config", ".git/hooks/pre-commit", ".codex/config.toml", ".claude/settings.json"):
+        for target in (".git/config", ".git/hooks/pre-commit", ".codex/config.toml", ".claude/settings.json",
+                       ".agents/skills/mine/SKILL.md"):
             self.assertIn("does not edit", self.reason(patch(self.repo, "*** Add File: %s" % target)), target)
 
     def test_manual_is_only_for_codex(self):
@@ -792,6 +890,36 @@ class ManualCommandTest(Folder):
         with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root / ".codex")}):
             codex.manual_command("codex", self.root, self.repo)
 
+    def test_the_roles_of_a_manual_session(self):
+        table = roles(self.command())
+        if table is not None:
+            self.assertEqual(sorted(table), ["explorer", "output-reader", "reviewer"])
+
+    def test_the_skills_of_a_repo_refuse_it(self):
+        write(self.root / ".agents" / "skills" / "mine" / "SKILL.md", "---\nname: mine\n---\n")
+        self.command()
+        for layer in (self.repo / ".agents" / "skills", self.root / "repos" / ".agents" / "skills"):
+            write(layer / "theirs" / "SKILL.md", "---\nname: theirs\n---\n")
+            with self.assertRaises(ItmError) as caught:
+                self.command()
+            self.assertIn(str(layer), str(caught.exception))
+            shutil.rmtree(str(layer.parent))
+        self.command()
+
+    def test_itm_codex_writes_the_helpers_before_it_opens(self):
+        env = {k: v for k, v in os.environ.items() if k != agents.SESSION_VARIABLE}
+        env["CODEX_HOME"] = str(self.home)
+        write(self.root / "itm.env", "ITM_AUTOPILOT_CODEX_COMMAND=%s\n" % (self.tmp / "no-codex-here").as_posix())
+        with mock.patch.dict(os.environ, env, clear=True):
+            code, out, err = run_itm("codex", "--dry-run", cwd=str(self.repo))
+            self.assertEqual(code, 0, err)
+            # A dry run writes nothing.
+            self.assertFalse((self.root / ".agents").exists())
+            run_itm("codex", cwd=str(self.repo))
+        self.assertTrue((self.root / ".agents" / "skills" / "development" / "SKILL.md").is_file())
+        for name in ("explorer", "output-reader", "reviewer"):
+            self.assertTrue((self.root / codex.ROLES / ("%s.toml" % name)).is_file(), name)
+
     def test_itm_codex_dry_run(self):
         env = {k: v for k, v in os.environ.items() if k != agents.SESSION_VARIABLE}
         env["CODEX_HOME"] = str(self.home)
@@ -833,7 +961,10 @@ class WorkFolderTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("launcher codex: a manual session opens with `itm codex`", out)
         self.assertNotIn("unprotected", out)
-        self.assertIn("has no support for helper agents or skills", out)
+        # The skills of Claude Code where Codex reads a project's; the helper
+        # agents go on the command line of the session.
+        for name in ("development", "request"):
+            self.assertIn("helper   .agents/skills/%s/SKILL.md (created)" % name, out)
         self.assertFalse(os.path.exists(os.path.join(self.folder, ".claude")))
         self.assertFalse(os.path.exists(os.path.join(self.folder, ".codex")))
         code, out, err = run_itm("doctor", cwd=self.folder)

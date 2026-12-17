@@ -21,9 +21,12 @@ The folder gets:
   .claude/settings.json    the permissions of a manual session of Claude Code:
                            what it denies, what it asks and which itm commands
                            it runs without asking
-  .claude/agents/          for Claude Code (the agent of ITM_AGENT): three
-  .claude/skills/          helper agents, explorer, output-reader and reviewer,
-                           and two skills, request and development
+  .claude/agents/          for Claude Code and Grok Build (the agent of
+  .claude/skills/          ITM_AGENT): three helper agents, explorer,
+                           output-reader and reviewer, and two skills, request
+                           and development
+  .agents/skills/          for Codex: the same two skills (its helper agents
+                           go on the command line of its session)
 
 The helper agents read and report, with read-only tools; the skills point to
 the flows in .itm/rules/. ITM_AGENT=none installs neither, and an agent
@@ -66,7 +69,7 @@ _ITM_ENV = """\
 # This file also marks the folder as an issue-to-merge work folder.
 #
 # The coding agent of this folder, for its helper agents and skills (itm init
-# installs them): claude (the default) or none.
+# installs them): claude (the default), grok, codex or none.
 # ITM_AGENT=claude
 """
 
