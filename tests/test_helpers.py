@@ -295,7 +295,7 @@ class OneSourceTest(unittest.TestCase):
     Claude Code, and stay in sync with them."""
 
     def test_every_agent_with_helpers_takes_them_from_the_claude_files(self):
-        from issue_to_merge import codex, grok  # noqa: F401 - registers the adapters
+        from issue_to_merge import codex, grok  # noqa: F401 -- imported to register the adapters
         source = Path(helpers.SOURCE)
         for name, adapter in agents.ADAPTERS.items():
             for folder, _ in adapter.helpers or ():
@@ -304,7 +304,7 @@ class OneSourceTest(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in source.iterdir()), ["claude"])
 
     def test_codex_installs_the_same_skills(self):
-        from issue_to_merge import codex  # noqa: F401
+        from issue_to_merge import codex  # noqa: F401 -- imported to register the adapter
         _, files, _ = helpers.files_for(None, "codex")
         _, claude_files, _ = helpers.files_for(None, "claude")
         skills = {rel[len(".agents/skills/"):]: src for rel, src in files}
