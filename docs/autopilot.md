@@ -406,6 +406,61 @@ to compare against:
   per pull request: the revert label or a merged pull request titled
   "Revert" that names it marks it reverted, and an issue with the `bug`
   label, opened after the merge, that names it counts as a bug it caused.
+  What GitHub said is kept in `.itm/quality/aftermath.jsonl`, so the targets
+  below use it without reading GitHub again.
+
+### The targets: speed against quality
+
+After the quality, the summary pairs one speed target with one quality target,
+over the last 30 days against the 30 before (when the log is shorter, it says
+how many days the earlier window covers), and names the quadrant of the two by
+two they fall in, with a suggestion. It decides nothing.
+
+- **Speed:** the share of the merged own pull requests that merged without
+  the person (`by: itm`: autopilot and manual sessions), overall and per repo,
+  and the median hours from the pull request opened to the merge. A revert
+  pull request of the autopilot is left out: it corrects another merge. The
+  person's merges reach the log only through `itm ci --wait-merge` and the
+  catch-up of `--quality`, back `--days`: each catch-up that read every repo
+  is kept in `.itm/quality/caught-up.jsonl`, and the windows are compared
+  only when consecutive catch-ups cover both up to the last day (otherwise it
+  says from when they are covered; `itm autopilot summary --quality --days
+  60` covers them once).
+- **Quality:** the share reverted or with a bug after, over those judged: a
+  revert session, or what `--quality` read on GitHub (in this run or kept from
+  an earlier one, with when it looked). A bug takes time to show up: a clean
+  look counts only when it was made 7 days or more after the merge.
+  `--quality` still reads only the pull requests of its `--days`, so a merge
+  never looked at, or looked at too early, counts as not judged until a run
+  whose `--days` covers it looks again (`--days 60`: both windows).
+- **Waiting for the person:** of what the person merged, the median hours from
+  ready to the merge. Ready is the later of two hand-overs before the merge:
+  the first `itm merge` of the last head that reached the classifier (every
+  other control passed, CI green, in `.itm/classify/decisions.jsonl`), and
+  the last autopilot session that ended `needs-person` with that pull
+  request. The line says how many had one.
+- **The two by two**, with the person's merges caught up in both windows and
+  at least 10 merged and 10 judged in each (otherwise it says there is too
+  little data, and why). Slower: the share without the person fell more than
+  5 points, or the median to merge grew more than 25% and by half an hour or
+  more; when the share and the median disagree, slower wins. Worse: the share
+  reverted or with a bug after grew more than 5 points. Faster (or the same) and not worse: keep going. Faster and
+  worse: add tests or controls for what got through, the retro of each one
+  (`.itm/rules/flows/improvements.md`). Slower and not worse: look for the new
+  bottleneck; the line gives the CI rounds, the `itm sync-main` runs of the
+  autopilot sessions and the wait for the person of each window. Slower and
+  worse: tighten (more goes to the person) until it recovers.
+- **The classifier in shadow:** of the pull requests of the last 30 days that
+  carry a shadow decision (the one `itm merge` recorded in its row of the log
+  or, for what the person merged, the last kept decision before the merge of
+  instructions and a model that `catalog/classify.tsv` does not approve), the
+  counts of each decision by who merged and what happened after (reverted,
+  with a bug after, clean, not looked at), and the date and result of the last
+  `itm classify evaluate`, or that there is none.
+
+It reads the log of merges, the history of the autopilot, the decisions, the
+evaluations and the approvals of the classifier and its two files in
+`.itm/quality/`: no network call of its own.
 
 ### What the sessions reported without stopping
 

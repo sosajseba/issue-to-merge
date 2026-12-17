@@ -404,7 +404,64 @@ para comparar:
   vez por pull request: la etiqueta revert o un pull request mergeado con
   título "Revert" que lo nombra lo marcan revertido, y un issue con la
   etiqueta `bug`, abierto después del merge, que lo nombra cuenta como un bug
-  que causó.
+  que causó. Lo que dijo GitHub queda en `.itm/quality/aftermath.jsonl`, para
+  que los objetivos de abajo lo usen sin volver a leer GitHub.
+
+### Los objetivos: velocidad contra calidad
+
+Después de la calidad, el resumen junta un objetivo de velocidad con uno de
+calidad, en los últimos 30 días contra los 30 anteriores (si el registro es
+más corto, dice cuántos días cubre la ventana anterior), y nombra el cuadrante
+del dos por dos en que caen, con una sugerencia. No decide nada.
+
+- **Velocidad:** la parte de los pull requests propios mergeados que se
+  mergearon sin la persona (`by: itm`: sesiones del autopiloto y manuales), en
+  total y por repo, y la mediana de horas desde que se abrió el pull request
+  hasta el merge. Un pull request de reversión del autopiloto queda afuera:
+  corrige otro merge. Los merges de la persona llegan al registro solo por
+  `itm ci --wait-merge` y por la puesta al día de `--quality`, hacia atrás
+  `--days`: cada puesta al día que leyó todos los repos queda en
+  `.itm/quality/caught-up.jsonl`, y las ventanas se comparan solo cuando
+  puestas al día seguidas cubren las dos hasta el último día (si no, dice
+  desde cuándo están cubiertas; `itm autopilot summary --quality --days 60`
+  las cubre una vez).
+- **Calidad:** la parte revertida o con un bug después, sobre los juzgados:
+  una sesión de reversión, o lo que `--quality` leyó en GitHub (en esta
+  corrida o guardado de una anterior, con cuándo miró). Un bug tarda en
+  aparecer: una mirada limpia cuenta solo si se hizo 7 días o más después del
+  merge. `--quality` sigue leyendo solo los pull requests de sus `--days`, así
+  que un merge que nunca se miró, o que se miró muy pronto, cuenta como no
+  juzgado hasta que una corrida cuyos `--days` lo cubren lo mira de nuevo
+  (`--days 60`: las dos ventanas).
+- **La espera de la persona:** de lo que mergeó la persona, la mediana de
+  horas desde que estuvo listo hasta el merge. Listo es la más tardía de dos
+  entregas antes del merge: el primer `itm merge` del último head que llegó al
+  clasificador (todos los demás controles pasaron, CI en verde, en
+  `.itm/classify/decisions.jsonl`), y la última sesión del autopiloto que
+  terminó `needs-person` con ese pull request. La línea dice cuántos tenían
+  una.
+- **El dos por dos**, con los merges de la persona puestos al día en las dos
+  ventanas y al menos 10 mergeados y 10 juzgados en cada una (si no, dice que
+  hay pocos datos, y por qué). Más lento: la parte sin la persona bajó más de
+  5 puntos, o la mediana hasta el merge creció más de 25% y en media hora o
+  más; si la parte y la mediana no coinciden, gana más lento. Peor: la parte revertida o con un bug después subió más de 5 puntos.
+  Más rápido (o igual) y no peor: seguir. Más rápido y peor: sumar tests o
+  controles para lo que se escapó, la retro de cada uno
+  (`.itm/rules/flows/improvements.md`). Más lento y no peor: buscar el nuevo
+  cuello de botella; la línea da las vueltas de CI, los `itm sync-main` de las
+  sesiones del autopiloto y la espera de la persona de cada ventana. Más lento
+  y peor: ajustar (más va a la persona) hasta que se recupere.
+- **El clasificador en sombra:** de los pull requests de los últimos 30 días
+  que tienen una decisión en sombra (la que `itm merge` anotó en su fila del
+  registro o, para lo que mergeó la persona, la última decisión guardada antes
+  del merge, de instrucciones y modelo que `catalog/classify.tsv` no aprueba),
+  la cuenta de cada decisión por quién mergeó y qué pasó después (revertido,
+  con un bug después, limpio, sin mirar), y la fecha y el resultado del último
+  `itm classify evaluate`, o que no hay.
+
+Lee el registro de merges, el historial del autopiloto, las decisiones, las
+evaluaciones y las aprobaciones del clasificador y sus dos archivos de
+`.itm/quality/`: ninguna llamada de red propia.
 
 ### Lo que las sesiones reportaron sin frenar
 
