@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from issue_to_merge import __version__, merges
+from issue_to_merge import __version__, merges, targets
 from issue_to_merge.autopilot import rounds, summary as autopilot_summary
 from issue_to_merge.github import GitHubError
 
@@ -280,6 +280,21 @@ class QualityTest(PassCase):
         self.assertEqual(self.writes(), [], "--quality only reads")
         asked = [r.path for r in self.gh_server.requests if r.path.endswith("/timeline")]
         self.assertEqual(sorted(asked), sorted(set(asked)), "once per pull request")
+
+    def test_with_quality_what_github_said_is_kept_for_the_targets(self):
+        self.log_row(12)
+        self.log_row(13)
+        self.fake.pull(12)
+        self.fake.pull(13, labels=["revert"])
+        self.timeline(12, [self.mention(40, "It breaks", "2026-01-05T00:00:00Z", labels=["bug"])])
+        self.timeline(13, [])
+        lines = self.summary(gh=self.gh_server.client())
+        self.assertEqual(targets.remembered(self.root), {
+            (FULL.lower(), 12): {"reverted": False, "bugs": [40], "looked": mock.ANY},
+            (FULL.lower(), 13): {"reverted": True, "bugs": [], "looked": mock.ANY}})
+        self.assertIn("  Quality: reverted or with a bug after 2 of 2 (100%) judged against 0 of 0.", lines)
+        offline = self.summary()
+        self.assertIn("  Quality: reverted or with a bug after 2 of 2 (100%) judged against 0 of 0.", offline)
 
     def test_a_pull_request_that_cannot_be_read_is_said(self):
         self.log_row(12)
