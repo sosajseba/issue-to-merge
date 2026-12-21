@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 
 from . import config
-from .base import ItmError
+from .base import ItmError, warn
 
 INSTRUCTIONS = Path(__file__).with_name("classify.md")
 PERSON_KINDS = ("credentials", "permissions", "controls", "publishing", "unclear")
@@ -224,28 +224,37 @@ def prompt(title, body, diff):
 
 def answering(adapter, model, run=None, timeout=RESOLVE_TIMEOUT):
     """The id of the model that answers now when `model` is asked for, or None
-    if it cannot be known. The agent says it once per run (it is kept in the
-    adapter); a failure is not kept."""
+    if it cannot be known. The agent is asked once per run (what it said, or
+    that it failed, is kept in the adapter), and a failure warns: without the
+    id every decision is asked again."""
     known = adapter.__dict__.setdefault("_answering", {})
-    if model in known:
-        return known[model]
+    if model not in known:
+        known[model], problem = _resolve(adapter, model, run, timeout)
+        if problem:
+            warn("which model %s names now is not known (%s): the kept decisions of the classifier are not reused"
+                 % (model, problem))
+    return known[model]
+
+
+def _resolve(adapter, model, run, timeout):
+    """(id, None), or None and why it is not known."""
     try:
         command = adapter.resolve_command(model)
-    except (ItmError, NotImplementedError):
-        return None
+    except (ItmError, NotImplementedError) as error:
+        return None, "the agent cannot say it%s" % (": %s" % error if str(error) else "")
     folder = tempfile.mkdtemp(prefix="itm-classify-")
     run = run or RUN or subprocess.run
     try:
         done = run(command, input=b"", stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, cwd=folder)
         output = done.stdout.decode("utf-8", "replace") if isinstance(done.stdout, bytes) else (done.stdout or "")
-    except (OSError, subprocess.SubprocessError):
-        return None
+    except (OSError, subprocess.SubprocessError) as error:
+        return None, "the agent did not answer: %s" % error
     finally:
         shutil.rmtree(folder, ignore_errors=True)
-    found = adapter.resolve_answer(output) if getattr(done, "returncode", 1) == 0 else None
-    if found is not None:
-        known[model] = found
-    return found
+    if getattr(done, "returncode", 1) != 0:
+        return None, "the agent ended with %s" % done.returncode
+    found = adapter.resolve_answer(output)
+    return found, None if found else "its answer does not name it"
 
 
 def ask(adapter, model, title, body, diff, sign, run=None, timeout=TIMEOUT * 60):

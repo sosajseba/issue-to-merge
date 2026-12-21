@@ -222,6 +222,15 @@ class AskTest(unittest.TestCase):
         with self.assertRaises(ItmError):
             self.agent.classify_command("--evil", "s", {})
 
+    def test_the_model_an_alias_names_in_claude(self):
+        for model, expected in (("claude-sonnet-5-6", "claude-sonnet-5-6"), ("", None), (" ", None), (None, None),
+                                (5, None)):
+            self.assertEqual(self.agent.resolve_answer(resolved(model).stdout.decode()), expected)
+        with self.assertRaises(ItmError):
+            self.agent.resolve_command("--evil")
+        with self.assertRaises(NotImplementedError):
+            agents.Adapter().resolve_command("m")
+
     def test_an_answer_that_does_not_say_its_model_is_person(self):
         # Without modelUsage, or with several models, which one answered is
         # not known: it is not the model asked for (itm#169).
@@ -299,6 +308,18 @@ class AskTest(unittest.TestCase):
             return runner(command, **kwargs)
         self.classified(broken)
         self.assertEqual(len(runner.calls), 2)
+
+    def test_not_knowing_the_model_warns_and_is_asked_once_per_run(self):
+        # A client that hangs would cost its time limit per pull request, and
+        # one that changed its output would turn the reuse off in silence.
+        runner = Runner(Done(answer()), now=Done(b"", returncode=3))
+        self.classified(runner)
+        with mock.patch.object(classify, "warn") as warned:
+            self.classified(runner, self.agent)
+            self.classified(runner, self.agent)
+        self.assertEqual((len(runner.resolutions), len(runner.calls)), (1, 3))
+        self.assertEqual(warned.call_count, 1)
+        self.assertIn("the agent ended with 3", warned.call_args[0][0])
 
     def test_the_alias_is_resolved_once_per_run_and_only_to_reuse(self):
         runner = Runner(Done(answer()))
