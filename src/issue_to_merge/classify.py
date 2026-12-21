@@ -16,7 +16,11 @@ shadow: it says what it would decide and decides nothing.
 
 The decision of each head is kept in .itm/classify/decisions.jsonl, by repo,
 pull request, head, digest and model: a dry run, a second itm merge or a
-catch-up after itm sync-main of the same head does not ask the model again.
+catch-up after itm sync-main of the same head does not ask the model again. The
+model asked for is usually an alias (sonnet), which moves to each new model: a
+kept decision is reused only if the model id that gave it is the one that the
+alias names now (the agent says it, without asking a model). If that cannot be
+known, the model is asked again.
 """
 import hashlib
 import json
@@ -49,6 +53,8 @@ SCHEMA = {
 MAX_DIFF = 300000
 # Minutes the model has to answer.
 TIMEOUT = 10
+# Seconds the agent has to say which model an alias names: no model is asked.
+RESOLVE_TIMEOUT = 60
 APPROVALS = "catalog/classify.tsv"
 DECISIONS = "classify/decisions.jsonl"
 # The level of catalog/models.tsv whose model classifies.
@@ -216,6 +222,32 @@ def prompt(title, body, diff):
     return FRAME % (tag, data, tag)
 
 
+def answering(adapter, model, run=None, timeout=RESOLVE_TIMEOUT):
+    """The id of the model that answers now when `model` is asked for, or None
+    if it cannot be known. The agent says it once per run (it is kept in the
+    adapter); a failure is not kept."""
+    known = adapter.__dict__.setdefault("_answering", {})
+    if model in known:
+        return known[model]
+    try:
+        command = adapter.resolve_command(model)
+    except (ItmError, NotImplementedError):
+        return None
+    folder = tempfile.mkdtemp(prefix="itm-classify-")
+    run = run or RUN or subprocess.run
+    try:
+        done = run(command, input=b"", stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, cwd=folder)
+        output = done.stdout.decode("utf-8", "replace") if isinstance(done.stdout, bytes) else (done.stdout or "")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    found = adapter.resolve_answer(output) if getattr(done, "returncode", 1) == 0 else None
+    if found is not None:
+        known[model] = found
+    return found
+
+
 def ask(adapter, model, title, body, diff, sign, run=None, timeout=TIMEOUT * 60):
     """Ask the model, in a temporary folder outside the work folder, with no
     tools, no connectors, no settings and no rules of any folder."""
@@ -262,21 +294,28 @@ def _key(repo, number, head, sign, model):
     return [KEPT, str(repo).lower(), int(number), head, sign, model]
 
 
-def kept(root, repo, number, head, sign, model):
-    """The Decision kept for that head, digest and model, or None."""
+def kept(root, repo, number, head, sign, model, answers):
+    """The last Decision kept for that head, digest and model asked for that
+    the model id `answers()` gave, or None. `answers` is only called if there
+    is a decision to compare; when it gives None, nothing is reused."""
     path = decisions_file(root)
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
         return None
     wanted = _key(repo, number, head, sign, model)
+    now = None
     for line in reversed(lines):
         try:
             row = json.loads(line)
         except ValueError:
             continue
         if isinstance(row, dict) and row.get("key") == wanted and isinstance(row.get("decision"), dict):
-            return Decision.from_row(row["decision"])
+            now = now or answers()
+            if not now:
+                return None
+            if row["decision"].get("model") == now:
+                return Decision.from_row(row["decision"])
     return None
 
 
@@ -346,7 +385,7 @@ def classify(root, adapter, repo, number, head, title, body, files, run=None, us
     if diff is None:
         return Decision(PERSON, ["unclear"], problem, model, sign, error=problem)
     if use_kept:
-        found = kept(root, repo, number, head, sign, model)
+        found = kept(root, repo, number, head, sign, model, lambda: answering(adapter, model, run=run))
         if found is not None:
             return found
     decision = ask(adapter, model, title, body, diff, sign, run=run)

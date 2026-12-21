@@ -247,6 +247,18 @@ class Adapter:
         output of classify_command; (None, None) if it cannot be read."""
         return None, None
 
+    def resolve_command(self, model):
+        """The argument list that says, without asking any model, which model
+        id answers now when classify_command asks for `model` (an alias such
+        as sonnet moves to each new model). An agent that cannot say it never
+        reuses a kept decision of the classifier."""
+        raise NotImplementedError
+
+    def resolve_answer(self, output):
+        """The model id from the output of resolve_command, as classify_answer
+        gives it; None if it cannot be read."""
+        return None
+
     def cost(self, session_id):
         """What a finished session consumed: a dict, or None if it cannot be read."""
         raise NotImplementedError
@@ -945,11 +957,32 @@ class ClaudeCode(Adapter):
         # --setting-sources "": no settings of the user or of any folder;
         # --tools "": no tool at all. Each list option goes before another
         # option. The run is in a temporary folder outside the work folder.
+        return self._isolated(model) + ["--system-prompt", system, "--json-schema",
+                                        json.dumps(schema, sort_keys=True), "--output-format", "json"]
+
+    def _isolated(self, model):
         if not isinstance(model, str) or not _MODEL_RE.match(model):
             raise ItmError("%r is not a model name" % (model,))
         return [self.executable, "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
-                "--no-session-persistence", "--model", model, "--system-prompt", system,
-                "--json-schema", json.dumps(schema, sort_keys=True), "--output-format", "json"]
+                "--no-session-persistence", "--model", model]
+
+    def resolve_command(self, model):
+        # /context is answered by the client itself, with no request to a
+        # model; the first event of the stream names the model of the session.
+        # Same isolation as classify_command, so both resolve the alias alike.
+        return self._isolated(model) + ["--output-format", "stream-json", "--verbose", "/context"]
+
+    def resolve_answer(self, output):
+        """The model of the init event."""
+        for line in output.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "system" and event.get("subtype") == "init":
+                model = event.get("model")
+                return model if isinstance(model, str) and model.strip() else None
+        return None
 
     def classify_answer(self, output):
         """structured_output of the json result, and the model of

@@ -509,7 +509,10 @@ que los que no tocan ninguna, que `itm merge` ya mergea solo), y la persona
 agregó la fila que imprime a `catalog/classify.tsv`: entonces una decisión de
 persona frena el merge, y una de sesión libera las rutas de
 `catalog/reserved.tsv` marcadas `kind`. Hasta entonces corre en sombra: su
-decisión sale en `itm merge` y en el registro de merges, y no cambia nada.
+decisión sale en `itm merge` y en el registro de merges, y no cambia nada. La
+decisión de un head se guarda y se reusa solo mientras responde el mismo
+modelo: cuando un alias como `sonnet` pasa a un modelo nuevo, se le vuelve a
+preguntar a ese, que necesita su propia evaluación y su fila.
 
 ### Lo que costó ponerse al día con la rama por defecto
 

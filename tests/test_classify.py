@@ -31,14 +31,33 @@ def answer(decision="session", kinds=("test",), reason="Only a test.", model="cl
     return json.dumps(data).encode("utf-8")
 
 
-class Runner:
-    """Stands for subprocess.run: records each call and answers in order."""
+def resolving(command):
+    """Whether the command asks which model an alias names, not a model."""
+    return command[-1] == "/context"
 
-    def __init__(self, *answers):
+
+def resolved(model):
+    """What Claude Code prints for it: the init event names the model."""
+    return Done("\n".join(json.dumps(event) for event in (
+        {"type": "system", "subtype": "init", "model": model, "tools": []},
+        {"type": "assistant", "message": {"model": "<synthetic>"}},
+        {"type": "result", "subtype": "success", "modelUsage": {}})).encode("utf-8"))
+
+
+class Runner:
+    """Stands for subprocess.run: records each call and answers in order. What
+    the alias names now is `now`, asked for apart (resolutions)."""
+
+    def __init__(self, *answers, now="claude-sonnet-5-5"):
         self.answers = list(answers)
         self.calls = []
+        self.now = now
+        self.resolutions = []
 
     def __call__(self, command, **kwargs):
+        if resolving(command):
+            self.resolutions.append((command, kwargs))
+            return self.now if isinstance(self.now, Done) else resolved(self.now)
         self.calls.append((command, kwargs))
         found = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
         if isinstance(found, BaseException):
@@ -239,6 +258,63 @@ class AskTest(unittest.TestCase):
             classify.classify(self.root, self.agent, "o/r", 5, "a" * 40, "t", "", FILES, run=runner)
         self.assertEqual(len(runner.calls), 3, "other instructions ask again")
 
+    def classified(self, runner, agent=None, head="a" * 40):
+        # A new adapter each time, as in each run of itm.
+        return classify.classify(self.root, agent or agents.ClaudeCode(), "o/r", 5, head, "t", "", FILES, run=runner)
+
+    def test_a_kept_decision_is_not_reused_after_the_alias_moves(self):
+        # The alias is the same and names another model: the decision of the
+        # old one is not the one of the model that answers now (itm#209).
+        runner = Runner(Done(answer(model="claude-sonnet-5-5")),
+                        Done(answer("person", ["controls"], model="claude-sonnet-5-6")))
+        self.assertEqual(self.classified(runner).model, "claude-sonnet-5-5")
+        self.assertEqual((self.classified(runner).model, len(runner.calls)), ("claude-sonnet-5-5", 1))
+        runner.now = "claude-sonnet-5-6"
+        moved = self.classified(runner)
+        self.assertEqual((moved.decision, moved.model, len(runner.calls)), ("person", "claude-sonnet-5-6", 2))
+        self.assertEqual((self.classified(runner).model, len(runner.calls)), ("claude-sonnet-5-6", 2))
+        # Back to the old one: its own decision, though it is not the last.
+        runner.now = "claude-sonnet-5-5"
+        self.assertEqual((self.classified(runner).model, len(runner.calls)), ("claude-sonnet-5-5", 2))
+
+    def test_without_knowing_the_model_nothing_is_reused(self):
+        good = resolved("claude-sonnet-5-5").stdout
+        for now in (Done(b"not json"), Done(b""), Done(good, returncode=1), resolved(None), resolved(" "),
+                    Done(json.dumps({"type": "result", "model": "claude-sonnet-5-5"}).encode())):
+            runner = Runner(Done(answer()), now=now)
+            self.classified(runner)
+            self.classified(runner)
+            self.assertEqual(len(runner.calls), 2, now.stdout)
+
+        class Mute(agents.ClaudeCode):
+            def resolve_command(self, model):
+                raise NotImplementedError
+        runner = Runner(Done(answer()))
+        self.classified(runner, Mute())
+        self.assertEqual((len(runner.calls), runner.resolutions), (1, []))
+
+        def broken(command, **kwargs):
+            if resolving(command):
+                raise subprocess.TimeoutExpired("claude", 1)
+            return runner(command, **kwargs)
+        self.classified(broken)
+        self.assertEqual(len(runner.calls), 2)
+
+    def test_the_alias_is_resolved_once_per_run_and_only_to_reuse(self):
+        runner = Runner(Done(answer()))
+        self.classified(runner)
+        self.classified(runner, head="b" * 40)
+        self.assertEqual(runner.resolutions, [], "nothing kept to compare")
+        for head in ("a" * 40, "b" * 40, "a" * 40):
+            self.classified(runner, self.agent, head)
+        self.assertEqual((len(runner.resolutions), len(runner.calls)), (1, 2))
+        command, kwargs = runner.resolutions[0]
+        for flag in ("--safe-mode", "--strict-mcp-config", "--no-session-persistence"):
+            self.assertIn(flag, command)
+        self.assertEqual(command[command.index("--model") + 1], classify.model_of(self.agent))
+        self.assertEqual(command[command.index("--setting-sources") + 1], "")
+        self.assertFalse(os.path.exists(kwargs["cwd"]), "the temporary folder is removed")
+
     def test_a_decision_kept_before_the_fail_closed_rules_is_not_used(self):
         # A row of before itm#169 may be a session decision on a file it did
         # not see, or with the model asked for in place of the one that
@@ -406,20 +482,24 @@ class VerdictTest(unittest.TestCase):
 class ModelAnswers:
     """Stands for the model in the evaluation: the fixed cases get their
     decision, a pull request whose title says risky goes to the person, the
-    rest to the session."""
+    rest to the session. now: the model that the alias names."""
 
     def __init__(self):
         self.calls = 0
+        self.now = "claude-sonnet-5-5"
 
     def __call__(self, command, input=None, **kwargs):
+        if resolving(command):
+            return resolved(self.now)
         self.calls += 1
         text = input.decode("utf-8")
         for case in classify_cases.CASES:
             if "Title: %s\n" % case["title"] in text:
-                return Done(answer(case["expected"], ["controls"] if case["expected"] == "person" else ["test"]))
+                return Done(answer(case["expected"], ["controls"] if case["expected"] == "person" else ["test"],
+                                   model=self.now))
         if "risky" in text:
-            return Done(answer("person", ["controls"]))
-        return Done(answer("session", ["code"]))
+            return Done(answer("person", ["controls"], model=self.now))
+        return Done(answer("session", ["code"], model=self.now))
 
 
 class EvaluateTest(GitHubCase):
@@ -477,18 +557,50 @@ class EvaluateTest(GitHubCase):
         self.assertIn("Held-out runs before this one: 1 (1 with these instructions and model)", out)
 
     def test_decisions_of_another_model_do_not_print_an_approval(self):
-        # A decision kept from the model an alias named before is not summed
-        # with fresh ones into one approval row (itm#169).
+        # The agent names a model and another one answers (the alias moved
+        # during the run): the kept decision of the first is not summed with
+        # fresh ones into one approval row (itm#169).
         requested = classify.model_of(agents.ClaudeCode())
         classify.keep(self.root, "%s/demo" % OWNER, 1, "%040x" % 1, classify.digest(), requested,
                       classify.Decision("person", ["controls"], "r", "claude-sonnet-5-4", classify.digest()))
-        code, out, err = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")
+
+        def model(command, **kwargs):
+            return resolved("claude-sonnet-5-4") if resolving(command) else self.model(command, **kwargs)
+        with mock.patch.object(classify, "RUN", model):
+            code, out, err = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")
         self.assertEqual(code, 0, err)
         self.assertIn("[NO] every decision read carries the same model id: claude-sonnet-5-4, claude-sonnet-5-5",
                       out)
         self.assertIn("stays in shadow", out)
         self.assertNotIn("\theld-out ", out)
         self.assertFalse(self.evaluations()[0]["passed"])
+
+    def test_after_the_alias_moves_the_new_model_is_asked_for_all(self):
+        # itm#209: the kept decisions of the old model mixed with fresh ones,
+        # and the new model could not be evaluated.
+        def run():
+            before = self.model.calls
+            code, out, err = self.itm("classify", "evaluate", "--part", "held-out", "--days", "3650")
+            self.assertEqual(code, 0, err)
+            return self.model.calls - before, out
+        first, _ = run()
+        self.model.now = "claude-sonnet-5-6"
+        moved, out = run()
+        self.assertEqual(moved, first)
+        self.assertIn("[OK] every decision read carries the same model id: claude-sonnet-5-6\n", out)
+        self.assertIn("%s\tclaude-sonnet-5-6\theld-out" % classify.digest(), out)
+        self.assertEqual(run()[0], len(classify_cases.CASES), "the new decisions are kept")
+
+    def test_itm_merge_does_not_reuse_the_decision_of_another_model(self):
+        pr = dict(self.pulls[9], head={"sha": "a" * 40})
+        files = [{"filename": "a.py", "status": "modified", "changes": 1, "patch": "@@ -1 +1 @@\n+x"}]
+
+        def merge():
+            return real_classify_head(self.root, "%s/%s" % (OWNER, REPO), "10", pr, files).model, self.model.calls
+        self.assertEqual(merge(), ("claude-sonnet-5-5", 1))
+        self.assertEqual(merge(), ("claude-sonnet-5-5", 1))
+        self.model.now = "claude-sonnet-5-6"
+        self.assertEqual(merge(), ("claude-sonnet-5-6", 2))
 
     def test_the_repo_s_own_reserved_paths_count(self):
         # itm merge adds the repo's own .itm/catalog/reserved.tsv of the head

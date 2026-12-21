@@ -77,7 +77,8 @@ see), and a session decision lets go the paths of
 catalog/reserved.tsv marked kind (never the built-in ones above, nor those
 marked person). Without the approval it runs in shadow: it says what it would
 decide and the reserved paths stay with the person. Its decision, kept per
-head, also goes in the row of the log of merges.
+head and reused only while the same model answers, also goes in the row of the
+log of merges.
 
 In the work folder's own repo, the person also merges what decides the
 controls: the agent permissions (.claude/) and its shared settings (itm.env,
