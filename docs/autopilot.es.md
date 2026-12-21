@@ -689,7 +689,7 @@ El tercer adaptador es Grok Build (`ITM_AUTOPILOT_AGENT=grok`, e
 `ITM_AGENT=grok` para `itm sessions watch`), en `src/issue_to_merge/grok.py`,
 probado con grok 2.0.21. Sus valores: `ITM_AUTOPILOT_GROK_COMMAND` (el
 ejecutable, `grok`) e `ITM_AUTOPILOT_GROK_SMALL`, `_MEDIUM` y `_LARGE`
-(`grok-4.6`, `grok-4.7` y `claude-opus-5-5` por defecto; ganan sobre una fila
+(`grok-4.6`, `grok-4.7` y `claude-opus-5-6` por defecto; ganan sobre una fila
 `level` de `catalog/models.tsv`). Grok Build sirve modelos de varios
 proveedores (`grok models` los lista): un nivel puede nombrar cualquiera,
 siempre que el plan lo incluya (si no, Grok le pregunta a la persona, y el

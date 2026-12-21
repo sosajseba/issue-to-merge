@@ -293,11 +293,19 @@ class CommandTest(Folder):
             with self.assertRaises(ItmError):
                 adapter.command(self.root, *args)
 
+    def test_the_default_models_are_the_ones_the_docs_name(self):
+        models = grok.Grok().models
+        self.assertEqual(models["large"], "claude-opus-5-6")
+        docs = Path(__file__).resolve().parent.parent / "docs"
+        for name, joint in (("autopilot.md", "and"), ("autopilot.es.md", "y")):
+            text = (docs / name).read_text(encoding="utf-8")
+            self.assertIn("(`%s`, `%s` %s `%s` " % (models["small"], models["medium"], joint, models["large"]), text)
+
     def test_models_of_any_provider(self):
         adapter = grok.Grok(Config({"ITM_AUTOPILOT_GROK_LARGE": "gemini-4-neon"}))
         self.assertEqual(adapter.model_for("requirement"), ("gemini-4-neon", "medium"))
         self.assertEqual(adapter.model_for("question"), ("grok-4.7", "low"))
-        adapter.use_catalog(agents.ModelCatalog(levels={"medium": "muse-spark-1.3", "large": "claude-opus-5-5"}))
+        adapter.use_catalog(agents.ModelCatalog(levels={"medium": "muse-spark-1.3", "large": "claude-opus-5-6"}))
         self.assertEqual(adapter.model_for("question"), ("muse-spark-1.3", "low"))
         self.assertEqual(adapter.model_for("requirement"), ("gemini-4-neon", "medium"))
         for model in ("claude-sonnet-5-5", "gpt-6.3-astra", "gemini-3.8-flash", "muse-spark-1.3", "grok-4.7"):
@@ -601,7 +609,7 @@ def usage_record(**session):
     base = {"inputTokens": 37089, "outputTokens": 73, "cachedReadTokens": 5120, "cacheCreationTokens": 0,
             "modelUsage": {"grok-4.6": {"inputTokens": 30000, "outputTokens": 60, "cachedReadTokens": 5120,
                                         "cacheCreationTokens": 0},
-                           "claude-opus-5-5": {"inputTokens": 7089, "outputTokens": 13, "cachedReadTokens": 0,
+                           "claude-opus-5-6": {"inputTokens": 7089, "outputTokens": 13, "cachedReadTokens": 0,
                                                "cacheCreationTokens": 1000}}}
     base.update(session)
     return {"sessionId": SID, "session": base, "turns": []}
@@ -618,7 +626,7 @@ class RecordTest(Folder):
         self.assertEqual(run.calls[0][1]["env"]["GROK_HOME"], str(self.home.resolve()))
         self.assertEqual(cost["models"]["grok-4.6"], {"input_tokens": 24880, "cache_creation_input_tokens": 0,
                                                       "cache_read_input_tokens": 5120, "output_tokens": 60})
-        self.assertEqual(cost["models"]["claude-opus-5-5"]["input_tokens"], 6089)
+        self.assertEqual(cost["models"]["claude-opus-5-6"]["input_tokens"], 6089)
         self.assertEqual(cost["tokens"], 24880 + 5120 + 60 + 6089 + 1000 + 13)
         self.assertIsNone(cost["cost_usd"])
         self.assertEqual(self.adapter(Run(usage=usage_record(costUsdTicks=12500000000))).cost(SID)["cost_usd"], 1.25)
