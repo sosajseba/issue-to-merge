@@ -61,8 +61,9 @@ Last, the targets (targets.py): the last 30 days against the 30 before, the
 share merged without the person (overall and per repo) and the median to
 merge, the share reverted or with a bug after (a clean look counts from 7
 days after the merge), how long what the person merged waited from ready, the quadrant of the two by two with its
-suggestion (or too little data), and the classifier in shadow: its decisions
-against who merged and what happened after, and its last evaluation.
+suggestion (or too little data), and the classifier, in shadow or deciding:
+its decisions against who merged and what happened after, and its last
+evaluation.
 """
 import datetime
 

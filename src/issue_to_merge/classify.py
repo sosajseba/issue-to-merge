@@ -300,14 +300,20 @@ def approvals(root):
     a reason, separated by TAB: digest, model id and the evaluation it
     passed. Fails closed: a file that cannot be read or a malformed row is an
     ItmError (the classifier decides nothing)."""
+    return set(approval_rows(root))
+
+
+def approval_rows(root):
+    """{(digest, model): the evaluation it passed} of catalog/classify.tsv,
+    with the same checks as approvals()."""
     path = Path(root) / APPROVALS
     if not os.path.lexists(str(path)):
-        return set()
+        return {}
     try:
         text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as error:
         raise ItmError("%s cannot be read: %s" % (APPROVALS, error))
-    found = set()
+    found = {}
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -316,7 +322,7 @@ def approvals(root):
                 any(c not in "0123456789abcdef" for c in cols[0]):
             raise ItmError("%s:%d: three columns separated by TAB are required: the digest of the instructions (16 "
                            "hexadecimal characters), the model id and the evaluation it passed" % (APPROVALS, number))
-        found.add((cols[0], cols[1]))
+        found[(cols[0], cols[1])] = cols[2]
     return found
 
 

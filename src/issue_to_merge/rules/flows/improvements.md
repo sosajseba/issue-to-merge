@@ -80,8 +80,8 @@ with the targets: the share merged without the person and the median to merge
 (speed) against the share reverted or with a bug after (quality), the last 30
 days against the 30 before, and the quadrant of the two by two with its
 suggestion; then how long what the person merged waited from ready, and the
-classifier in shadow (its decisions by who merged and what happened after,
-and its last evaluation). It decides nothing: when it suggests something, it
+classifier, in shadow or deciding once approved (its decisions by who merged
+and what happened after, and its last evaluation). It decides nothing: when it suggests something, it
 is an improvement like the others. Faster and worse points at the pull
 requests that got through: their retro, above. Slower and the same or better
 asks where the waiting is (CI rounds, catching up with the default branch,

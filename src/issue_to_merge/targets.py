@@ -1,8 +1,9 @@
 """The targets of the quality report: one of speed and one of quality, over
 the last WINDOW days against the WINDOW before, and the quadrant of the two by
 two they fall in, with what it suggests. It decides nothing. Then the
-classifier in shadow: its decisions against who merged and what happened
-after, and its last evaluation.
+classifier, in shadow or deciding once catalog/classify.tsv approves it: its
+decisions against who merged and what happened after, and its last
+evaluation.
 
   - Speed: the share of the merged own pull requests that merged without the
     person (by: itm in the log of merges, autopilot and manual sessions),
@@ -235,7 +236,8 @@ class Row:
             bugs = None  # clean, but looked at too early to say so
         self.bugs = bugs
         self.ready = None
-        self.shadow = None
+        self.shadow = None  # what it would have decided, in shadow
+        self.decided = None  # what it decided, approved
 
     @property
     def judged(self):
@@ -376,26 +378,87 @@ def _approved(root):
 
 
 def _shadow(root, rows):
-    """The decision in shadow of each row: the one itm merge recorded in its
-    row of the log, or, for what the person merged, the last kept decision
-    before the merge of instructions and model that the catalog does not
-    approve."""
+    """The decision of the classifier on each row, in shadow (row.shadow) or
+    approved (row.decided): the one itm merge recorded in its row of the log,
+    or, for what the person merged, the last kept decision before the merge,
+    in shadow when the catalog does not approve its instructions and the
+    model that answered it (as itm merge compares them, not the alias it was
+    asked with)."""
     approved = _approved(root)
     kept = {}
     for repo, pr, at, _head, digest, model, decision in _decisions(root):
         kept.setdefault((repo, pr), []).append((at, digest, model, decision))
     for row in rows:
         if row.by == merges.BY_ITM:
-            if isinstance(row.classified, dict) and row.classified.get("shadow") and \
+            if isinstance(row.classified, dict) and \
                     row.classified.get("decision") in (classify.PERSON, classify.SESSION):
-                row.shadow = row.classified["decision"]
+                if row.classified.get("shadow"):
+                    row.shadow = row.classified["decision"]
+                else:
+                    row.decided = row.classified["decision"]
             continue
         before = sorted((item for item in kept.get(_key(row.repo, row.pr), []) if item[0] <= row.at),
                         key=lambda item: item[0])
         if before:
             _at, digest, model, decision = before[-1]
-            if (digest, model) not in approved and decision.get("decision") in (classify.PERSON, classify.SESSION):
-                row.shadow = decision["decision"]
+            if decision.get("decision") in (classify.PERSON, classify.SESSION):
+                if (decision.get("digest") or digest, decision.get("model") or model) in approved:
+                    row.decided = decision["decision"]
+                else:
+                    row.shadow = decision["decision"]
+
+
+def current_model(root):
+    """The model the classifier asks in this work folder, as itm merge picks
+    it (the agent of the work folder and the model of its catalog: an alias,
+    such as sonnet), or None when it cannot be told."""
+    from .agents import load_models
+    from .autopilot.rounds import agent_of
+    try:
+        agent = agent_of(config.load(root))
+        agent.use_catalog(load_models(root))
+        return classify.model_of(agent)
+    except ItmError:
+        return None
+
+
+def answering_model(root, sign):
+    """The model that answered the last kept decision of the instructions
+    `sign` asked with the current model (the one an approval names, as
+    itm merge compares it), or None when it was never asked or the current
+    model cannot be told."""
+    asked = current_model(root)
+    if asked is None:
+        return None
+    for _repo, _pr, _at, _head, digest, model, decision in sorted(_decisions(root), key=lambda item: item[2],
+                                                                   reverse=True):
+        if digest == sign and model == asked:
+            return decision.get("model") or model
+    return None
+
+
+def approval(root):
+    """The state of the classifier now, for the title of its section:
+    ("deciding", digest, model, evaluation) when catalog/classify.tsv
+    approves the current instructions with the model that answers them (the
+    last one that did); ("not asked", digest, models, evaluations) when it
+    approves the current instructions but the model that answers is not known
+    yet (itm merge decides only if it is one of those); None while it runs in
+    shadow, and when the catalog cannot be read (itm merge decides nothing
+    then)."""
+    try:
+        rows = classify.approval_rows(root)
+    except ItmError:
+        return None
+    sign = classify.digest()
+    approved = {model: reason for (digest, model), reason in rows.items() if digest == sign}
+    if not approved:
+        return None
+    model = answering_model(root, sign)
+    if model is not None:
+        return ("deciding", sign, model, approved[model]) if model in approved else None
+    models = sorted(approved)
+    return "not asked", sign, " or ".join(models), "; ".join(approved[name] for name in models)
 
 
 def last_evaluation(root):
@@ -404,7 +467,7 @@ def last_evaluation(root):
 
 
 def report(root, now, history, seen=None, out=print):
-    """The targets and the classifier in shadow. seen: what GitHub said in
+    """The targets and the classifier. seen: what GitHub said in
     this run, by (repo, pr); the rest comes from the cache."""
     start, middle = now - 2 * WINDOW * DAY, now - WINDOW * DAY
     known = remembered(root)
@@ -470,25 +533,66 @@ def report(root, now, history, seen=None, out=print):
     shadow(root, current.rows, out)
 
 
+def _plural(count):
+    return "%d merged pull request%s" % (count, "" if count == 1 else "s")
+
+
+def _groups(rows, attr, out, indent):
+    """Per decision and who merged: how many, and what happened after."""
+    for decision in (classify.SESSION, classify.PERSON):
+        for by, who in ((merges.BY_ITM, "itm merge"), (merges.BY_PERSON, "the person")):
+            group = [row for row in rows if getattr(row, attr) == decision and row.by == by]
+            if not group:
+                continue
+            counts = {}
+            for row in group:
+                counts[row.outcome()] = counts.get(row.outcome(), 0) + 1
+            out("%s%s, merged by %s: %d (%s)" % (indent, decision, who, len(group), ", ".join(
+                "%d %s" % (counts[name], name) for name in ("reverted", "with a bug after", "clean",
+                                                            "not looked at") if counts.get(name))))
+
+
 def shadow(root, rows, out=print):
+    """The classifier section: titled by what is true now (deciding, with its
+    approval, or in shadow), and its decisions of the window, split when the
+    window holds both states."""
     _shadow(root, rows)
-    decided = [row for row in rows if row.shadow]
-    if decided:
-        out("Classifier in shadow, the last %d days: %d merged pull request%s with a decision (what it would "
-            "decide, who merged it, what happened after):" % (WINDOW, len(decided), "" if len(decided) == 1 else "s"))
-        for decision in (classify.SESSION, classify.PERSON):
-            for by, who in ((merges.BY_ITM, "itm merge"), (merges.BY_PERSON, "the person")):
-                group = [row for row in decided if row.shadow == decision and row.by == by]
-                if not group:
-                    continue
-                counts = {}
-                for row in group:
-                    counts[row.outcome()] = counts.get(row.outcome(), 0) + 1
-                out("  %s, merged by %s: %d (%s)" % (decision, who, len(group), ", ".join(
-                    "%d %s" % (counts[name], name) for name in ("reverted", "with a bug after", "clean",
-                                                                "not looked at") if counts.get(name))))
+    state = approval(root)
+    approved = state is not None and state[0] == "deciding"
+    if approved:
+        title = "Classifier deciding (%s approves the instructions %s with %s: %s)" % (
+            (classify.APPROVALS,) + state[1:])
+    elif state:
+        title = ("Classifier approved, not asked yet (%s approves the instructions %s with %s: %s; it decides once "
+                 "one of them answers)" % ((classify.APPROVALS,) + state[1:]))
     else:
-        out("Classifier in shadow, the last %d days: no merged pull request carries a decision." % WINDOW)
+        title = "Classifier in shadow"
+    shadowed = [row for row in rows if row.shadow]
+    deciding = [row for row in rows if row.decided]
+    after = " (what it %s, who merged it, what happened after):"
+    if shadowed and deciding:
+        out("%s, the last %d days: %s: %s in shadow (merged %s to %s) and %s "
+            "deciding (merged %s to %s)%s" % (
+                title, WINDOW, "the window crosses the approval" if approved else "the window holds both states",
+                _plural(len(shadowed)), _day(shadowed[0].at), _day(shadowed[-1].at),
+                _plural(len(deciding)), _day(deciding[0].at), _day(deciding[-1].at),
+                after % "decided or would decide"))
+        out("  In shadow:")
+        _groups(shadowed, "shadow", out, "    ")
+        out("  Deciding:")
+        _groups(deciding, "decided", out, "    ")
+    elif shadowed:
+        out("%s, the last %d days: %s with a decision%s%s" % (
+            title, WINDOW, _plural(len(shadowed)), ", all in shadow, before the approval" if approved else "",
+            after % "would decide"))
+        _groups(shadowed, "shadow", out, "  ")
+    elif deciding:
+        out("%s, the last %d days: %s with a decision%s%s" % (
+            title, WINDOW, _plural(len(deciding)),
+            "" if approved else ", all deciding, under an approval it no longer has", after % "decided"))
+        _groups(deciding, "decided", out, "  ")
+    else:
+        out("%s, the last %d days: no merged pull request carries a decision." % (title, WINDOW))
     last = last_evaluation(root)
     if last is None:
         out("  Last evaluation: none (itm classify evaluate).")

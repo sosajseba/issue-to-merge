@@ -6,6 +6,7 @@ import json
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from issue_to_merge import classify, merges, targets
@@ -203,15 +204,25 @@ class QuadrantTest(TargetsCase):
 
 
 class WaitingForThePersonTest(TargetsCase):
-    def keep(self, pr, at, decision="person", digest="a" * 16, model="m1", repo=REPO, head="h" * 40):
+    def keep(self, pr, at, decision="person", digest="a" * 16, model="m1", repo=REPO, head="h" * 40,
+             answered=None):
         with open(str(classify.decisions_file(self.root)), "a", encoding="utf-8") as handle:
             handle.write(json.dumps({"at": at, "key": [2, repo.lower(), pr, head, digest, model],
                                      "decision": {"decision": decision, "kinds": ["code"], "reason": "r",
-                                                  "model": model, "digest": digest, "error": None}}) + "\n")
+                                                  "model": answered or model, "digest": digest,
+                                                  "error": None}}) + "\n")
 
     def setUp(self):
         super().setUp()
         classify.decisions_file(self.root).parent.mkdir(parents=True, exist_ok=True)
+        patcher = mock.patch.object(targets, "current_model", return_value="m1")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def approve(self, digest=None, model="m1", reason="held-out 2026-12-17: 150 pull requests"):
+        (self.root / classify.APPROVALS).parent.mkdir(parents=True, exist_ok=True)
+        with open(str(self.root / classify.APPROVALS), "a", encoding="utf-8") as handle:
+            handle.write("%s\t%s\t%s\n" % (digest or classify.digest(), model, reason))
 
     def test_from_the_last_hand_over_before_the_merge(self):
         late = self.merge(5, by="person")
@@ -254,15 +265,162 @@ class WaitingForThePersonTest(TargetsCase):
               json.dumps({"at": NOW - 2 * DAY, "part": "held-out", "digest": "a" * 16, "model": "m1",
                           "passed": False}) + "\n")
         lines = self.report()
-        start = lines.index("Classifier in shadow, the last 30 days: 6 merged pull requests with a decision (what it "
-                            "would decide, who merged it, what happened after):")
+        day = targets._day(NOW - 10 * DAY)
+        start = lines.index(
+            "Classifier in shadow, the last 30 days: the window holds both states: 6 merged pull requests in "
+            "shadow (merged %s to %s) and 2 merged pull requests deciding (merged %s to %s) (what it decided or "
+            "would decide, who merged it, what happened after):" % (day, day, day, day))
         self.assertEqual(lines[start + 1:], [
-            "  session, merged by itm merge: 3 (1 with a bug after, 1 clean, 1 not looked at)",
-            "  session, merged by the person: 1 (1 clean)",
-            "  person, merged by itm merge: 1 (1 clean)",
-            "  person, merged by the person: 1 (1 clean)",
+            "  In shadow:",
+            "    session, merged by itm merge: 3 (1 with a bug after, 1 clean, 1 not looked at)",
+            "    session, merged by the person: 1 (1 clean)",
+            "    person, merged by itm merge: 1 (1 clean)",
+            "    person, merged by the person: 1 (1 clean)",
+            "  Deciding:",
+            "    session, merged by itm merge: 1 (1 clean)",
+            "    session, merged by the person: 1 (1 clean)",
             "  Last evaluation: %s, held-out, it did not pass (instructions %s, model m1)." % (
                 targets._day(NOW - 2 * DAY), "a" * 16)])
+
+    def asked(self):
+        """A pull request of the window before, asked with these instructions:
+        m1 answers them."""
+        pr = self.merge(40, by="person")
+        self.keep(pr, NOW - 41 * DAY, digest=classify.digest())
+
+    def approved_title(self):
+        return ("Classifier deciding (catalog/classify.tsv approves the instructions %s with m1: held-out "
+                "2026-12-17: 150 pull requests)" % classify.digest())
+
+    def test_approved_the_title_says_it_decides_and_names_the_approval(self):
+        self.approve()
+        self.merge(5, classified={"decision": "session", "shadow": False})
+        self.merge(5, classified={"decision": "person", "shadow": False}, bad=True)
+        person = self.merge(5, by="person")
+        self.keep(person, NOW - 6 * DAY, decision="person", digest=classify.digest())
+        lines = self.report()
+        start = lines.index("%s, the last 30 days: 3 merged pull requests with a decision (what it decided, who "
+                            "merged it, what happened after):" % self.approved_title())
+        self.assertEqual(lines[start + 1:start + 4], [
+            "  session, merged by itm merge: 1 (1 not looked at)",
+            "  person, merged by itm merge: 1 (1 with a bug after)",
+            "  person, merged by the person: 1 (1 not looked at)"])
+        self.assertFalse([line for line in lines if "in shadow" in line], lines)
+
+    def test_approved_without_decisions_still_names_the_approval(self):
+        self.approve()
+        self.asked()
+        self.window(5, alone=1, person=1)
+        self.assertIn("%s, the last 30 days: no merged pull request carries a decision." % self.approved_title(),
+                      self.report())
+
+    def test_an_approval_of_other_instructions_or_model_stays_in_shadow(self):
+        self.approve(model="m2")
+        self.approve(digest="b" * 16)
+        self.merge(5, classified={"decision": "session", "shadow": True})
+        asked = self.merge(40, by="person")
+        self.keep(asked, NOW - 41 * DAY, digest=classify.digest())  # m1 answers these instructions
+        lines = self.report()
+        self.assertIn("Classifier in shadow, the last 30 days: 1 merged pull request with a decision (what it would "
+                      "decide, who merged it, what happened after):", lines)
+        self.assertFalse([line for line in lines if line.startswith("Classifier deciding")], lines)
+
+    def test_the_approval_names_the_model_that_answered_not_its_alias(self):
+        # itm merge asks with the alias of the catalog (m1) and compares the
+        # model that answered, the one an approval names.
+        self.approve(model="vendor-m1-2026", reason="held-out")
+        older = self.merge(40, by="person")
+        self.keep(older, NOW - 50 * DAY, digest=classify.digest(), answered="vendor-m1-2025")
+        self.keep(older, NOW - 45 * DAY, digest=classify.digest(), model="m9", answered="vendor-m9")  # other alias
+        later = self.merge(40, by="person")
+        self.keep(later, NOW - 41 * DAY, digest=classify.digest(), answered="vendor-m1-2026")
+        self.assertTrue([line for line in self.report() if line.startswith(
+            "Classifier deciding (catalog/classify.tsv approves the instructions %s with vendor-m1-2026: held-out)"
+            % classify.digest())])
+
+    def test_another_model_answering_is_in_shadow(self):
+        self.approve(model="vendor-m1-2026")
+        asked = self.merge(40, by="person")
+        self.keep(asked, NOW - 41 * DAY, digest=classify.digest(), answered="vendor-m1-2027")
+        self.assertTrue([line for line in self.report() if line.startswith("Classifier in shadow, the last 30 days")])
+
+    def test_a_malformed_approvals_file_stays_in_shadow(self):
+        write(self.root / classify.APPROVALS, "not a row\n")
+        self.merge(5, classified={"decision": "session", "shadow": True})
+        self.assertTrue([line for line in self.report() if line.startswith("Classifier in shadow, the last 30 days")])
+
+    def never_asked_title(self, models, reasons):
+        return ("Classifier approved, not asked yet (catalog/classify.tsv approves the instructions %s with %s: %s; "
+                "it decides once one of them answers), the last 30 days: no merged pull request carries a decision."
+                % (classify.digest(), models, reasons))
+
+    def test_never_asked_is_neither_deciding_nor_in_shadow(self):
+        self.approve(model="m2", reason="second")
+        self.approve(reason="first")
+        self.approve(digest="b" * 16, model="m3")
+        self.window(5, alone=1, person=0)
+        self.assertIn(self.never_asked_title("m1 or m2", "first; second"), self.report())
+
+    def test_an_unknown_current_model_is_not_asked_yet(self):
+        self.approve()
+        asked = self.merge(40, by="person")
+        self.keep(asked, NOW - 41 * DAY, digest=classify.digest())
+        self.window(5, alone=1, person=0)
+        with mock.patch.object(targets, "current_model", return_value=None):
+            lines = self.report()
+        self.assertIn(self.never_asked_title("m1", "held-out 2026-12-17: 150 pull requests"), lines)
+
+    def test_what_the_person_merged_counts_by_the_model_that_answered(self):
+        # Kept with the alias m1, answered by vendor-m1-2026, which the
+        # catalog approves: deciding, as itm merge would have judged it.
+        self.approve(model="vendor-m1-2026", reason="held-out")
+        person = self.merge(10, by="person")
+        self.keep(person, NOW - 11 * DAY, decision="person", digest=classify.digest(), answered="vendor-m1-2026")
+        other = self.merge(10, by="person")
+        self.keep(other, NOW - 11 * DAY, decision="person", digest=classify.digest(), answered="vendor-m1-2025")
+        lines = self.report()
+        start = [n for n, line in enumerate(lines) if line.startswith("Classifier ")][0]
+        self.assertEqual(lines[start + 1:start + 5], [
+            "  In shadow:",
+            "    person, merged by the person: 1 (1 clean)",
+            "  Deciding:",
+            "    person, merged by the person: 1 (1 clean)"])
+
+    def test_without_the_approval_deciding_rows_say_it_is_gone(self):
+        self.merge(10, classified={"decision": "session", "shadow": False})
+        self.assertIn("Classifier in shadow, the last 30 days: 1 merged pull request with a decision, all deciding, "
+                      "under an approval it no longer has (what it decided, who merged it, what happened after):",
+                      self.report())
+
+    def test_approved_with_only_decisions_from_before_says_they_were_in_shadow(self):
+        self.approve()
+        self.asked()
+        self.merge(20, classified={"decision": "session", "shadow": True})
+        self.assertIn("%s, the last 30 days: 1 merged pull request with a decision, all in shadow, before the "
+                      "approval (what it would decide, who merged it, what happened after):" % self.approved_title(),
+                      self.report())
+
+    def test_a_window_across_the_approval_is_split_by_the_dates_of_the_merges(self):
+        self.approve()
+        self.merge(25, classified={"decision": "session", "shadow": True})
+        self.merge(20, classified={"decision": "person", "shadow": True})
+        self.merge(8, classified={"decision": "session", "shadow": False})
+        person = self.merge(3, by="person")
+        self.keep(person, NOW - 4 * DAY, decision="person", digest=classify.digest())
+        lines = self.report()
+        start = lines.index(
+            "%s, the last 30 days: the window crosses the approval: 2 merged pull requests in shadow (merged %s to "
+            "%s) and 2 merged pull requests deciding (merged %s to %s) (what it decided or would decide, who merged "
+            "it, what happened after):" % (self.approved_title(), targets._day(NOW - 25 * DAY),
+                                         targets._day(NOW - 20 * DAY), targets._day(NOW - 8 * DAY),
+                                         targets._day(NOW - 3 * DAY)))
+        self.assertEqual(lines[start + 1:start + 7], [
+            "  In shadow:",
+            "    session, merged by itm merge: 1 (1 clean)",
+            "    person, merged by itm merge: 1 (1 clean)",
+            "  Deciding:",
+            "    session, merged by itm merge: 1 (1 clean)",
+            "    person, merged by the person: 1 (1 not looked at)"])
 
     def test_a_log_without_classifier_decisions(self):
         self.window(5, alone=2, person=1)
