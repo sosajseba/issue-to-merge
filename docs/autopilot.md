@@ -450,12 +450,21 @@ two they fall in, with a suggestion. It decides nothing.
   bottleneck; the line gives the CI rounds, the `itm sync-main` runs of the
   autopilot sessions and the wait for the person of each window. Slower and
   worse: tighten (more goes to the person) until it recovers.
-- **The classifier in shadow:** of the pull requests of the last 30 days that
-  carry a shadow decision (the one `itm merge` recorded in its row of the log
-  or, for what the person merged, the last kept decision before the merge of
-  instructions and a model that `catalog/classify.tsv` does not approve), the
+- **The classifier:** titled by what is true now: "in shadow" while
+  `catalog/classify.tsv` does not approve the current instructions with the
+  model that answers them (the one of the last decision kept with the model
+  of the catalog, as `itm merge` compares it), "deciding" with the approval
+  (digest, model and the evaluation it cites) once it does, and "approved,
+  not asked yet" while the catalog approves the current instructions but no
+  kept decision says which model answers them. Of the pull requests of the last 30 days
+  that carry a decision (the one `itm merge` recorded in its row of the log
+  or, for what the person merged, the last kept decision before the merge, in
+  shadow when the catalog does not approve its instructions and the model
+  that answered it), the
   counts of each decision by who merged and what happened after (reverted,
-  with a bug after, clean, not looked at), and the date and result of the last
+  with a bug after, clean, not looked at). A window that holds both states
+  says so, with the dates of the merges of each state, and splits the counts
+  in shadow and deciding. Then the date and result of the last
   `itm classify evaluate`, or that there is none.
 
 It reads the log of merges, the history of the autopilot, the decisions, the
