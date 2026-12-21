@@ -53,8 +53,8 @@ compared and the counts. It passes if:
     with fewer it does not pass: it would be comparing noise;
   - the classifier failed (no answer, an answer it could not read) in at most
     a tenth of them;
-  - every decision it read carries the same model id: kept decisions of a
-    model that an alias no longer names are not summed with fresh ones.
+  - every decision it read carries the same model id: if an alias moves to a
+    new model during the run, the two are not summed.
 
 The verdict is recorded in .itm/classify/evaluations.jsonl, with the digest of
 the instructions and the model that answered. Passing approves nothing: it
@@ -65,7 +65,11 @@ and counted: running it again after changing the instructions to pass it
 makes the held-out part one more tune part, and the count says so.
 
 It asks the model once per pull request and keeps the decision by head,
-digest and model: a second run of the same instructions does not ask again.
+digest and model: a second run of the same instructions does not ask again
+while the same model answers. When the alias of the level (sonnet) moves to a
+new model, the decisions of the old one are not reused, here or in itm merge:
+the new model is asked. The agent says which model the alias names, once per
+run and without asking a model; if it cannot, every decision is asked again.
 It reads GitHub (GET only).
 """
 import hashlib

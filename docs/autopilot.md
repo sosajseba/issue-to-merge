@@ -518,7 +518,9 @@ which `itm merge` already merges alone), and the person added the row it prints 
 `catalog/classify.tsv`: then a person decision stops the merge, and a session
 decision lets go the paths of `catalog/reserved.tsv` marked `kind`. Until
 then it runs in shadow: its decision shows in `itm merge` and in the log of
-merges, and changes nothing.
+merges, and changes nothing. The decision of a head is kept and reused only
+while the same model answers: when an alias such as `sonnet` moves to a new
+model, that one is asked again, and it needs its own evaluation and row.
 
 ### What catching up with the default branch cost
 
