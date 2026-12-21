@@ -697,7 +697,7 @@ The third adapter is Grok Build (`ITM_AUTOPILOT_AGENT=grok`, and
 `ITM_AGENT=grok` for `itm sessions watch`), in `src/issue_to_merge/grok.py`,
 checked with grok 2.0.21. Its settings: `ITM_AUTOPILOT_GROK_COMMAND` (the
 executable, `grok`) and `ITM_AUTOPILOT_GROK_SMALL`, `_MEDIUM` and `_LARGE`
-(`grok-4.6`, `grok-4.7` and `claude-opus-5-5` by default; they win over a
+(`grok-4.6`, `grok-4.7` and `claude-opus-5-6` by default; they win over a
 `level` row of `catalog/models.tsv`). Grok Build serves models of several
 providers (`grok models` lists them): a level can name any of them, as long as
 the plan includes it (Grok asks the person otherwise, and the watcher reports

@@ -444,7 +444,9 @@ class Grok(agents.Adapter):
     helpers = (("claude", ".claude"),)
     # The default models of each level, overridable by ITM_AUTOPILOT_GROK_<LEVEL>
     # and by the levels of catalog/models.tsv; any model `grok models` lists.
-    models = {"small": "grok-4.6", "medium": "grok-4.7", "large": "claude-opus-5-5"}
+    # Full ids on purpose: Grok takes the alias `opus`, but it stayed on the
+    # previous Opus after a release (checked with grok 2.0.21).
+    models = {"small": "grok-4.6", "medium": "grok-4.7", "large": "claude-opus-5-6"}
     watches = True
 
     def __init__(self, cfg=None, run=subprocess.run):
