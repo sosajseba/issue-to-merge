@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 from issue_to_merge import hooks
 from issue_to_merge.hooks import HOOK_NAMES, HookFail, check_push, hooks_written, write_hooks
@@ -214,6 +215,17 @@ class PushTest(GitCase):
     def test_deleting_a_remote_work_branch_passes(self):
         self.assertAccepted(self.push("feature/x"))
         self.assertAccepted(self.push("--delete", "feature/x"))
+
+    def test_no_maintenance_of_git_is_left_running(self):
+        # It would outlive the push and collide with the cleanup of the test.
+        trace = self.tmp / "trace.txt"
+        with mock.patch.dict(os.environ, {"GIT_TRACE": str(trace)}):
+            self.assertAccepted(self.commit_file(self.repo, "b.txt", "more"))
+            self.assertAccepted(self.push("feature/x"))
+        text = trace.read_text(encoding="utf-8", errors="replace")
+        self.assertIn("receive-pack", text)
+        self.assertNotIn("maintenance run", text)
+        self.assertNotIn("gc --auto", text)
 
     def test_deleting_main_is_refused(self):
         self.assertRefused(self.push("--delete", "main"), "push to 'main' refused")

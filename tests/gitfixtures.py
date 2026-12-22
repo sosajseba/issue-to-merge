@@ -26,6 +26,11 @@ needs_git = unittest.skipUnless(HAS_GIT, "git is not installed in this environme
 _DROP = ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_DIR",
          "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "EMAIL", "GIT_SEQUENCE_EDITOR", "GIT_EDITOR")
 
+# After a commit or a push git leaves its maintenance running on its own, in
+# the repo and in the remote: its lock appears and goes while the test deletes
+# the folder, and the deletion fails (seen on macOS).
+GITCONFIG = "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n[receive]\n\tautogc = false\n"
+
 
 def _remove_readonly(func, path, _):
     os.chmod(path, stat.S_IWRITE)
@@ -40,7 +45,7 @@ class GitCase(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="itm-test-")).resolve()
         self.addCleanup(shutil.rmtree, str(self.tmp), onerror=_remove_readonly)
         gitconfig = self.tmp / "gitconfig"
-        write(gitconfig, "")
+        write(gitconfig, GITCONFIG)
         env = {k: v for k, v in os.environ.items() if k not in _DROP}
         env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(gitconfig),
                     "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"})
