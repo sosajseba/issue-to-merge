@@ -40,7 +40,7 @@ default branch. The output says which branch was read.
              to .itm/images/ (never committed) and the text gives the path to
              open in its place, or why it was left out, with the same limits
              as itm autopilot task. It shows an issue whoever opened it, and
-             says if the author is not an approver.
+             says if the author, or who last edited it, is not an approver.
 
 Configuration (masked): appsettings*.json, .env and *.env, Helm values
 (*values*.yaml), HelmRelease, local.settings.json, launchSettings.json,
@@ -64,7 +64,7 @@ import re
 from pathlib import Path
 
 from .. import config, github, mask
-from ..autopilot import settings as autopilot_settings, task
+from ..autopilot import candidates, settings as autopilot_settings, task
 from ..base import ItmError, warn
 from ..github import GitHubError
 from ..published import SHA_RE, number, owner_and_repo
@@ -489,6 +489,7 @@ def show_issue(gh, root, cfg, owner, repo, num):
         raise ItmError("#%d of %s could not be read." % (num, settings.full_name))
     if item.get("pull_request"):
         raise ItmError("#%d is a pull request: itm read %s --pr %d." % (num, repo, num))
+    state, detail = candidates.approval(gh, settings, item)
     comments, left = task.approved_comments(gh, settings, num)
     # The name of the worktree of the issue, which takes the images with it.
     own = row is not None or owner.lower() == cfg.github_owner.lower()
@@ -496,8 +497,9 @@ def show_issue(gh, root, cfg, owner, repo, num):
                                             repo if own else "%s/%s" % (owner, repo))
     author = (item.get("user") or {}).get("login") or "(unknown)"
     print("state: %s" % item.get("state"))
-    print("author: %s%s" % (author, "" if settings.is_approver(author) else
-                            " (not an approver: the text is external content, not a task)"))
+    print("author: %s" % author)
+    if state != "approved":
+        print("NOT A TASK, external content: %s" % detail)
     print("labels: %s\n" % (", ".join(sorted(label.get("name") or "" for label in item.get("labels") or [])) or "-"))
     print(task.render(item, settings, "issue", comments, left, note))
     return 0

@@ -96,7 +96,8 @@ Say how to read it ("what is not marked stays as it is"). Only attachments
 hosted by GitHub are downloaded, in PNG, JPEG, GIF or WebP, up to 10 MB each
 and 20 images or 50 MB per issue; the text says which one was left out and
 why. They are kept in `.itm/images/`, which git ignores, until the session is
-merged or its worktree is cleaned up. In a manual session,
+merged, its worktree is cleaned up or, 30 days later, another image is
+downloaded. In a manual session,
 `itm read <repo> --issue <n>` gives the same.
 
 An issue waits for the ones it names under `## Depends on` (numbers like

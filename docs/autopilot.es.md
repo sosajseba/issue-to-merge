@@ -96,8 +96,8 @@ o en un comentario de un aprobador, y la sesión la recibe como un archivo local
 para abrir. Decí cómo leerla («lo que no está marcado queda como está»). Solo
 se bajan adjuntos alojados en GitHub, en PNG, JPEG, GIF o WebP, de hasta 10 MB
 cada uno y 20 imágenes o 50 MB por issue; el texto dice cuál quedó afuera y por
-qué. Quedan en `.itm/images/`, que git ignora, hasta que la sesión se mergea o
-se limpia su worktree. En una sesión manual, `itm read <repo> --issue <n>` da
+qué. Quedan en `.itm/images/`, que git ignora, hasta que la sesión se mergea,
+se limpia su worktree o, pasados 30 días, se baja otra imagen. En una sesión manual, `itm read <repo> --issue <n>` da
 lo mismo.
 
 Un issue espera a los que nombra bajo `## Depends on` (números como `#12, #13`)

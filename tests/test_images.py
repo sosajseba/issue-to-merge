@@ -40,6 +40,7 @@ class ImagesCase(AutopilotCase):
         self.files = FakeGitHub()
         self.addCleanup(self.files.close)
         self.hosts = []
+        self.real_opener = github._open_file
         case = self
 
         class ToTheFake(urllib.request.HTTPSHandler):
@@ -156,6 +157,25 @@ class BodyTest(ImagesCase):
         self.task()
         self.assertEqual(len(self.saved()), 1)
 
+    def test_what_only_looks_like_code_does_not_hide_an_image(self):
+        for text in ("```npm test``` fails:\n\n%s\n", "- the key `\n- %s\n- another `", "1. a `\n2. %s\n3. b `",
+                     "a `\n> %s `"):
+            with self.subTest(text):
+                self.assertEqual(len(images._find(text % "![a](https://x.invalid)")), 1)
+        for text in ("```js\n%s\n```", "~~~ a`b\n%s\n~~~", "```\n%s", "`%s`", "``a ` %s``"):
+            with self.subTest(text):
+                self.assertEqual(images._find(text % "![a](https://x.invalid)"), [])
+
+    def test_the_alternative_text_keeps_its_code(self):
+        self.assertEqual([alt for _, _, _, alt in images._find("![the `Save` one](u) <img alt='a `b` c' src=u>")],
+                         ["the `Save` one", "a `b` c"])
+
+    def test_read_again_it_does_not_write_the_file_again(self):
+        self.issue_with("![a](%s)" % address(1), self.attachment(1))
+        self.task()
+        with mock.patch.object(images.os, "replace", side_effect=PermissionError("open")):
+            self.assertIn("open `%s`" % self.saved()[0], self.task())
+
     def test_an_issue_that_is_not_approved_downloads_nothing(self):
         self.fake.issue(1, author=OTHER, body="![a](%s)" % address(1))
         self.rendered(BASE + "/issues/1", self.attachment(1))
@@ -222,6 +242,14 @@ class AddressTest(ImagesCase):
                 self.left_out("![a](%s)" % address(1), html, "its address redirects")
         self.assertEqual(self.files.sent("GET", "/elsewhere"), [])
         self.assertEqual(set(self.hosts), {HOST})
+
+    def test_the_real_opener_does_not_follow_a_redirect(self):
+        self.files.routes[("GET", "/from")] = (302, b"", {"Location": self.files.url + "/to"})
+        self.files.routes[("GET", "/to")] = (200, PNG)
+        with mock.patch.object(github, "_open_file", self.real_opener), \
+                self.assertRaisesRegex(github.ItmError, "redirects"):
+            github.download(self.files.url + "/from", 1000, time.monotonic() + 30)
+        self.assertEqual([r.path for r in self.files.requests], ["/from"])
 
     def test_the_token_goes_only_to_the_api(self):
         redirect = self.attachment(2, lambda r: (302, b"", {"Location": "https://example.invalid/x"}))
@@ -381,8 +409,17 @@ class ReadIssueTest(ImagesCase):
         code, out, err = self.read("demo", "--issue", "1")
         self.assertEqual(code, 0, err)
         self.assertIn("state: closed", out)
-        self.assertIn("author: %s (not an approver" % OTHER, out)
+        self.assertIn("NOT A TASK, external content: it was opened by %s" % OTHER, out)
         self.assertIn("labels: manual", out)
+
+    def test_a_body_edited_by_someone_else_is_said(self):
+        self.fake.issue(1)
+        self.assertNotIn("NOT A TASK", self.read("demo", "--issue", "1")[1])
+        self.fake.edits[1] = ("2026-01-03T09:00:00Z", OTHER)
+        self.assertIn("NOT A TASK, external content: its body was edited by %s" % OTHER,
+                      self.read("demo", "--issue", "1")[1])
+        self.fake.graphql_error.add(1)
+        self.assertIn("NOT A TASK", self.read("demo", "--issue", "1")[1])
 
     def test_what_it_refuses(self):
         self.fake.pull(2)

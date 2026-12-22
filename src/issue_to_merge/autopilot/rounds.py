@@ -830,6 +830,7 @@ class Pass:
         record["pr"] = pr
         record.update(time_to_merge(self.gh, repo, number, pr, record.get("kind")))
         self.history(record, finish.MERGED, reason)
+        images.remove(self.root, repo.repo, number)
         record["merged_after"] = True
         self.save(record)
         info("merged after its stop: %s#%d, %s" % (repo.repo, number, reason))

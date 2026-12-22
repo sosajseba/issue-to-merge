@@ -61,8 +61,10 @@ _IMAGE = re.compile(
     r"!\[(?P<alt>(?:[^\[\]\\]|\\.|\[[^\[\]]{0,200}\]){0,1000})\]"
     r"\(\s{0,9}<?(?P<url>[^\s<>()]{1,4000})>?(?:\s{1,9}(?:\"[^\"]{0,1000}\"|'[^']{0,1000}'))?\s{0,9}\)"
     r"|<img\b(?:[^<>\"']|\"[^\"]{0,4000}\"|'[^']{0,4000}'){0,4000}>", re.DOTALL | re.IGNORECASE)
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.DOTALL | re.MULTILINE)
-_CODE = re.compile(r"(?<!`)(`{1,9})(?!`)(?:(?!\n[ \t]*\n).){1,2000}?(?<!`)\1(?!`)", re.DOTALL)
+# A line that opens with ``` and has another backtick is code in the line, not a
+# fence; and code in a line does not go into the next paragraph, item or heading.
+_FENCE = re.compile(r"^ {0,3}(`{3,}(?=[^`\n]*\n)|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.DOTALL | re.MULTILINE)
+_CODE = re.compile(r"(?<!`)(`{1,9})(?!`)(?:(?!\n[ \t]*(?:\n|[-*+>#]|[0-9]{1,9}[.)])).){1,2000}?(?<!`)\1(?!`)", re.DOTALL)
 
 
 class _Sources(HTMLParser):
@@ -91,10 +93,11 @@ def _find(text):
     outside code."""
     result = []
     for match in _IMAGE.finditer(_CODE.sub(_blank, _FENCE.sub(_blank, text))):
+        # From the text itself: the alternative text can have code in it.
         if match.group("url"):
-            result.append((match.start(), match.end(), match.group("url"), match.group("alt")))
+            result.append((match.start(), match.end(), match.group("url"), text[match.start("alt"):match.end("alt")]))
         else:
-            for src, alt in _Sources(match.group(0)).found[:1]:
+            for src, alt in _Sources(text[match.start():match.end()]).found[:1]:
                 result.append((match.start(), match.end(), src, alt))
     return result
 
@@ -268,8 +271,12 @@ class Images:
         ignore = self.folder.parent / ".gitignore"
         if not ignore.exists():
             ignore.write_text("*\n", encoding="utf-8")
-        handle, aside = tempfile.mkstemp(dir=str(self.folder), suffix=".part")
         path = self.folder / name
+        if path.is_file() and path.read_bytes() == data:
+            # Already there: Windows does not replace a file someone has open.
+            os.utime(str(self.folder), None)
+            return path
+        handle, aside = tempfile.mkstemp(dir=str(self.folder), suffix=".part")
         try:
             with os.fdopen(handle, "wb") as file:
                 file.write(data)
