@@ -569,6 +569,19 @@ merges, and changes nothing. The decision of a head is kept and reused only
 while the same model answers: when an alias such as `sonnet` moves to a new
 model, that one is asked again, and it needs its own evaluation and row.
 
+The evaluation draws its sample before any model is asked. It takes every
+pull request of the part that was reverted or had a bug after; up to half of
+the places left go to good ones that touch a reserved path, and the rest to
+the other good ones. In each group the order is a digest of the repo and the
+number, so a few new merges replace at most as many of the sample. As the two
+groups are not taken in the same proportion, in the shares of bugs each good
+one counts for those of its group that were not taken. To compare two models,
+`itm classify evaluate --part held-out --same-as <run> --model <model>` runs
+over the pull requests of an earlier run (it prints its name at the end) and
+shows both side by side: how many each one gave to the session, where they
+disagree and what happened after to those. That run only compares: it approves
+nothing.
+
 ### What catching up with the default branch cost
 
 Two sessions that touch the same files clash at merge time: the second one

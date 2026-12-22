@@ -3,6 +3,7 @@ decides only with an approval in catalog/classify.tsv, and the model never
 runs in a test (a fake command answers)."""
 import json
 import os
+import random
 import shutil
 import subprocess
 import tempfile
@@ -10,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from issue_to_merge import agents, classify, classify_cases
+from issue_to_merge import agents, classify, classify_cases, targets
 from issue_to_merge.base import ItmError
 from issue_to_merge.commands import classify as classify_command
 from issue_to_merge.commands.merge import classify_head as real_classify_head
@@ -494,10 +495,66 @@ class VerdictTest(unittest.TestCase):
             row["decision"] = classify.Decision("person", error="no answer")
         self.assertFalse(classify_command.verdict(rows)[0])
 
+    def test_a_good_one_counts_for_those_not_taken(self):
+        # Of the free ones, one good stands for ten: 3 bugs among 3 bad ones,
+        # 2 reverted and 100 good (2.9%), not among 15 (20%). With 1 bug among
+        # the 5 reserved ones (20%), the raw counts would tie and pass it
+        # (itm#211).
+        rows = self.good()
+        rows[15]["bugs"] = [200]
+        self.assertTrue(classify_command.verdict(rows)[0])
+        for row in rows[5:15]:
+            row["weight"] = 10.0
+        passed, reasons, counts, _ = classify_command.verdict(rows)
+        self.assertFalse(passed)
+        self.assertEqual((counts["bug_share_free"], counts["bug_share_reserved_session"]), (0.029, 0.2))
+        self.assertTrue(any("1 of the 5 (20.0%)" in reason and "3 of the 15 (2.9%)" in reason for reason in reasons),
+                        reasons)
+
     def test_the_parts_do_not_change(self):
         first = [classify_command.held_out("o/r", n) for n in range(1000)]
         self.assertEqual(first, [classify_command.held_out("O/R", n) for n in range(1000)])
         self.assertTrue(200 < sum(first) < 400)
+
+
+class DrawTest(unittest.TestCase):
+    """The sample of the evaluation (itm#211)."""
+
+    @staticmethod
+    def population(draws, count, first=1):
+        return [("octo/demo", n, draws.choice((True, False, False, None))) for n in range(first, first + count)]
+
+    def test_new_merges_change_at_most_as_many_of_the_sample(self):
+        draws = random.Random(211)
+        for _ in range(300):
+            good = self.population(draws, draws.randrange(5, 120))
+            places = draws.randrange(1, 80)
+            new = draws.randrange(1, 6)
+            bad = draws.randrange(0, new + 1)  # these take a place each
+            more = good + self.population(draws, new - bad, first=1000)
+            before = set(classify_command.draw(good, places))
+            after = set(classify_command.draw(more, places - bad))
+            self.assertLessEqual(len(before - after), new)
+            self.assertLessEqual(len(after - before), new - bad if len(good) <= places else new)
+
+    def test_the_order_of_the_list_does_not_matter(self):
+        good = self.population(random.Random(1), 100)
+        self.assertEqual(classify_command.draw(good, 40), classify_command.draw(good[::-1], 40))
+
+    def test_the_reserved_ones_have_half_of_the_places(self):
+        good = [("octo/demo", n, n % 10 == 0) for n in range(1, 201)]
+        taken = classify_command.draw(good, 60)
+        self.assertEqual(len(taken), 60)
+        reserved = [key for key in taken if key[1] % 10 == 0]
+        self.assertEqual(len(reserved), 20, "all of them: they fit in their half")
+        self.assertEqual({taken[key] for key in reserved}, {1.0})
+        self.assertEqual({weight for key, weight in taken.items() if key not in reserved}, {180 / 40.0})
+        self.assertEqual(len([key for key in classify_command.draw(good, 20) if key[1] % 10 == 0]) >= 10, True)
+
+    def test_no_places(self):
+        good = self.population(random.Random(1), 10)
+        self.assertEqual(classify_command.draw(good, -3), {})
+        self.assertEqual(set(classify_command.draw(good, 50).values()), {1.0})
 
 
 class ModelAnswers:
@@ -569,7 +626,7 @@ class EvaluateTest(GitHubCase):
         self.assertIn("[OK] reverted pull requests given to the session: 0 of 5", out)
         rows = self.evaluations()
         self.assertEqual((rows[0]["part"], rows[0]["passed"], rows[0]["counts"]["bad"], rows[0]["rules"]),
-                         ("held-out", True, 5, 2))
+                         ("held-out", True, 5, 3))
         self.assertFalse((self.root / classify.APPROVALS).exists(), "passing approves nothing")
         self.assertNoWrites()
         asked = self.model.calls
@@ -703,6 +760,145 @@ class EvaluateTest(GitHubCase):
         self.assertIn("[NO] reverted pull requests given to the session: 1 of 5 (demo#1)", out)
         self.assertIn("stays in shadow", out)
         self.assertFalse(self.evaluations()[0]["passed"])
+
+    def evaluate(self, *more):
+        code, out, err = self.itm("classify", "evaluate", "--part", "held-out", *more)
+        self.assertEqual(code, 0, err)
+        return out
+
+    def merged_since(self, n):
+        """One more good pull request merged."""
+        pr = dict(self.pulls[9], number=n, title="change %d" % n, head={"sha": "%040x" % n})
+        self.pulls.insert(0, pr)
+        self.routes[("GET", "%s/pulls/%d" % (BASE, n))] = (200, pr)
+        self.routes[("GET", "%s/pulls/%d/files" % (BASE, n))] = (200, [
+            {"filename": "a.py", "status": "modified", "changes": 1, "patch": "@@ -1 +1 @@\n+x%d" % n}])
+        self.routes[("GET", "%s/issues/%d" % (BASE, n))] = (200, {"number": n, "labels": []})
+        self.routes[("GET", "%s/issues/%d/timeline" % (BASE, n))] = (200, [])
+
+    def taken(self, row):
+        return {pull["number"] for pull in row["pulls"]}
+
+    def test_a_few_merges_change_at_most_as_many_of_the_sample(self):
+        self.evaluate("--days", "3650", "--sample", "14")
+        held = [n for n in range(100, 200) if classify_command.held_out("%s/demo" % OWNER, n)][:3]
+        for n in held:
+            self.merged_since(n)
+        self.evaluate("--days", "3650", "--sample", "14")
+        first, second = [self.taken(row) for row in self.evaluations()]
+        self.assertEqual((len(first), len(second)), (14, 14))
+        self.assertLessEqual(len(first - second), 3)
+
+    def test_the_sample_does_not_depend_on_what_a_model_answers(self):
+        self.evaluate("--days", "3650", "--sample", "12")
+
+        def all_to_the_person(command, **kwargs):
+            return resolved("claude-other-1") if resolving(command) else \
+                Done(answer("person", ["controls"], model="claude-other-1"))
+        with mock.patch.object(classify, "RUN", all_to_the_person):
+            self.evaluate("--days", "3650", "--sample", "12")
+        first, second = [[(p["number"], p["weight"]) for p in row["pulls"]] for row in self.evaluations()]
+        self.assertEqual(first, second)
+
+    def test_two_models_over_the_same_pull_requests(self):
+        self.evaluate("--days", "3650", "--sample", "14")
+        for n in range(100, 140):
+            self.merged_since(n)
+        # One that was good has a bug after now: it counts for both.
+        first = self.evaluations()[0]
+        late = next(p["number"] for p in first["pulls"] if p["number"] > 5)
+        self.routes[("GET", "%s/issues/%d/timeline" % (BASE, late))] = (200, [
+            {"event": "cross-referenced", "source": {"issue": {"number": 900, "labels": [{"name": "bug"}],
+                                                               "created_at": "2026-12-05T10:00:00Z"}}}])
+        asked = []
+
+        def other(command, input=None, **kwargs):
+            if resolving(command):
+                return resolved("claude-other-1")
+            asked.append(command[command.index("--model") + 1])
+            if "change %d\n" % late in input.decode("utf-8"):
+                return Done(answer("person", ["controls"], model="claude-other-1"))
+            self.model.now = "claude-other-1"
+            return self.model(command, input=input, **kwargs)
+        with mock.patch.object(classify, "RUN", other):
+            out = self.evaluate("--same-as", "last", "--model", "claude-other-1")
+        second = self.evaluations()[1]
+        self.assertEqual(set(asked), {"claude-other-1"})
+        self.assertEqual([(p["number"], p["weight"]) for p in first["pulls"]],
+                         [(p["number"], p["weight"]) for p in second["pulls"]])
+        self.assertEqual((second["same_as"], second["model"]), (first["run"], "claude-other-1"))
+        names = "claude-sonnet-5-5 (%s)" % first["run"], "claude-other-1 (%s)" % second["run"]
+        self.assertIn("# Side by side, over the same 14 pull request(s): %s against %s" % names, out)
+        self.assertIn("  given to the session: 9 against 8, of 14\n", out)
+        self.assertIn("  given to the session, of those reverted: 0 against 0, of 5\n", out)
+        self.assertIn("  given to the session, of those with a bug after: 1 against 0, of 1\n", out)
+        self.assertIn("  they disagree on 1:\n  demo#%d  [bug after (#900)" % late, out)
+        self.assertIn("    %s: session (code)" % names[0], out)
+        self.assertIn("    %s: person (controls)" % names[1], out)
+        # It approves nothing: its pull requests are not those of today.
+        self.assertEqual((second["part"], second["passed"]), ("same-as", False))
+        self.assertIn("It only compares: for a verdict, itm classify evaluate --part held-out --model claude-other-1.",
+                      out)
+        self.assertNotIn("it passes", out)
+        self.assertNotIn("\theld-out ", out)
+        self.assertNotIn("It does not pass", out)
+        self.assertEqual(targets.last_evaluation(self.root)["run"], first["run"])
+        # Again by its name, the first one and not the last.
+        out = self.evaluate("--same-as", first["run"])
+        self.assertIn("of the run %s" % first["run"], out)
+
+    def test_one_labelled_since_is_left_out_of_both(self):
+        self.evaluate("--days", "3650", "--sample", "14")
+        number = self.evaluations()[0]["pulls"][-1]["number"]
+        write(self.root / "catalog" / "classify-labels.tsv", "demo\t%d\tsession\tonly a test\n" % number)
+        out = self.evaluate("--same-as", "last")
+        self.assertIn("Left out: %s/demo#%d, labelled since." % (OWNER, number), out)
+        self.assertIn("# Side by side, over the same 13 pull request(s)", out)
+
+    def test_same_as_stops_before_the_model_if_something_cannot_be_read(self):
+        self.evaluate("--days", "3650", "--sample", "14")
+        asked = self.model.calls
+        for path in ("pulls/1", "pulls/1/files", "issues/1/timeline"):
+            before = self.routes[("GET", "%s/%s" % (BASE, path))]
+            self.routes[("GET", "%s/%s" % (BASE, path))] = (500, {"message": "boom"})
+            code, out, err = self.itm("classify", "evaluate", "--part", "held-out", "--same-as", "last")
+            self.assertEqual(code, 1, path)
+            self.assertIn("run it again", err)
+            self.routes[("GET", "%s/%s" % (BASE, path))] = before
+        self.assertEqual(self.model.calls, asked)
+        self.routes[("GET", BASE + "/pulls/1")] = (404, {"message": "Not Found"})
+        self.assertIn("Left out: %s/demo#1, GitHub does not give it any more." % OWNER,
+                      self.evaluate("--same-as", "last"))
+
+    def test_it_does_not_pass_if_the_sample_missed_a_read(self):
+        # The one that could not be read may be a reverted one, or change its
+        # group: the sample would not be the one of the rules.
+        for path in ("pulls/1/files", "issues/1/timeline"):
+            before = self.routes[("GET", "%s/%s" % (BASE, path))]
+            self.routes[("GET", "%s/%s" % (BASE, path))] = (500, {"message": "boom"})
+            out = self.evaluate("--days", "3650")
+            self.assertIn("[NO] what the sample needs could be read: not demo#1\n", out)
+            self.assertNotIn("it passes", out)
+            self.routes[("GET", "%s/%s" % (BASE, path))] = before
+        self.assertIn("[OK] what the sample needs could be read\n", self.evaluate("--days", "3650"))
+
+    def test_it_does_not_pass_with_a_group_left_out(self):
+        out = self.evaluate("--days", "3650", "--sample", "5")
+        self.assertIn("[NO] good pull requests of each group in the sample: none of those that touch a reserved path "
+                      "nor of those that touch none (a larger --sample)", out)
+
+    def test_a_run_that_cannot_be_repeated(self):
+        path = self.root / ".itm" / "classify" / "evaluations.jsonl"
+        write(path, json.dumps({"at": 1, "part": "held-out", "digest": "x", "model": "m"}) + "\n")
+        for more, why in ((("--same-as", "last"), "did not record them). There are: none"),
+                          (("--same-as", "last", "--sample", "9"), "without --days, --sample"),
+                          (("--same-as", "last", "--repos", "demo"), "without --days, --sample")):
+            code, out, err = self.itm("classify", "evaluate", "--part", "held-out", *more)
+            self.assertEqual(code, 1)
+            self.assertIn(why, err)
+        code, out, err = self.itm("classify", "evaluate", "--part", "tune", "--same-as", "last")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.model.calls, 0)
 
     def test_a_labelled_pull_request(self):
         write(self.root / "catalog" / "classify-labels.tsv", "demo\t7\tperson\tit changes the gate\n")

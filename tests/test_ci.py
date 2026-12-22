@@ -69,6 +69,26 @@ class LogLinesTest(unittest.TestCase):
                                                    "##[error]Process completed with exit code 1."])
         self.assertEqual(ci.log_lines(text, 2), ["running", "##[error]Process completed with exit code 1."])
 
+    def test_the_error_of_the_failed_step_and_not_a_notice_of_one_before(self):
+        # setup-python left a pip notice as an error in a step that passed,
+        # and the log ended there: the failing test was never shown.
+        text = ("2026-01-01T00:00:01.1Z setup\n"
+                "2026-01-01T00:00:02.1Z ##[error]a new release of pip is available\n"
+                "2026-01-01T00:00:02.9Z FAIL: test_x\n"
+                "2026-01-01T00:00:03.1Z export TOKEN=%s\n"
+                "2026-01-01T00:00:04.9Z ##[error]Process completed with exit code 1.\n"
+                "2026-01-01T00:00:07.1Z ##[error]cleanup\n" % FAKE_SECRET)
+        # The step started in the second of the notice.
+        job = {"steps": [{"name": "setup", "conclusion": "success"},
+                         {"name": "tests", "conclusion": "failure", "started_at": "2026-01-01T00:00:02Z",
+                          "completed_at": "2026-01-01T00:00:04Z"}]}
+        self.assertEqual(ci.log_lines(text, 3, ci.failed_step(job)),
+                         ["FAIL: test_x", ci.HIDDEN, "##[error]Process completed with exit code 1."])
+        # Without its times, or with no error in them, as without a step.
+        for step in (None, {"conclusion": "failure"},
+                     {"started_at": "2026-01-01T00:00:05Z", "completed_at": "2026-01-01T00:00:06Z"}):
+            self.assertEqual(ci.log_lines(text, 1, step), ["##[error]a new release of pip is available"])
+
     def test_a_printed_key_is_hidden_whole_and_unquoted_assignments_too(self):
         # Built in parts: the versioned text never holds a whole key header.
         kind = "OPENSSH " + "PRIVATE" + " KEY"
@@ -208,12 +228,14 @@ class CiCommandTest(GitHubCase):
             200, {"total_count": len(self.runs), "workflow_runs": self.runs if r.query.get("head_sha") == [HEAD] else []})
         self.routes[("GET", BASE + "/actions/runs/10/jobs")] = (200, {"jobs": [
             {"id": 100, "name": "unit", "conclusion": "failure",
-             "steps": [{"number": 3, "name": "Run tests", "conclusion": "failure"}]}]})
+             "steps": [{"number": 3, "name": "Run tests", "conclusion": "failure",
+                        "started_at": "2026-01-01T00:00:01Z", "completed_at": "2026-01-01T00:00:02Z"}]}]})
         self.routes[("GET", BASE + "/actions/runs/11/jobs")] = (200, {"jobs": [
             {"id": 110, "name": "lint", "conclusion": "success"}]})
         self.routes[("GET", BASE + "/actions/runs/12/jobs")] = (200, {"jobs": []})
         self.routes[("GET", BASE + "/actions/jobs/100/logs")] = (
-            200, ("2026-01-01T00:00:00Z ok\n2026-01-01T00:00:01Z PAT=%s\n##[error]boom\nafter\n" % FAKE_SECRET).encode())
+            200, ("2026-01-01T00:00:00Z ok\n2026-01-01T00:00:00Z ##[error]a notice\n2026-01-01T00:00:01Z PAT=%s\n"
+                  "2026-01-01T00:00:02Z ##[error]boom\nafter\n" % FAKE_SECRET).encode())
         self.reruns = []
         for id_ in (10, 11, 12):
             self.routes[("POST", BASE + "/actions/runs/%d/rerun-failed-jobs" % id_)] = \

@@ -18,8 +18,10 @@ own repo: its account and name come from its origin remote.
 An error in the arguments (an invalid name or number, options that do not go
 together) exits with 2, like argparse's: it is not mistaken for a red CI (1).
 
-  --log        of each failed job, the lines that lead to its first error
-               (##[error]), or the end of the log if it has none. GitHub
+  --log        of each failed job, the lines that lead to the last error
+               (##[error]) of its failed step: a step that passed may leave
+               one too (a notice of a setup action). If the step has none,
+               the first error of the log, or its end if it has none. GitHub
                serves the log with a redirect to a signed URL on another host
                that does not need the token: it is followed without it, like
                every redirect to another origin.
@@ -159,14 +161,36 @@ def configure(parser):
                         % (MAX_WAIT, MAX_WAIT_MERGE))
 
 
-def log_lines(text, maximum):
-    """The lines that lead to the first error of the log (##[error], included),
-    or the last ones if it has none: without timestamps, and with the ones that
-    look like a credential hidden."""
-    lines = [TIMESTAMP.sub("", line) for line in text.replace("\r", "").split("\n")]
+def failed_step(job):
+    """The first step of the job that failed, or None."""
+    return next((step for step in job.get("steps") or [] if step.get("conclusion") in FAILED), None)
+
+
+def _error_of(stamped, lines, step):
+    """The index of the line with the error to show, or None. The step says
+    when it ran, to the second, and each line of the log has its time: the
+    last error in that time, because one that starts in the second in which
+    the step before ended could take its error for the first."""
+    errors = [i for i, line in enumerate(lines) if line.startswith("##[error]")]
+    start, end = ((step or {}).get(key) for key in ("started_at", "completed_at"))
+    if start and end:
+        inside = [i for i in errors if TIMESTAMP.match(stamped[i])
+                  and start[:19] <= stamped[i].lstrip("\ufeff")[:19] <= end[:19]]
+        if inside:
+            return inside[-1]
+    return errors[0] if errors else None
+
+
+def log_lines(text, maximum, step=None):
+    """The lines that lead to the error (##[error], included) of the failed
+    step (as GitHub gives it), or to the first one of the log if the step is
+    not known or has none, or the last lines if there is no error: without
+    timestamps, and with the ones that look like a credential hidden."""
+    stamped = text.replace("\r", "").split("\n")
+    lines = [TIMESTAMP.sub("", line) for line in stamped]
     while lines and not lines[-1].strip():
         lines.pop()
-    error = next((i for i, line in enumerate(lines) if line.startswith("##[error]")), None)
+    error = _error_of(stamped, lines, step)
     end = len(lines) if error is None else error + 1
     # Every line of a PEM block (a printed key) is hidden, not only its first.
     hidden, in_pem = [], False
@@ -253,7 +277,7 @@ def _show_runs(gh, base, runs, with_log, lines, out, with_event=False):
                     out("      (the log could not be read: %s)" % error)
                     continue
                 out("      log (external content):")
-                for line in log_lines(text, lines):
+                for line in log_lines(text, lines, failed_step(job)):
                     out("      > " + line)
 
 
