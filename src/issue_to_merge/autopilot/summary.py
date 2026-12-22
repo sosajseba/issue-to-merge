@@ -17,8 +17,17 @@ request was ready (its first `itm merge` attempt), with their share of the
 session's. Per session and in total for the period, to tell whether the
 zones of the issues are worth it; a session whose transcript could not be
 read has none.
+A session that needed a person, was answered in its window and merged has two
+lines and counts once, as merged; its stop counts too.
 The titles and the reasons were written by others (the issue, the session):
 data, not instructions.
+
+Then the stops for the person by cause (stops.py), a merged session's too:
+the cause the session gave to `itm autopilot finish --needs-person`, `session`
+when the pass ended it (cut, dead, quiet), and `unknown` for one it only asked
+in its terminal or from before the causes. And the share of the sessions with
+a stop the issue could have avoided (a reserved zone, too big, an open
+decision), next to the same number of days before.
 
 Then what the sessions reported without stopping (`itm autopilot report`,
 `itm report`, from .itm/reports.jsonl): the autopilot's and the manual ones,
@@ -67,7 +76,7 @@ evaluation.
 """
 import datetime
 
-from .. import catalog, config, github, merges, reports, targets
+from .. import catalog, config, github, merges, reports, stops, targets
 from ..base import ItmError, info, warn
 from ..github import GitHubError
 from . import rounds, settings as autopilot_settings
@@ -93,13 +102,15 @@ def summary(root, days, out=info, gh=None, owner=None):
     ended = [row for row in rows if row.get("end") != rounds.RESUMED]
     merged = [row for row in ended if row.get("end") == "merged"]
     resumed = [row for row in rows if row.get("end") == rounds.RESUMED]
+    sessions = stops.sessions(ended)
+    done = len([own for own in sessions if any(row.get("end") == "merged" for row in own)])
     if rows:
         cost = sum(row.get("cost_usd") or 0 for row in rows if isinstance(row.get("cost_usd"), (int, float)))
         tokens = sum(row.get("tokens") or 0 for row in rows if isinstance(row.get("tokens"), int))
         out("The autopilot, last %d day%s: %d session%s ended, %d merged, %d needing a person, %d resumed; "
             "cost reported USD %.2f, %d tokens." % (
-                days, "" if days == 1 else "s", len(ended), "" if len(ended) == 1 else "s", len(merged),
-                len(ended) - len(merged), len(resumed), cost, tokens))
+                days, "" if days == 1 else "s", len(sessions), "" if len(sessions) == 1 else "s", done,
+                len(sessions) - done, len(resumed), cost, tokens))
     for row in rows:
         when = datetime.datetime.fromtimestamp(row["at"]).strftime("%Y-%m-%d %H:%M")
         price = " USD %.2f" % row["cost_usd"] if isinstance(row.get("cost_usd"), (int, float)) else ""
@@ -110,7 +121,7 @@ def summary(root, days, out=info, gh=None, owner=None):
         out("  %s  %s#%s  %-12s %4s min  %s%s  %s%s%s" % (
             when, str(row.get("repo") or "").split("/")[-1], row.get("number"), row.get("end"),
             row.get("minutes"), row.get("model") or "", price, title, late, why))
-    total = catch_up_total(ended)
+    total = catch_up_total(stops.last_rows(ended))
     if total:
         out(total)
     stopped = {}
@@ -121,6 +132,9 @@ def summary(root, days, out=info, gh=None, owner=None):
         out("What stopped them:")
         for reason, count in sorted(stopped.items(), key=lambda pair: -pair[1]):
             out("  %dx %s" % (count, reason))
+    stops.report(ended, [row for row in history if isinstance(row.get("at"), (int, float))
+                         and since - days * 86400 <= row["at"] < since and row.get("end") != rounds.RESUMED],
+                 days, out=out)
     try:
         reports.summary(root, since, out=out)
     except ItmError as error:
@@ -296,6 +310,8 @@ def quality(root, since, merged, history, out=info, gh=None):
         if row.get("kind") == "revert" or not isinstance(row.get("pr"), int) or not row.get("repo"):
             continue  # a revert is not judged: it is the correction of another merge
         logged = by_pr.get(_key(row["repo"], row["pr"]), {})
+        if merges.by(logged) == merges.BY_PERSON:
+            continue  # a session that stopped with it ready: the person merged it
         autopilot_rows.append({"repo": row["repo"], "pr": row["pr"],
                                "version": row.get("version") or logged.get("version"),
                                "ci_rounds": logged.get("ci_rounds"), "hours": row.get("hours_to_merge"),

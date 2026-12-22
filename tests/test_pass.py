@@ -62,7 +62,7 @@ if step == "die":
 if step.startswith("merged:"):
     subprocess.run(itm + ["--merged", step.split(":", 1)[1]], check=True)
 elif step.startswith("needs:"):
-    subprocess.run(itm + ["--needs-person", step.split(":", 1)[1]], check=True)
+    subprocess.run(itm + ["--needs-person", step.split(":", 1)[1], "--cause", "decision"], check=True)
 elif step == "idle":
     open(os.path.join(out, sys.argv[1] + ".turn"), "w").close()
 for _ in range(1200):

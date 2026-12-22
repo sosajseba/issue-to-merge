@@ -392,6 +392,39 @@ Two passes never overlap: a pass takes the lock of the autopilot or ends.
   without stopping) and the autopilot line of
   `itm doctor`, which reads the last pass without the network.
 
+### What stopped it, and what the issue could have avoided
+
+A session that stops says the cause, from a fixed list: `itm autopilot finish
+<n> --needs-person "<reason>" --cause <cause>`. `reserved` (infrastructure or
+a reserved path), `too-big` and `decision` (one the issue leaves open) are
+what the issue could have said; `ci`, `tool` (a tool or policy of itm),
+`merge` (only the merge is missing) and `other` are not. When to use each one
+is in the rules of the session (`.itm/rules/flows/autopilot.md`, "When to
+stop").
+
+`itm autopilot summary`, with or without `--quality`, shows the stops of the
+period by cause and the share of its sessions with one the issue could have
+avoided, next to the same number of days before:
+
+```
+Stops for the person: 3, in 3 of 12 sessions, by cause:
+  2x reserved (avoidable from the issue)
+  1x unknown
+  Avoidable from the issue: 2 of 12 sessions (17%), against 1 of 9 sessions (11%) in the 7 days before; unknown causes are not counted as avoidable: 1 now, 0 before.
+```
+
+- A session that stopped, was answered in its window and went on to the merge
+  counts as merged and also as a stop.
+- A session that only asked in its terminal (its turn ended with the line for
+  the person, `FOR THE PERSON:` or `ITM_PERSON_MARK`) counts as one stop with
+  the cause `unknown`, however long the talk was. It is read from its transcript when it is closed, with
+  Claude Code and Codex; Grok's has no times, so there only the stops recorded
+  with `finish` count.
+- `session` is the stop the pass decided: the session was cut, died, went
+  quiet without asking, or claimed a merge that is not one.
+- A row of the history from before the causes shows as `unknown`: the cause is
+  never guessed from the text of the reason.
+
 ### Whether the merges got it right
 
 To decide with data what `itm merge` may merge on its own, `itm autopilot
@@ -635,7 +668,8 @@ itm command instead (`manual_launcher`, Codex: `itm codex`): `itm init` and
 
 **It fails closed:** an adapter whose gate cannot deny each control of
 `REQUIRED_DENIALS` is not launched (`require_gate`). A session ends by running
-`itm autopilot finish <n> --merged <pr>` or `--needs-person "<reason>"`, for any
+`itm autopilot finish <n> --merged <pr>` or `--needs-person "<reason>" --cause
+<cause>`, for any
 agent; the script verifies it on GitHub.
 
 The first adapter is Claude Code (`ITM_AUTOPILOT_AGENT=claude`), with its
@@ -736,6 +770,8 @@ that session as waiting for the person). The effort goes as
 What it does not do:
 
 - **The catch-up figures** of `itm autopilot summary`: Claude Code only.
+- **The stops only asked in the terminal:** its transcript has no times; the
+  ones recorded with `finish` count.
 - **The classifier of `itm merge`:** it does not run with Grok; an agent that
   cannot classify gives every pull request to the person.
 - **The MCP servers of a plugin:** plugins are turned off in the session's
