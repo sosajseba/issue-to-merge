@@ -882,7 +882,8 @@ class KeptWindowCases:
         write(images.folder(self.root, "demo", 7) / "1-abc.png", "image")
         self.run_pass()
         self.assertTrue(images.folder(self.root, "demo", 7).exists(), "they stay while it waits")
-        write(finish.record_path(self.root, "demo", 7), json.dumps({"end": "merged", "pull_request": 12}))
+        write(finish.record_path(self.root, "demo", 7), json.dumps(
+            {"repo": "demo", "issue": 7, "end": "merged", "pull_request": 12}))
         self.pull(12)
         self.fake.items[7]["state"], self.fake.items[7]["state_reason"] = "closed", "completed"
         self.run_pass()
