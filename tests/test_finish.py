@@ -5,7 +5,7 @@ from unittest import mock
 
 from pathlib import Path
 
-from issue_to_merge import base, finish
+from issue_to_merge import base, finish, stops
 from issue_to_merge.agents import SESSION_VARIABLE
 from issue_to_merge.autopilot import rounds
 
@@ -35,7 +35,7 @@ class FinishTest(GitHubCase):
             return real(*args)
         with self.session(), mock.patch.object(base, "RETRY_SHARING", True), \
                 mock.patch.object(base, "SHARING_PAUSE", 0), mock.patch.object(os, "replace", replace):
-            code, out, err = self.itm("autopilot", "finish", "7", "--needs-person", "a choice")
+            code, out, err = self.itm("autopilot", "finish", "7", "--needs-person", "a choice", "--cause", "decision")
         self.assertEqual(code, 0, err)
         self.assertEqual(len(count), 2)
         self.assertEqual(self.record()["reason"], "a choice")
@@ -52,13 +52,37 @@ class FinishTest(GitHubCase):
 
     def test_needs_person(self):
         with self.session():
-            code, _, err = self.itm("autopilot", "finish", "7", "--needs-person", "the spec\nleaves  a choice open")
+            code, _, err = self.itm("autopilot", "finish", "7", "--needs-person", "the spec\nleaves  a choice open",
+                                    "--cause", "decision")
         self.assertEqual(code, 0, err)
         self.assertEqual(self.record()["reason"], "the spec leaves a choice open")
         with self.session():
-            code, _, err = self.itm("autopilot", "finish", "7", "--needs-person", "  ")
+            code, _, err = self.itm("autopilot", "finish", "7", "--needs-person", "  ", "--cause", "decision")
         self.assertEqual(code, 1)
         self.assertIn("needs the reason", err)
+
+    def test_a_stop_needs_a_cause_of_the_list(self):
+        for extra in ((), ("--cause", "bored"), ("--cause", "session")):
+            with self.subTest(extra=extra), self.session():
+                code, _, err = self.itm("autopilot", "finish", "7", "--needs-person", "a choice", *extra)
+                self.assertEqual(code, 1)
+                for name in stops.NAMES:
+                    self.assertIn("  %s " % name, err)
+        with self.session():
+            code, _, err = self.itm("autopilot", "finish", "7", "--merged", "12", "--cause", "ci")
+        self.assertEqual(code, 1)
+        self.assertIn("a merge has none", err)
+        self.assertIsNone(self.record())
+
+    def test_the_stops_stay_when_it_goes_on_to_the_merge(self):
+        for end in (("--needs-person", "a zone", "--cause", "reserved"), ("--needs-person", "red", "--cause", "ci"),
+                    ("--merged", "12")):
+            with self.session():
+                code, _, err = self.itm("autopilot", "finish", "7", *end)
+            self.assertEqual(code, 0, err)
+        record = self.record()
+        self.assertEqual((record["end"], record["pull_request"]), ("merged", 12))
+        self.assertEqual([stop["cause"] for stop in record["stops"]], ["reserved", "ci"])
 
     def test_refused_outside_a_session(self):
         with self.session(None):

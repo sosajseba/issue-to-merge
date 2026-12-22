@@ -232,6 +232,13 @@ class QualityTest(PassCase):
                       "average; issue to merge 5.0 h median", lines)
         self.assertEqual([r for r in self.gh_server.requests], [], "without --quality nothing is asked")
 
+    def test_what_the_person_merged_after_a_stop_is_not_the_autopilots(self):
+        self.history_row(7, 12)
+        merges.record(self.root, {"at": int(time.time()), "repo": FULL, "pr": 12, "hours": 1.0, "by": "person"})
+        lines = self.summary()
+        self.assertEqual(self.quality(lines, "merged by the autopilot"), [])
+        self.assertEqual(len(self.quality(lines, "what the person merged")), 1)
+
     def test_one_version_is_not_split(self):
         self.log_row(12)
         self.log_row(13)

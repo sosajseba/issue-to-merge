@@ -89,7 +89,7 @@ of the session says which:
 
 - **`pr` (the default):** up to a pull request with its CI green. `itm merge`
   refuses in this session. Finish with
-  `itm autopilot finish <n> --needs-person "pull request <link> is green and waits for a person to merge it"`.
+  `itm autopilot finish <n> --needs-person "pull request <link> is green and waits for a person to merge it" --cause merge`.
 - **`merge`:** up to the merge with `itm merge` and all its controls. Finish
   with `itm autopilot finish <n> --merged <pull request>`. The script checks on
   GitHub that the pull request is merged into the default branch and that the
@@ -97,7 +97,8 @@ of the session says which:
 
 A pull request that `itm merge` refuses because a person merges it (it touches
 `.github/`, infrastructure, permissions, secrets or a path of
-`catalog/reserved.tsv`, or its classifier gives it to the person) is left open: finish with `--needs-person` and its link.
+`catalog/reserved.tsv`, or its classifier gives it to the person) is left open: finish with `--needs-person`, its link and the cause
+(`reserved`, or `merge` if only the classifier gives it to the person).
 
 ## An issue
 
@@ -171,8 +172,8 @@ If nothing was, `Verified: none` and why.
 
 ## When to stop
 
-End with `itm autopilot finish <n> --needs-person "<reason, one line>"`, and
-the script leaves the issue `needs-person` with the reason. With a window
+End with `itm autopilot finish <n> --needs-person "<reason, one line>" --cause
+<cause>`, and the script leaves the issue `needs-person` with the reason. With a window
 (tmux, the command launcher) the session is not cut: it stays open for the
 person, who may write to you there, until the issue is closed or loses
 `needs-person`. Stop when:
@@ -190,6 +191,26 @@ person, who may write to you there, until the issue is closed or loses
   cut midway is lost: your prompt says when, every `itm` command says how
   much is left, and you are warned once shortly before. Commit and push what
   is done and say in the reason what is missing.
+
+The cause is the first of this list that fits. It says nothing about you: the
+person learns from `itm autopilot summary` how many stops a better issue would
+have avoided.
+
+| Cause | Avoidable from the issue | When |
+| --- | --- | --- |
+| `reserved` | yes | the issue touches infrastructure, permissions, secrets, `.github/` or a reserved path, also when its pull request is green and only waits for the person because of that |
+| `too-big` | yes | it does not fit in one session or in one pull request |
+| `decision` | yes | a decision the issue leaves open, criteria that are missing or cannot be met, or something it needs from outside the repo |
+| `ci` | no | the CI or a test stays red |
+| `tool` | no | a tool, a hook or a policy of itm refuses something and it is not a mistake of yours |
+| `merge` | no | only the merge is missing, and no reserved path is why: the repo is in mode `pr`, or the classifier gives the pull request to the person |
+| `other` | no | none of the above |
+
+Run it before you ask the person anything, also when you expect the answer
+in your window: a question that is only in the terminal is counted as a stop
+without a cause. If the person answers there and you go on, finish again at
+the end (`--merged <pull request>`, or `--needs-person` with the new cause):
+the stops before it are kept.
 
 Before stopping leave what is done in view: the pull request open if there is
 code (its link in the reason) and the worktree as it is. The person who gives
