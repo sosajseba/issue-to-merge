@@ -669,12 +669,13 @@ class ReservedZoneTest(AutopilotCase):
                   "demo\tsrc/gate.py\ta file\n"
                   "demo\t**/*credencial*\tcredentials\n"
                   "demo\tsrc/partial/**/*.py\tonly Python\n"
+                  "demo\tsrc/web/**/*.ts\tonly TypeScript\n"
                   "demo\tsrc/kinds\tthe classifier\tkind\n"
                   "other\tsrc/other\tanother repo\n")
         for path in ("src/controls", "SRC/Controls/a.py", "src/all", "src/all/x", "src/gate.py",
                      "app/credenciales"):
             self.assertEqual(self.whole(path), [path], path)
-        for path in ("src", "src/partial", "src/kinds", "src/other", "src/gate"):
+        for path in ("src", "src/partial", "src/web", "src/kinds", "src/other", "src/gate"):
             self.assertEqual(self.whole(path), [], path)
         self.assertEqual(self.whole("src/partial/a.py"), ["src/partial/a.py"])
 
