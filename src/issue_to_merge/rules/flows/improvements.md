@@ -88,7 +88,10 @@ asks where the waiting is (CI rounds, catching up with the default branch,
 waiting for the person). Slower and worse asks to tighten what merges without
 the person. With too little data (the person's merges not caught up in both
 windows, fewer than 10 merged or judged in one) it says so, and nothing is
-concluded. The
+concluded. It also gives the stops of the autopilot by
+cause and the share the issue could have avoided, against the period before: a
+share that grows asks for better issues (their zone, their size, their open
+decisions), not for another control. The
 details, in the autopilot docs of the package ("The targets").
 
 ### Where a correction goes

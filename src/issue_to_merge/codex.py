@@ -62,7 +62,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import agents, helpers
+from . import agents, helpers, stops
 from .base import ItmError
 
 # The tag of the first prompt: how itm finds the rollout of the session.
@@ -1059,6 +1059,29 @@ class Codex(agents.Adapter):
             elif kind in ("task_complete", "turn_aborted"):
                 ended = kind == "task_complete"
         return ended, last
+
+    def turns(self, session_id):
+        """From its own rollouts: task_started and task_complete, which
+        carries the last message."""
+        own = [path for path in self.files(session_id) if self.meta(path) == (self.codex_id(session_id),) * 2]
+        if not own:
+            return None
+        found, start = {}, None
+        for path in sorted(own, key=lambda path: path.name):
+            for entry in _lines(path):
+                payload = entry.get("payload") if entry.get("type") == "event_msg" else None
+                kind = payload.get("type") if isinstance(payload, dict) else None
+                at = stops.epoch(entry.get("timestamp"))
+                if at is None:
+                    continue
+                if kind == "task_started":
+                    start = at
+                    found[start] = (start, None, "")
+                elif kind == "task_complete" and start is not None:
+                    # By its start: a resumed rollout may copy the turns before it.
+                    found[start] = (start, at, payload.get("last_agent_message") or "")
+                    start = None
+        return [found[key] for key in sorted(found)]
 
     def budget(self, state_dir=None):
         """Codex has no call that reads the week's usage before launching: with

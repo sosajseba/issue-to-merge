@@ -23,7 +23,7 @@ same controls as a manual session.
   itm autopilot permission --root <folder> [--agent codex|grok]
                                              the permission hook of a Claude Code, Codex or Grok Build session (the agent calls it)
   itm autopilot finish <n> --merged <pr>     how a session ends: its pull request was merged
-  itm autopilot finish <n> --needs-person "<reason>"
+  itm autopilot finish <n> --needs-person "<reason>" --cause <cause>
                                              or what it cannot decide or do on its own
   itm autopilot report <n> "<what happened>" what was not right but did not stop it: the
                                              session records it and goes on (itm report,
@@ -60,7 +60,7 @@ SUBCOMMANDS = {
     "task": ("autopilot.task", "the issue as a session reads it: the body and only the approvers' comments"),
     "setup": ("autopilot.setup", "the labels a repo is missing, created after a confirmation"),
     "permission": ("agents", "the permission hook of an autopilot session (the agent calls it)"),
-    "finish": ("finish", "how an autopilot session ends: --merged <pr> or --needs-person <reason>"),
+    "finish": ("finish", "how an autopilot session ends: --merged <pr> or --needs-person <reason> --cause <cause>"),
     "pass": ("autopilot.rounds", "one round: watch and close the sessions, resume one that died, launch new ones"),
     "pause": ("autopilot.rounds", "launch nothing new until resume; what runs is still watched"),
     "resume": ("autopilot.rounds", "launch again after a pause"),

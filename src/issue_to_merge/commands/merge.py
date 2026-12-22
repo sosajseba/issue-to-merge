@@ -860,7 +860,7 @@ def require_merge_mode(root):
         raise ItmError("This autopilot session cannot tell the mode of %s (%s): it does not merge." % (repo, error))
     if mode != "merge":
         raise ItmError("%s is in mode %s in %s: an autopilot session stops with the pull request green and does not "
-                       "merge it. Finish with itm autopilot finish --needs-person and the link."
+                       "merge it. Finish with itm autopilot finish --needs-person, the link and --cause merge."
                        % (repo, mode, autopilot_settings.CATALOG))
 
 

@@ -376,6 +376,39 @@ Dos pasadas nunca se superponen: una toma el candado del autopiloto o termina.
   lo que las sesiones reportaron sin frenar) y la
   línea del autopiloto de `itm doctor`, que lee la última pasada sin red.
 
+### Qué lo frenó, y qué podía evitar el issue
+
+Una sesión que frena dice la causa, de una lista fija: `itm autopilot finish
+<n> --needs-person "<motivo>" --cause <causa>`. `reserved` (infraestructura o
+una ruta reservada), `too-big` (demasiado grande) y `decision` (una que el
+issue deja abierta) son lo que el issue podía decir; `ci`, `tool` (una
+herramienta o política de itm), `merge` (solo falta el merge) y `other`, no.
+Cuándo va cada una está en las reglas de la sesión
+(`.itm/rules/flows/autopilot.md`, "When to stop").
+
+`itm autopilot summary`, con o sin `--quality`, muestra los frenos del período
+por causa y la proporción de sus sesiones con uno que el issue podía evitar,
+al lado de la misma cantidad de días anteriores:
+
+```
+Stops for the person: 3, in 3 of 12 sessions, by cause:
+  2x reserved (avoidable from the issue)
+  1x unknown
+  Avoidable from the issue: 2 of 12 sessions (17%), against 1 of 9 sessions (11%) in the 7 days before; unknown causes are not counted as avoidable: 1 now, 0 before.
+```
+
+- Una sesión que frenó, recibió la respuesta en su ventana y siguió hasta el
+  merge cuenta como mergeada y también como freno.
+- Una sesión que solo preguntó en su terminal (su turno terminó con la línea
+  para la persona, `FOR THE PERSON:` o `ITM_PERSON_MARK`) cuenta como un freno
+  con la causa `unknown`, por larga que sea la charla. Se lee de su transcript al cerrarla, con Claude Code y
+  Codex; el de Grok no tiene horas, así que ahí cuentan solo los frenos
+  registrados con `finish`.
+- `session` es el freno que decidió la pasada: la sesión se cortó, murió,
+  quedó quieta sin preguntar o dijo un merge que no es tal.
+- Una fila del historial anterior a las causas sale como `unknown`: la causa
+  nunca se adivina del texto del motivo.
+
 ### Si los merges acertaron
 
 Para decidir con datos qué puede mergear solo `itm merge`, `itm autopilot
@@ -614,7 +647,8 @@ comando de itm (`manual_launcher`, Codex: `itm codex`): `itm init` e
 
 **Falla cerrado:** un adaptador cuyo control no puede negar cada cosa de
 `REQUIRED_DENIALS` no se lanza (`require_gate`). Una sesión termina corriendo
-`itm autopilot finish <n> --merged <pr>` o `--needs-person "<motivo>"`, con
+`itm autopilot finish <n> --merged <pr>` o `--needs-person "<motivo>" --cause
+<causa>`, con
 cualquier agente; el script lo verifica en GitHub.
 
 El primer adaptador es Claude Code (`ITM_AUTOPILOT_AGENT=claude`), con su hook
@@ -716,6 +750,8 @@ Lo que no hace:
 
 - **Las cifras de ponerse al día** de `itm autopilot summary`: solo Claude
   Code.
+- **Los frenos que solo se preguntaron en la terminal:** su transcript no
+  tiene horas; cuentan los registrados con `finish`.
 - **El clasificador de `itm merge`:** no corre con Grok; un agente que no
   puede clasificar le da todo pull request a la persona.
 - **Los servidores MCP de un plugin:** los plugins se apagan en el home de la
