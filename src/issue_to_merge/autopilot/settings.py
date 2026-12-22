@@ -28,6 +28,10 @@ Options, each one as name=value in a field of its own:
   label-<role>=<name>
               the name of a label in that repo; the roles and their defaults
               are manual, on-hold, in-progress, needs-person and revert.
+  priority=<label>[|<label>...]
+              the priority labels of that repo, from the most to the least
+              urgent: its issues are taken in that order, and by number within
+              the same label. Without it, by number.
 
 approval= and label-autopilot= are errors: the autopilot used to approve an
 issue also by the autopilot label, and a row written for that is not read as
@@ -64,6 +68,8 @@ LABEL_DESCRIPTIONS = {
     "needs-person": "The autopilot stopped: it needs a person",
     "revert": "Revert this merged pull request (counts only when an approver adds it)",
 }
+PRIORITY_DESCRIPTION = "Priority %d of %d for the autopilot: the order it takes the approved issues in"
+PRIORITY_COLOR = "d4c5f9"
 LABEL_COLORS = {
     "manual": "c5def5", "on-hold": "fbca04",
     "in-progress": "1d76db", "needs-person": "d93f0b", "revert": "b60205",
@@ -111,7 +117,7 @@ class RepoSettings:
     """One row of catalog/autopilot.tsv."""
 
     def __init__(self, owner, repo, approvers, mode="pr", sessions=1, depends=None, zone=None,
-                 labels=None, line=0, criteria=None, nothing=None):
+                 labels=None, line=0, criteria=None, nothing=None, priority=None):
         self.owner, self.repo = owner, repo
         self.approvers = [a.lower() for a in approvers]
         self.mode, self.sessions = mode, sessions
@@ -121,6 +127,7 @@ class RepoSettings:
         self.nothing_words = list(NOTHING_WORDS) + list(nothing or [])
         self.labels = dict((role, role) for role in LABEL_ROLES)
         self.labels.update(labels or {})
+        self.priority = list(priority or [])
         self.line = line
 
     @property
@@ -137,6 +144,21 @@ class RepoSettings:
 
     def label(self, role):
         return self.labels[role]
+
+    def priority_of(self, names):
+        """(position, label) of the most urgent priority label among names, in
+        lower case; an item with none goes after all of them, with None."""
+        for position, label in enumerate(self.priority):
+            if label.lower() in names:
+                return position, label
+        return len(self.priority), None
+
+    def wanted_labels(self):
+        """[(name, description, color)] of the labels the repo has to have:
+        the ones of the roles, then the ones of the priority."""
+        wanted = [(self.label(role), LABEL_DESCRIPTIONS[role], LABEL_COLORS[role]) for role in LABEL_ROLES]
+        return wanted + [(name, PRIORITY_DESCRIPTION % (position, len(self.priority)), PRIORITY_COLOR)
+                         for position, name in enumerate(self.priority, 1)]
 
     def __repr__(self):
         return "RepoSettings(%s)" % self.full_name
@@ -170,7 +192,7 @@ def parse_row(fields, line, default_owner):
         raise ItmError("%s: the mode is pr or merge, not %r." % (where, mode))
     sessions = _positive(fields[3] if len(fields) > 3 else "", "the sessions", line, "1")
 
-    depends, zone, criteria, nothing, labels = [], [], [], [], {}
+    depends, zone, criteria, nothing, priority, labels = [], [], [], [], [], {}
     seen = set()
     for field in fields[4:]:
         if not field:
@@ -195,18 +217,28 @@ def parse_row(fields, line, default_owner):
             if any(not _WORD.match(w) for w in words):
                 raise ItmError("%s: nothing takes words separated by |, of letters and digits: %r" % (where, value))
             nothing.extend(words)
+        elif key == "priority":
+            priority = [name.strip() for name in value.split("|")]
+            if any(not _LABEL.match(name) for name in priority):
+                raise ItmError("%s: priority takes label names separated by |, none of them empty, without commas: %r"
+                               % (where, value))
+            if len({name.lower() for name in priority}) != len(priority):
+                raise ItmError("%s: priority has the same label twice: %r" % (where, value))
         elif key.startswith("label-") and key[len("label-"):] in LABEL_ROLES:
             if not _LABEL.match(value):
                 raise ItmError("%s: invalid label name for %s: %r" % (where, key, value))
             labels[key[len("label-"):]] = value
         else:
-            raise ItmError("%s: unknown option %s. The options are depends-on, zone, criteria, nothing and label-<role> "
-                           "(%s)." % (where, key, ", ".join(LABEL_ROLES)))
+            raise ItmError("%s: unknown option %s. The options are depends-on, zone, criteria, nothing, priority and "
+                           "label-<role> (%s)." % (where, key, ", ".join(LABEL_ROLES)))
     settings = RepoSettings(owner, found.group("repo"), approvers, mode, sessions, depends, zone, labels, line,
-                            criteria, nothing)
+                            criteria, nothing, priority)
     names = [settings.label(role).lower() for role in LABEL_ROLES]
     if len(set(names)) != len(names):
         raise ItmError("%s: two roles share the same label name." % where)
+    for name in priority:
+        if name.lower() in names:
+            raise ItmError("%s: %s cannot be a priority: it is already the label of a role." % (where, name))
     return settings
 
 

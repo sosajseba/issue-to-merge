@@ -72,7 +72,8 @@ A pass, in order, holding the lock of the autopilot (two passes never overlap):
    one resume for the first pass that finds the application ready again.
    Since when is kept in not-ready, for `itm autopilot status` and
    `itm doctor`.
-4. It launches the candidates of each repo (`itm autopilot status`), up to
+4. It launches the candidates of each repo (`itm autopilot status`), in its
+   order (reverts, then the row's priority= labels, then the number), up to
    the sessions of the repo and the free ones in total. An issue whose whole
    `## Zone` is reserved for the person is not launched until an approver
    gives the go-ahead (`/itm go-ahead`): the pass says so in one comment on

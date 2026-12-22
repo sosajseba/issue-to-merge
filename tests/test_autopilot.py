@@ -250,12 +250,29 @@ class SettingsTest(AutopilotCase):
             "demo\tocto-dev\tpr\t1\tnothing=#Nada\n",        # not a word
             "demo\tocto-dev\tpr\t1\tnothing=Nada.\n",
             "demo\tocto-dev\tpr\t1\tnothing=.*\n",
+            "demo\tocto-dev\tpr\t1\tpriority=high\tpriority=low\n",
             "demo\tocto-dev\ndemo\tocto-dev\n",        # the same repo twice
             "demo\tocto-dev\nocto-org/demo\tocto-dev\n",
         ]
         for text in rows:
             with self.assertRaises(ItmError, msg=repr(text)):
                 self.load(text)
+
+    def test_priority(self):
+        self.assertEqual(self.load("demo\tocto-dev\n").repos[0].priority, [])
+        repo = self.load("demo\tocto-dev\tpr\t1\tpriority=blocker | priority: high|low\n").repos[0]
+        self.assertEqual(repo.priority, ["blocker", "priority: high", "low"])
+        self.assertEqual(repo.priority_of({"low", "priority: high"}), (1, "priority: high"))
+        self.assertEqual(repo.priority_of({"bug"}), (3, None))
+
+    def test_a_malformed_priority_says_why(self):
+        for value, why in (("", "none of them empty"), ("high|", "none of them empty"), ("high||low", "none of them empty"),
+                           ("a,b", "without commas"), ("high|low|High", "the same label twice"),
+                           ("high|Manual", "Manual cannot be a priority")):
+            with self.assertRaises(ItmError, msg=value) as caught:
+                self.load("demo\tocto-dev\tpr\t1\tpriority=%s\n" % value)
+            self.assertIn("line 2", str(caught.exception))
+            self.assertIn(why, str(caught.exception))
 
     def test_the_removed_label_route_stops_it_with_the_reason(self):
         for option in ("approval=author", "approval=label", "approval=author+label", "label-autopilot=go"):
@@ -547,6 +564,120 @@ class ZoneTest(AutopilotCase):
         self.fake.issue(2, body="## Zone\n\n- `src/a.py`\n")
         self.assertEqual(self.taken(running={1: []}), [])
         self.assertEqual(self.taken(running={1: ["docs"]}), [2])
+
+
+class PriorityTest(AutopilotCase):
+    """#217: priority= orders the issues that passed every other check."""
+    ROW = "demo\t%s\tpr\t1\tpriority=blocker|high|low\n" % APPROVER
+
+    @staticmethod
+    def zone(*paths):
+        return "## Zone\n\n" + "".join("- `%s`\n" % path for path in paths)
+
+    def test_the_order(self):
+        self.fake.issue(1)
+        self.fake.issue(2, labels=["low"])
+        self.fake.issue(3, labels=["high"])
+        self.fake.issue(4, labels=["bug", "High"])
+        self.fake.issue(5, labels=["low", "blocker"])
+        self.fake.issue(6, labels=["blocker"])
+        self.fake.pull(9, labels=["revert"])
+        self.fake.labeled(9, "revert", APPROVER)
+        self.assertEqual(self.taken(), [9, 5, 6, 3, 4, 2, 1])
+        self.assertEqual([c.priority for c in self.review().candidates],
+                         [None, "blocker", "blocker", "high", "high", "low", None])
+
+    def test_without_the_option_the_labels_change_nothing(self):
+        self.catalog("demo\t%s\n" % APPROVER)
+        self.fake.issue(1, body=self.zone("src"))
+        self.fake.issue(2, body=self.zone("src/a", "docs"), labels=["blocker"])
+        self.fake.issue(3, body=self.zone("docs"))
+        self.fake.issue(4, labels=["blocker"])
+        self.assertEqual(self.taken(), [1, 3, 4])
+        self.assertEqual(self.waiting(), {2: "waits for #1, which touches src/a"})
+        code, out, _ = self.itm("autopilot", "status")
+        self.assertEqual(code, 0)
+        self.assertNotIn("blocker", out)
+
+    def test_the_more_urgent_one_takes_the_zone(self):
+        self.fake.issue(1, body=self.zone("src"))
+        self.fake.issue(2, body=self.zone("src/a"), labels=["high"])
+        self.assertEqual(self.taken(), [2])
+        self.assertEqual(self.waiting(), {1: "waits for #2, which touches src/a"})
+
+    def test_an_urgent_issue_that_waits_for_a_zone_keeps_its_place(self):
+        self.fake.issue(1, body=self.zone("src"))
+        self.fake.issue(2, body=self.zone("docs/a"), labels=["low"])
+        self.fake.issue(3, body=self.zone("web"), labels=["low"])
+        self.fake.issue(4, body=self.zone("docs"), labels=["high"])
+        self.fake.issue(5, body=self.zone("src/a", "docs"), labels=["high"])
+        self.fake.issue(6, body=self.zone("src/b", "docs"), labels=["blocker"])
+        self.assertEqual(self.taken(running={1: ["src"]}), [3])
+        waiting = self.waiting(running={1: ["src"]})
+        self.assertEqual(waiting[6], "waits for #1, which touches src/b")
+        self.assertEqual(waiting[4], "waits for #6, more urgent (blocker) and waiting for its zone, "
+                                     "which touches docs")
+        self.assertIn("waits for #6, more urgent (blocker)", waiting[2])
+
+    def test_one_of_the_same_priority_does_not_wait_for_its_place(self):
+        self.fake.issue(1, body=self.zone("src"))
+        self.fake.issue(2, body=self.zone("src/a", "docs"), labels=["high"])
+        self.fake.issue(3, body=self.zone("docs"), labels=["high"])
+        self.assertEqual(self.taken(running={1: ["src"]}), [3])
+
+    def test_the_zone_of_an_issue_in_progress_elsewhere_counts_too(self):
+        self.fake.issue(1, body=self.zone("src"), labels=["in-progress"])
+        self.fake.issue(2, body=self.zone("docs"))
+        self.fake.issue(3, body=self.zone("src", "docs"), labels=["high"])
+        self.assertEqual(self.taken(), [])
+        self.assertIn("waits for #3, more urgent (high)", self.waiting()[2])
+
+    def test_an_urgent_issue_held_for_another_reason_blocks_nobody(self):
+        zone = self.zone("src", "docs")
+        self.fake.issue(1, body=self.zone("src"))
+        self.fake.issue(2, body=self.zone("docs"))
+        self.fake.issue(10, body=zone + "\n## Depends on\n\n#2\n", labels=["blocker"])
+        self.fake.issue(11, body=zone, labels=["blocker", "manual"])
+        self.fake.issue(12, body=zone, labels=["blocker"], author=OTHER)
+        self.fake.issue(13, body=zone, labels=["blocker"])
+        self.fake.edits[13] = ("2026-01-03T00:00:00Z", OTHER)
+        self.fake.issue(14, body=self.zone(".github/workflows"), labels=["blocker"])
+        self.fake.issue(15, body=self.zone(".github"))
+        (self.root / "repos" / ".wt" / "demo-16").mkdir(parents=True)
+        self.fake.issue(16, body=zone, labels=["blocker"])
+        self.assertEqual(self.taken(running={1: ["src"]}), [2])
+        self.assertNotIn("more urgent", " ".join(self.waiting(running={1: ["src"]}).values()))
+
+    def test_status_shows_the_order_and_the_label(self):
+        write(self.root / "itm.env", "ITM_AUTOPILOT_SESSIONS=1\n")
+        self.fake.labels += ["blocker", "high", "low"]
+        self.fake.issue(1)
+        self.fake.issue(2, labels=["low"])
+        self.fake.issue(3, body=self.zone("src"), labels=["high"])
+        self.fake.issue(4, body=self.zone("src"), labels=["low"])
+        self.fake.issue(5, body="## Depends on\n\n#1\n", labels=["blocker"])
+        code, out, err = self.itm("autopilot", "status")
+        self.assertEqual(code, 0, err)
+        self.assertIn("would take:\n    #3 Issue 3 [high] (zone src)\n  waits:\n"
+                      "    #2 Issue 2 [low]: waits for a free session\n"
+                      "    #1 Issue 1: waits for a free session\n"
+                      "    #5 Issue 5 [blocker]: waits for #1\n"
+                      "    #4 Issue 4 [low]: waits for #3, which touches src\n", out)
+        self.assertOnlyReads()
+
+    def test_a_missing_priority_label_is_reported_and_created(self):
+        self.fake.labels += ["Blocker"]
+        self.fake.issue(1)
+        code, out, _ = self.itm("autopilot", "status")
+        self.assertEqual(code, 0)
+        self.assertIn("missing labels: high, low;", out)
+        self.assertIn("Nothing would launch: octo-org/demo is missing labels.", out)
+        code, out, err = self.itm("autopilot", "setup", "demo", "--yes")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([(r.json()["name"], r.json()["description"])
+                          for r in self.gh_server.sent("POST", BASE + "/labels")],
+                         [("high", "Priority 2 of 3 for the autopilot: the order it takes the approved issues in"),
+                          ("low", "Priority 3 of 3 for the autopilot: the order it takes the approved issues in")])
 
 
 class InProgressElsewhereTest(AutopilotCase):

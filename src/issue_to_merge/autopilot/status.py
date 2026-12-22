@@ -4,8 +4,9 @@ would launch. Read-only: it changes nothing, on GitHub or here.
   itm autopilot status [<repo>]
 
 For each repo of catalog/autopilot.tsv (or only <repo>): its mode, its
-sessions and its approvers; the candidates that would be launched,
-in order, up to the free sessions; what waits (its dependencies, a zone
+sessions and its approvers; the candidates that would be launched, in the
+order they are taken (reverts first, then by the row's priority= labels, then
+by number) and with their priority label, up to the free sessions; what waits (its dependencies, a zone
 that overlaps or that is whole reserved for the person, a worktree of its own, an approval that an edit dropped);
 the issues in progress elsewhere (another work folder, or a person by hand),
 with their owner, since when and whether they have been without activity
@@ -38,7 +39,9 @@ separated by TAB:
               for `## Depends on` and `## Zone`), nothing=<word>|... (other
               words read as Nothing in those sections, such as
               nothing=Nada), label-<role>=<name> (roles: manual, on-hold,
-              in-progress, needs-person, revert)
+              in-progress, needs-person, revert), priority=<label>|...
+              (the priority labels, from the most to the least urgent: the
+              order the issues are taken in; without it, by number)
 
 And in itm.env: ITM_AUTOPILOT_SESSIONS (in total, 2), ITM_AUTOPILOT_HOURS
 (2), ITM_AUTOPILOT_WARN (minutes before the hours cap at which a session is
@@ -59,14 +62,20 @@ def configure(parser):
 
 
 def missing_labels(gh, repo):
-    """The labels of the repo's roles that the repo does not have, in order."""
+    """The labels of the row (its roles, then its priority) that the repo
+    does not have, in order."""
     existing = {(label.get("name") or "").lower() for label in gh.paginate(repo.base + "/labels")}
-    return [repo.label(role) for role in autopilot_settings.LABEL_ROLES if repo.label(role).lower() not in existing]
+    return [name for name, _, _ in repo.wanted_labels() if name.lower() not in existing]
 
 
 def _title(text):
     text = " ".join((text or "").split())
     return text if len(text) <= 80 else text[:77] + "..."
+
+
+def _marked(item):
+    """The title of an item and, if it has one, its priority label."""
+    return _title(item.title) + (" [%s]" % item.priority if item.priority else "")
 
 
 def show_repo(gh, root, repo, free, stale=24, me=None):
@@ -86,14 +95,14 @@ def show_repo(gh, root, repo, free, stale=24, me=None):
         for item in launch:
             what = ["revert of the pull request"] if item.kind == "revert" else []
             what += ["zone %s" % ", ".join(item.zone)] if item.zone else []
-            info("    #%d %s%s" % (item.number, _title(item.title), " (%s)" % "; ".join(what) if what else ""))
+            info("    #%d %s%s" % (item.number, _marked(item), " (%s)" % "; ".join(what) if what else ""))
     if later or result.waiting:
         info("  waits:")
         for item in later:
-            info("    #%d %s: %s" % (item.number, _title(item.title),
+            info("    #%d %s: %s" % (item.number, _marked(item),
                                     "the labels are missing" if missing else "waits for a free session"))
         for item in result.waiting:
-            info("    #%d %s: %s" % (item.number, _title(item.title), "; ".join(item.reasons)))
+            info("    #%d %s: %s" % (item.number, _marked(item), "; ".join(item.reasons)))
     if result.in_progress:
         info("  in progress elsewhere (left alone; their zones count as taken):")
         folder = folder_id(root)
