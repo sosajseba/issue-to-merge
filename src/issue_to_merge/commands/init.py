@@ -177,6 +177,10 @@ session stops with a question.
 - One walkthrough per criterion, with the role: permissions change what is
   seen. What cannot be seen on a screen (a job, a mail, the API) is a
   walkthrough too: "I run X, look at Y, find Z".
+- A marked-up screenshot helps when the change is on a screen: paste it in the
+  issue on GitHub (PNG, JPEG, GIF or WebP, up to 10 MB) and the session opens
+  it. Say in the text how to read it, with a sentence such as "what is not
+  marked stays as it is". What has to be true still goes in the criteria.
 - An issue that waits for something from the company (cost, domain, brand),
   or that holds a product decision still open, or that you want to do
   yourself, carries `manual`.

@@ -2,7 +2,7 @@
 is never reached: whether a pull request was merged is patched in."""
 from unittest import mock
 
-from issue_to_merge import cleanup, config, locks
+from issue_to_merge import cleanup, config, images, locks
 
 from .gitfixtures import GitCase, needs_git
 from .helpers import write
@@ -125,6 +125,21 @@ class CleanupTest(GitCase):
         path = self.worktree(5, "fix/5-done")
         self.assertEqual(self.clean(only_worktrees=True), ["fix/5-done"])
         self.assertFalse(path.exists())
+
+    def test_the_images_of_the_issue_go_with_its_worktree(self):
+        self.worktree(7, "feature/7-work")
+        for number in (7, 8):
+            write(images.folder(self.root, "demo", number) / "1-abc.png", "image")
+        self.assertEqual(self.clean(), ["feature/7-work"])
+        self.assertFalse(images.folder(self.root, "demo", 7).exists())
+        self.assertTrue(images.folder(self.root, "demo", 8).exists())
+
+    def test_the_images_of_a_worktree_that_is_kept_stay(self):
+        path = self.worktree(7, "feature/7-work")
+        write(path / "w.txt", "uncommitted\n")
+        write(images.folder(self.root, "demo", 7) / "1-abc.png", "image")
+        self.assertEqual(self.clean(), [])
+        self.assertTrue(images.folder(self.root, "demo", 7).exists())
 
     def test_a_dirty_worktree_is_kept(self):
         path = self.worktree(6, "fix/6-done")

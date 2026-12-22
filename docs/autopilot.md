@@ -90,6 +90,15 @@ A session does not see what anybody writes: `itm autopilot task <n>` gives it
 the body and only the comments of the approvers (and not those an outsider
 edited later). What it reads is the task, never a permission.
 
+Images count too: paste a screenshot, better with marks on it, in the body or
+in a comment of an approver, and the session gets it as a local file to open.
+Say how to read it ("what is not marked stays as it is"). Only attachments
+hosted by GitHub are downloaded, in PNG, JPEG, GIF or WebP, up to 10 MB each
+and 20 images or 50 MB per issue; the text says which one was left out and
+why. They are kept in `.itm/images/`, which git ignores, until the session is
+merged or its worktree is cleaned up. In a manual session,
+`itm read <repo> --issue <n>` gives the same.
+
 An issue waits for the ones it names under `## Depends on` (numbers like
 `#12, #13`) until they are done, and for an issue already in progress on the
 same `## Zone` (paths in backticks), whoever runs it. Both fail closed: a

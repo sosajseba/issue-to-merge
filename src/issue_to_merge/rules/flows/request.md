@@ -17,6 +17,9 @@ Before touching anything, make clear (and ask what is missing):
 - **The repos involved:** find them with `itm catalog`. A GitHub URL serves to
   work out the repo's name; do not open it in a browser.
 - **The evidence at hand:** logs, links to runs, existing issues, screenshots.
+  An issue is read with `itm read <repo> --issue <n>`: it downloads its images
+  and says the path of each one. Open them before planning, and say which one
+  could not be downloaded if the plan depends on it.
 
 Do not invent base branches, versions or repo names. What cannot be read or
 asked stays as pending.

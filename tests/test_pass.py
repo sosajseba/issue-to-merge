@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from issue_to_merge import agents, finish, launchers, processes
+from issue_to_merge import agents, finish, images, launchers, processes
 from issue_to_merge.autopilot import candidates, reserved, rounds, settings as autopilot_settings
 from issue_to_merge.autopilot import status as autopilot_status
 from issue_to_merge.autopilot import summary as autopilot_summary
@@ -541,7 +541,9 @@ class EndTest(PassCase):
         self.finished(7)
         self.pull(12)
         self.fake.items[7]["state"], self.fake.items[7]["state_reason"] = "closed", "completed"
+        write(images.folder(self.root, "demo", 7) / "1-abc.png", "image")
         self.run_pass()
+        self.assertFalse(images.folder(self.root, "demo", 7).exists(), "its images go with the session")
         self.assertEqual(self.labels(7), [])
         self.assertEqual(self.comments, [])
         self.assertTrue((self.out / "7.interrupted").exists(), "the session that finished is cut")

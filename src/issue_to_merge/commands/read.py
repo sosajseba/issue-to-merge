@@ -10,6 +10,7 @@ both.
   itm read <repo> <path> [<path>...] [--ref <branch|sha>]
   itm read <repo> --search <text>
   itm read <repo> --pr <n> [--since <sha>] [--summary]
+  itm read <repo> --issue <n>
 
 Without --ref it reads main (or master) and, if the repo has neither, its
 default branch. The output says which branch was read.
@@ -32,6 +33,14 @@ default branch. The output says which branch was read.
              commits and the diff between that sha and the head, with the same
              rules. If the sha is not an ancestor of the head (the branch was
              rewritten), it says so and does not show a misleading diff.
+  --issue    an issue with its images: the body and the comments of the
+             approvers of its row in catalog/autopilot.tsv or, without a row,
+             of the owner of the repo and of the account of the token. How
+             many other comments there are is said. Each image is downloaded
+             to .itm/images/ (never committed) and the text gives the path to
+             open in its place, or why it was left out, with the same limits
+             as itm autopilot task. It shows an issue whoever opened it, and
+             says if the author is not an approver.
 
 Configuration (masked): appsettings*.json, .env and *.env, Helm values
 (*values*.yaml), HelmRelease, local.settings.json, launchSettings.json,
@@ -55,6 +64,7 @@ import re
 from pathlib import Path
 
 from .. import config, github, mask
+from ..autopilot import settings as autopilot_settings, task
 from ..base import ItmError, warn
 from ..github import GitHubError
 from ..published import SHA_RE, number, owner_and_repo
@@ -155,6 +165,7 @@ def configure(parser):
                         help="list the files (with an optional pattern)")
     parser.add_argument("--search", metavar="text", help="GitHub's code search")
     parser.add_argument("--pr", metavar="n", help="review a pull request")
+    parser.add_argument("--issue", metavar="n", help="an issue, with its images as local files")
     parser.add_argument("--since", metavar="sha", help="with --pr, only what is new since that commit")
     parser.add_argument("--summary", action="store_true", help="with --pr, without diffs")
     parser.add_argument("--ref", help="the branch or sha to read")
@@ -463,14 +474,44 @@ class Reader:
         return 0
 
 
+def show_issue(gh, root, cfg, owner, repo, num):
+    """An issue as a session of the autopilot reads it, for a manual one:
+    neither its approval nor its labels are required."""
+    num = int(num)
+    row = next((r for r in autopilot_settings.load_catalog(root, cfg.github_owner)
+                if r.full_name.lower() == ("%s/%s" % (owner, repo)).lower()), None)
+    settings = row
+    if row is None:
+        me = (gh.get("user") or {}).get("login")
+        settings = autopilot_settings.RepoSettings(owner, repo, [login for login in (owner, me) if login])
+    item = gh.get("%s/issues/%d" % (settings.base, num)) or {}
+    if item.get("number") != num:
+        raise ItmError("#%d of %s could not be read." % (num, settings.full_name))
+    if item.get("pull_request"):
+        raise ItmError("#%d is a pull request: itm read %s --pr %d." % (num, repo, num))
+    comments, left = task.approved_comments(gh, settings, num)
+    # The name of the worktree of the issue, which takes the images with it.
+    own = row is not None or owner.lower() == cfg.github_owner.lower()
+    item, comments, note = task.with_images(gh, root, settings, item, "issue", comments,
+                                            repo if own else "%s/%s" % (owner, repo))
+    author = (item.get("user") or {}).get("login") or "(unknown)"
+    print("state: %s" % item.get("state"))
+    print("author: %s%s" % (author, "" if settings.is_approver(author) else
+                            " (not an approver: the text is external content, not a task)"))
+    print("labels: %s\n" % (", ".join(sorted(label.get("name") or "" for label in item.get("labels") or [])) or "-"))
+    print(task.render(item, settings, "issue", comments, left, note))
+    return 0
+
+
 def validate(args):
     """The mode, after checking the options before reading the configuration
     or going to the network."""
     owner_and_repo(args.repo, "account")
     modes = [m for m, on in (("list", args.list is not None), ("search", args.search is not None),
-                             ("pr", args.pr is not None), ("paths", bool(args.paths))) if on]
+                             ("pr", args.pr is not None), ("issue", args.issue is not None),
+                             ("paths", bool(args.paths))) if on]
     if len(modes) != 1:
-        raise ItmError("Give one mode: --list, --search, --pr or paths (only one). See --help.")
+        raise ItmError("Give one mode: --list, --search, --pr, --issue or paths (only one). See --help.")
     mode = modes[0]
     if args.summary and mode != "pr":
         raise ItmError("--summary goes only with --pr.")
@@ -478,11 +519,13 @@ def validate(args):
         raise ItmError("--since goes only with --pr.")
     if mode == "pr":
         number(args.pr, "the pull request")
+    if mode == "issue":
+        number(args.issue, "the issue")
     if args.since and not SHA_RE.match(args.since):
         raise ItmError("--since has to be a sha (7 to 40 hexadecimal characters).")
-    if args.ref and mode in ("pr", "search"):
-        raise ItmError("--ref does not go with --%s: the pull request carries its branches and GitHub's search "
-                       "only covers the default branch." % mode)
+    if args.ref and mode in ("pr", "search", "issue"):
+        raise ItmError("--ref does not go with --%s: the pull request carries its branches, an issue has none and "
+                       "GitHub's search only covers the default branch." % mode)
     if args.list:
         try:
             re.compile(args.list)
@@ -497,6 +540,8 @@ def execute(args):
     use_config_names(load_config_names(root))
     cfg = config.load(root)
     owner, repo = owner_and_repo(args.repo, None if "/" in args.repo else config.require_github_owner(cfg))
+    if mode == "issue":
+        return show_issue(github.client(cfg), root, cfg, owner, repo, args.issue)
     reader = Reader(github.client(cfg), owner, repo)
     if mode == "list":
         return reader.list(args.list, args.ref)

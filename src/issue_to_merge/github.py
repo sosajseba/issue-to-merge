@@ -7,10 +7,14 @@ origin is followed without it: urllib copies the headers when it follows one,
 to any host, and a job log redirects to a signed URL on another host that does
 not need the token. An answer that is not JSON is not shown: it can be a log,
 or carry a signed URL. No GitHub CLI is needed.
+
+download() is apart: a file from an address that needs no token, so it takes
+none and follows no redirect.
 """
 import http.client
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -57,6 +61,59 @@ class _NoTokenToOtherOrigin(urllib.request.HTTPRedirectHandler):
 
 
 _open = urllib.request.build_opener(_NoTokenToOtherOrigin).open
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_open_file = urllib.request.build_opener(_NoRedirect).open
+
+
+class TooLarge(ItmError):
+    """A download over its limit."""
+
+
+def download(url, limit, deadline):
+    """The bytes of a file, up to `limit` and until `deadline`
+    (time.monotonic()). It has no token to send, and a redirect is an error.
+    The caller checks the address. No message carries it: it can be a signed
+    one."""
+    def left():
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise ItmError("the time limit ran out")
+        return seconds
+
+    req = urllib.request.Request(url, headers={"User-Agent": "issue-to-merge"})
+    data = bytearray()
+    try:
+        with _open_file(req, timeout=min(left(), 15)) as resp:
+            size = resp.headers.get("Content-Length") or ""
+            size = int(size) if re.match(r"^[0-9]{1,18}$", size) else None
+            if size is not None and size > limit:
+                raise TooLarge("over the limit of %d bytes" % limit)
+            while True:
+                left()
+                # read1 returns what has arrived: a slow answer cannot hold
+                # it past the deadline by sending a few bytes at a time.
+                part = resp.read1(65536)
+                if not part:
+                    break
+                data += part
+                if len(data) > limit:
+                    raise TooLarge("over the limit of %d bytes" % limit)
+    except urllib.error.HTTPError as error:
+        error.close()
+        if 300 <= error.code < 400:
+            raise ItmError("its address redirects to another one, which is not followed")
+        raise ItmError("the download answered %d" % error.code)
+    except (http.client.HTTPException, OSError, ValueError) as error:
+        raise ItmError("the download failed (%s)" % type(error).__name__)
+    if size is not None and len(data) != size:
+        raise ItmError("the download was cut")
+    return bytes(data)
 
 
 class GitHub:

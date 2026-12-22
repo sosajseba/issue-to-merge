@@ -113,7 +113,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .. import agents, config, finish, github, launchers, locks, merges, repos, stops
+from .. import agents, config, finish, github, images, launchers, locks, merges, repos, stops
 from .. import gitutil as git
 from ..base import ItmError, info, read_text, warn
 from ..published import check_policy
@@ -776,6 +776,8 @@ class Pass:
             record["commented"] = True
             self.save(record)
         self.history(record, end, reason, record.get("fast_death"))
+        if end == finish.MERGED:
+            images.remove(self.root, repo.repo, number)
         record["closed"] = True
         if record.get("keep"):
             record["kept"] = int(now())

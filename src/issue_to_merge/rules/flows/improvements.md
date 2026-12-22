@@ -17,7 +17,10 @@ an issue in that repo, to be prioritized and solved in another session.
    credentials: it goes to a repo. Write acceptance criteria that can be
    checked one by one, small enough for one pull request and with no open
    decisions; a criterion that needs the person's decision is settled with
-   them before creating it. Use the template in `knowledge/issue-template.md`
+   them before creating it. For a screen, a marked-up screenshot helps: the
+   session that solves the issue opens it. The person pastes it in the issue
+   on GitHub, and the text says how to read it, with a sentence such as "what
+   is not marked stays as it is". Use the template in `knowledge/issue-template.md`
    (`itm init` writes it; the person may have adapted it).
 2. **Classify it** with the repo's labels: its type (`bug`, `enhancement`,
    `documentation`) and, if the repo has them, priority and blocking labels. A
