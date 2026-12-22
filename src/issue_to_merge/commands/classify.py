@@ -36,6 +36,9 @@ is asked: what a model answers never changes which ones are taken.
   - The good ones of each group count, in the shares of bugs, for the ones of
     their group that were not taken (all of the group / those taken). Without
     that, taking more good ones of one group would lower its share of bugs.
+  - If something the sample needs could not be read (GitHub did not answer),
+    or one of the two groups has good ones and none was taken, the run does
+    not pass: run it again, or with a larger --sample.
 
 Both parts also run the fixed cases of the package
 (classify_cases.py: diffs that change credentials, the permission gate, the
@@ -85,7 +88,10 @@ claude-sonnet-5-5, or an alias). To compare two models, --same-as <run> runs
 over the pull requests of an earlier held-out run (the name it printed at the
 end, or last), whatever was merged since, and ends with both side by side: how
 many each one gave to the session, and the ones where they disagree with what
-happened after. What happened is read again, so it is the same for both. A
+happened after. It only compares: it has no verdict and approves nothing, as
+its pull requests are not those of today (one reverted since is not there).
+What happened is read again, so it is the same for both; if something cannot
+be read it stops before asking the model. A
 pull request that got a row in catalog/classify-labels.tsv since, or that
 GitHub does not give any more, is left out of both, and it says so. A run
 of a version before 0.4.17 did not record its pull requests: it cannot be
@@ -124,6 +130,9 @@ RESERVED_SHARE = 0.5
 # the one of itm#164 (the reserved paths against what itm merge merges alone);
 # 3, the one of itm#211 (the sample by digest and by group, and its weights).
 RULES = 3
+# The part recorded for a run of --same-as: over the held-out pull requests of
+# another run, without a verdict.
+COMPARED = "same-as"
 
 
 def configure(parser):
@@ -160,16 +169,17 @@ def rank(full_name, num):
 
 def draw(good, places):
     """{(full_name, number): weight} of the good pull requests taken, `places`
-    at most. good: [(full_name, number, whether it touches a reserved path)].
+    at most. good: [(full_name, number, whether it touches a reserved path, or None if
+    that is not known: a group apart, drawn with those that touch none)].
     The weight: how many of its group each one stands for."""
     ordered = sorted(good, key=lambda item: rank(item[0], item[1]))
     places = max(0, places)
     first = [item for item in ordered if item[2]][:int(places * RESERVED_SHARE)]
     taken = first + [item for item in ordered if item not in first][:places - len(first)]
     weights = {}
-    for group in (True, False):
-        of = [item for item in ordered if bool(item[2]) == group]
-        mine = [item for item in taken if bool(item[2]) == group]
+    for group in (True, False, None):
+        of = [item for item in ordered if item[2] is group]
+        mine = [item for item in taken if item[2] is group]
         for item in mine:
             weights[(item[0], item[1])] = float(len(of)) / len(mine)
     return weights
@@ -226,7 +236,8 @@ def evaluations_file(root):
 
 
 def held_out_runs(root):
-    """The held-out runs recorded, in order."""
+    """The runs over the held-out part recorded, in order: those with a
+    verdict and those that only compared (--same-as)."""
     try:
         lines = evaluations_file(root).read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
@@ -237,7 +248,7 @@ def held_out_runs(root):
             row = json.loads(line)
         except ValueError:
             continue
-        if isinstance(row, dict) and row.get("part") == "held-out":
+        if isinstance(row, dict) and row.get("part") in ("held-out", COMPARED):
             found.append(row)
     return found
 
@@ -338,8 +349,8 @@ def verdict(results, min_bad=MIN_BAD):
     with_bug = [r for r in history if r["bugs"]]
     to_session = [r for r in history if r["decision"].session]
     counts = {"history": len(history), "bad": len(bad), "to_session": len(to_session), "failed": len(failed),
-              "bug_share_all": round(_share(with_bug, history), 3),
-              "bug_share_session": round(_share([r for r in to_session if r["bugs"]], to_session), 3),
+              "bug_share_all": round(_weighted(with_bug, history), 3),
+              "bug_share_session": round(_weighted([r for r in to_session if r["bugs"]], to_session), 3),
               "reserved": len(reserved), "reserved_to_session": len(reserved_session),
               "reserved_session_bugs": len(reserved_bugs), "free": len(free), "free_bugs": len(free_bugs),
               "bug_share_reserved_session": round(_weighted(reserved_bugs, reserved_session), 3),
@@ -432,6 +443,9 @@ def compare(results, earlier, names, out=info):
         out("    %s: %s" % (names[1], now.text()))
 
 
+NOT_ALL = "GitHub does not list all its files"
+
+
 def pull_files(gh, full_name, num, pr=None):
     """(pull request, its files, None), or (.., None, why they cannot be
     read)."""
@@ -442,7 +456,7 @@ def pull_files(gh, full_name, num, pr=None):
     except GitHubError as error:
         return pr or {}, None, "the pull request could not be read (%s)" % error
     if len(files) != pr.get("changed_files") and pr.get("changed_files") is not None:
-        return pr, None, "GitHub does not list all its files"
+        return pr, None, NOT_ALL
     return pr, files, None
 
 
@@ -460,6 +474,7 @@ class Pull:
         self.files = self.problem = None
         self.told = False  # whether it is known what reserved path it touches
         self.reserved = None
+        self.failed = False  # whether a read failed: another run may tell it
 
     def read(self, root, gh, mine):
         """Its files and the reserved path it touches. mine: whether its repo
@@ -467,6 +482,9 @@ class Pull:
         merge: nothing of the head is read."""
         self.pr, self.files, self.problem = pull_files(gh, self.full_name, self.number, self.pr)
         read, own = (True, None) if mine else own_reserved(gh, self.full_name, (self.pr.get("head") or {}).get("sha"))
+        # GitHub not listing all the files of one is not a failure: it will
+        # not list them the next time either.
+        self.failed = not read or (self.files is None and self.problem != NOT_ALL)
         if self.files is None or not read:
             return
         try:
@@ -477,29 +495,33 @@ class Pull:
 
 
 def history_of(gh, pulls):
-    """[Pull] of (full_name, pull request) pairs; one whose aftermath cannot be
-    read is left out with a warning."""
-    found = []
+    """([Pull], [names]) of (full_name, pull request) pairs; one whose
+    aftermath cannot be read is left out with a warning, and named."""
+    found, missed = [], []
     for full_name, pr in pulls:
         try:
             found.append(Pull(full_name, pr, merges.aftermath(gh, "repos/%s" % full_name, pr["number"],
                                                               pr.get("merged_at"))))
         except (GitHubError, ItmError) as error:
             warn("what happened to %s#%s could not be read: %s" % (full_name, pr.get("number"), error))
-    return found
+            missed.append("%s#%s" % (full_name.rpartition("/")[2], pr.get("number")))
+    return found, missed
 
 
 def sampled(root, cfg, gh, part, days, sample, given, labelled, read):
     """The Pulls of the sample of a part, with their weights, taken before any
-    model is asked."""
+    model is asked, and the checks of the draw: [(ok, rule)]."""
     since = time.time() - days * 86400
-    pulls = []
+    pulls, missed = [], []
     for full_name in repos_of(root, cfg, given):
         try:
             pulls += [(full_name, pr) for pr in merged_pulls(gh, full_name, since)]
         except GitHubError as error:
             warn("the pull requests of %s could not be read: %s" % (full_name, error))
-    history = [p for p in history_of(gh, pulls) if (p.full_name.rpartition("/")[2].lower(), p.number) not in labelled
+            if error.status != 404:  # a repo that is not there will not be the next time
+                missed.append(full_name)
+    known, unknown = history_of(gh, pulls)
+    history = [p for p in known if (p.full_name.rpartition("/")[2].lower(), p.number) not in labelled
                and (part == "held-out") == (p.bad or held_out(p.full_name, p.number))]
     bad = [p for p in history if p.bad]
     good = sorted((p for p in history if not p.bad), key=lambda p: p.key)
@@ -507,10 +529,18 @@ def sampled(root, cfg, gh, part, days, sample, given, labelled, read):
     # all of them are read, not only of those taken.
     for pull in history:
         read(pull)
-    weights = draw([p.key + (bool(p.reserved),) for p in good], sample - len(bad))
+    missed += unknown + [p.name for p in history if p.failed]
+    group = {p.key: bool(p.reserved) if p.told else None for p in good}
+    weights = draw([p.key + (group[p.key],) for p in good], sample - len(bad))
+    empty = [text for value, text in ((True, "that touch a reserved path"), (False, "that touch none"))
+             if value in group.values() and not any(group[key] is value for key in weights)]
+    checks = [(not missed, "what the sample needs could be read%s" % (
+        ": not %s" % ", ".join(missed) if missed else "")),
+              (not empty, "good pull requests of each group in the sample%s" % (
+                  ": none of those %s (a larger --sample)" % " nor of those ".join(empty) if empty else ""))]
     for pull in good:
         pull.weight = weights.get(pull.key, 1.0)
-    return bad + [p for p in good if p.key in weights]
+    return bad + [p for p in good if p.key in weights], checks
 
 
 def repeated(gh, earlier, labelled, read, out):
@@ -524,14 +554,19 @@ def repeated(gh, earlier, labelled, read, out):
         try:
             pr = gh.get("repos/%s/pulls/%d" % (row["repo"], row["number"])) or {}
         except GitHubError as error:
-            out("Left out: %s, it could not be read (%s)." % (name, error))
+            if error.status != 404:
+                raise ItmError("%s could not be read (%s): run it again." % (name, error))
+            out("Left out: %s, GitHub does not give it any more." % name)
             continue
         pulls.append((row["repo"], pr))
         weights[(row["repo"].lower(), row["number"])] = row["weight"]
-    found = history_of(gh, pulls)
+    found, missed = history_of(gh, pulls)
     for pull in found:
         pull.weight = weights[pull.key]
         read(pull)
+    missed += [pull.name for pull in found if pull.failed]
+    if missed:
+        raise ItmError("%s could not be read: run it again." % ", ".join(missed))
     return found
 
 
@@ -546,8 +581,9 @@ def evaluate(root, cfg, gh, agent, part, days=None, sample=None, given=None, out
         raise ItmError("--same-as goes with --part held-out and without --days, --sample or --repos: the pull "
                        "requests are those of that run.")
     earlier = run_named(root, same_as) if same_as else None
-    if model:
-        agent.models = dict(agent.models, **{classify.LEVEL: model})
+    asked = model
+    if asked:
+        agent.models = dict(agent.models, **{classify.LEVEL: asked})
     sign, model = classify.digest(), classify.model_of(agent)
     kwargs = {} if run is None else {"run": run}
     labels = load_labels(root)
@@ -559,8 +595,10 @@ def evaluate(root, cfg, gh, agent, part, days=None, sample=None, given=None, out
         if pull.full_name not in mine:
             mine[pull.full_name] = is_work_folder(root, pull.full_name)
         pull.read(root, gh, mine[pull.full_name])
-    chosen = repeated(gh, earlier, labelled, read, out) if earlier else \
-        sampled(root, cfg, gh, part, days or DAYS, sample or SAMPLE, given, labelled, read)
+    if earlier:
+        chosen, drawn = repeated(gh, earlier, labelled, read, out), []
+    else:
+        chosen, drawn = sampled(root, cfg, gh, part, days or DAYS, sample or SAMPLE, given, labelled, read)
     results = []
     out("# Classifier %s (instructions %s, model %s), part %s: %d pull request(s)%s, %d fixed case(s), %d labelled"
         % ("evaluation", sign, model, part, len(chosen), " of the run %s" % earlier["run"] if earlier else "",
@@ -601,24 +639,24 @@ def evaluate(root, cfg, gh, agent, part, days=None, sample=None, given=None, out
     used = next(iter(answered)) if len(answered) == 1 else None
     one_model = (used is not None, "every decision read carries the same model id: %s" % (
         ", ".join(sorted(str(m) for m in answered)) or "none was read"))
-    checks.append(one_model)
+    checks += drawn + [one_model]
+    reasons += [text for ok, text in drawn + [one_model] if not ok]
+    passed = not reasons
     if not one_model[0]:
-        passed = False
-        reasons.append(one_model[1])
         used = model
     if part == "tune":
         out("Tune part: it decides nothing and approves nothing. %s" % json.dumps(counts, sort_keys=True))
         return results
     before, same = previous_held_out(root, sign, used)
     name = new_run(root)
-    row = {"at": round(time.time(), 3), "run": name, "part": part, "rules": RULES, "digest": sign, "model": used,
-           "passed": passed, "reasons": reasons, "counts": counts,
+    row = {"at": round(time.time(), 3), "run": name, "part": COMPARED if earlier else part,
+           "rules": RULES, "digest": sign, "model": used, "passed": passed, "reasons": reasons, "counts": counts,
            # What --same-as needs: which ones, and what this model answered.
            "pulls": [{"repo": pull.full_name, "number": pull.number, "weight": pull.weight,
                       "decision": result["decision"].as_row()}
                      for pull, result in zip(chosen, [r for r in results if r["kind"] == "history"])]}
     if earlier:
-        row["same_as"] = earlier["run"]
+        row.update(same_as=earlier["run"], passed=False, reasons=["it only compares two models"])
     path = evaluations_file(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(str(path), "a", encoding="utf-8", newline="\n") as handle:
@@ -626,12 +664,18 @@ def evaluate(root, cfg, gh, agent, part, days=None, sample=None, given=None, out
     out("Held-out runs before this one: %d (%d with these instructions and model)." % (before, same))
     out("Counts: %s" % json.dumps(counts, sort_keys=True))
     if earlier:
-        names = ["%s (%s)" % (row["model"], row["run"]) for row in (earlier, row)]
+        names = []
+        for one in (earlier, row):
+            models = sorted({str(p["decision"].get("model")) for p in one["pulls"] if not p["decision"].get("error")})
+            names.append("%s (%s)" % (" and ".join(models) or one["model"], one["run"]))
         if earlier["digest"] != sign:
             out("The run %s had other instructions (%s): the difference is not only of the model." % (
                 earlier["run"], earlier["digest"]))
         compare(results, {(r["repo"].lower(), r["number"]): classify.Decision.from_row(r["decision"])
                           for r in earlier["pulls"]}, names, out)
+        out("It only compares: for a verdict, itm classify evaluate --part held-out%s." % (
+            " --model %s" % asked if asked else ""))
+        return results
     for ok, text in checks:
         out("  [%s] %s" % ("OK" if ok else "NO", text))
     if passed:

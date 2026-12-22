@@ -462,7 +462,10 @@ def approval(root):
 
 
 def last_evaluation(root):
-    rows = [row for row in _jsonl(_evaluations_file(root)) if _moment(row.get("at")) is not None]
+    """The last run with a verdict: one of --same-as only compares."""
+    from .commands import classify as classify_command
+    rows = [row for row in _jsonl(_evaluations_file(root)) if _moment(row.get("at")) is not None
+            and row.get("part") != classify_command.COMPARED]
     return rows[-1] if rows else None
 
 

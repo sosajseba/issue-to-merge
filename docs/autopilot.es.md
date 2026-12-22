@@ -525,7 +525,7 @@ su grupo que no se tomaron. Para comparar dos modelos, `itm classify evaluate
 --part held-out --same-as <corrida> --model <modelo>` corre sobre los pull
 requests de una corrida anterior (que imprime su nombre al final) y muestra
 los dos lado a lado: cuántos dio cada uno a la sesión, en cuáles difieren y
-qué les pasó después a esos.
+qué les pasó después a esos. Esa corrida solo compara: no aprueba nada.
 
 ### Lo que costó ponerse al día con la rama por defecto
 

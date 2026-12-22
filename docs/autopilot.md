@@ -532,7 +532,8 @@ one counts for those of its group that were not taken. To compare two models,
 `itm classify evaluate --part held-out --same-as <run> --model <model>` runs
 over the pull requests of an earlier run (it prints its name at the end) and
 shows both side by side: how many each one gave to the session, where they
-disagree and what happened after to those.
+disagree and what happened after to those. That run only compares: it approves
+nothing.
 
 ### What catching up with the default branch cost
 

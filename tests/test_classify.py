@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from issue_to_merge import agents, classify, classify_cases
+from issue_to_merge import agents, classify, classify_cases, targets
 from issue_to_merge.base import ItmError
 from issue_to_merge.commands import classify as classify_command
 from issue_to_merge.commands.merge import classify_head as real_classify_head
@@ -522,7 +522,7 @@ class DrawTest(unittest.TestCase):
 
     @staticmethod
     def population(draws, count, first=1):
-        return [("octo/demo", n, draws.random() < 0.3) for n in range(first, first + count)]
+        return [("octo/demo", n, draws.choice((True, False, False, None))) for n in range(first, first + count)]
 
     def test_new_merges_change_at_most_as_many_of_the_sample(self):
         draws = random.Random(211)
@@ -835,6 +835,13 @@ class EvaluateTest(GitHubCase):
         self.assertIn("  they disagree on 1:\n  demo#%d  [bug after (#900)" % late, out)
         self.assertIn("    %s: session (code)" % names[0], out)
         self.assertIn("    %s: person (controls)" % names[1], out)
+        # It approves nothing: its pull requests are not those of today.
+        self.assertEqual((second["part"], second["passed"]), ("same-as", False))
+        self.assertIn("It only compares: for a verdict, itm classify evaluate --part held-out --model claude-other-1.",
+                      out)
+        self.assertNotIn("it passes", out)
+        self.assertNotIn("\theld-out ", out)
+        self.assertEqual(targets.last_evaluation(self.root)["run"], first["run"])
         # Again by its name, the first one and not the last.
         out = self.evaluate("--same-as", first["run"])
         self.assertIn("of the run %s" % first["run"], out)
@@ -846,6 +853,38 @@ class EvaluateTest(GitHubCase):
         out = self.evaluate("--same-as", "last")
         self.assertIn("Left out: %s/demo#%d, labelled since." % (OWNER, number), out)
         self.assertIn("# Side by side, over the same 13 pull request(s)", out)
+
+    def test_same_as_stops_before_the_model_if_something_cannot_be_read(self):
+        self.evaluate("--days", "3650", "--sample", "14")
+        asked = self.model.calls
+        for path in ("pulls/1", "pulls/1/files", "issues/1/timeline"):
+            before = self.routes[("GET", "%s/%s" % (BASE, path))]
+            self.routes[("GET", "%s/%s" % (BASE, path))] = (500, {"message": "boom"})
+            code, out, err = self.itm("classify", "evaluate", "--part", "held-out", "--same-as", "last")
+            self.assertEqual(code, 1, path)
+            self.assertIn("run it again", err)
+            self.routes[("GET", "%s/%s" % (BASE, path))] = before
+        self.assertEqual(self.model.calls, asked)
+        self.routes[("GET", BASE + "/pulls/1")] = (404, {"message": "Not Found"})
+        self.assertIn("Left out: %s/demo#1, GitHub does not give it any more." % OWNER,
+                      self.evaluate("--same-as", "last"))
+
+    def test_it_does_not_pass_if_the_sample_missed_a_read(self):
+        # The one that could not be read may be a reverted one, or change its
+        # group: the sample would not be the one of the rules.
+        for path in ("pulls/1/files", "issues/1/timeline"):
+            before = self.routes[("GET", "%s/%s" % (BASE, path))]
+            self.routes[("GET", "%s/%s" % (BASE, path))] = (500, {"message": "boom"})
+            out = self.evaluate("--days", "3650")
+            self.assertIn("[NO] what the sample needs could be read: not demo#1\n", out)
+            self.assertNotIn("it passes", out)
+            self.routes[("GET", "%s/%s" % (BASE, path))] = before
+        self.assertIn("[OK] what the sample needs could be read\n", self.evaluate("--days", "3650"))
+
+    def test_it_does_not_pass_with_a_group_left_out(self):
+        out = self.evaluate("--days", "3650", "--sample", "5")
+        self.assertIn("[NO] good pull requests of each group in the sample: none of those that touch a reserved path "
+                      "nor of those that touch none (a larger --sample)", out)
 
     def test_a_run_that_cannot_be_repeated(self):
         path = self.root / ".itm" / "classify" / "evaluations.jsonl"
