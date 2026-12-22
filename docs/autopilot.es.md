@@ -514,6 +514,19 @@ decisión de un head se guarda y se reusa solo mientras responde el mismo
 modelo: cuando un alias como `sonnet` pasa a un modelo nuevo, se le vuelve a
 preguntar a ese, que necesita su propia evaluación y su fila.
 
+La evaluación arma su muestra antes de preguntarle a ningún modelo. Toma todos
+los pull requests de la parte que se revirtieron o tuvieron un bug después;
+hasta la mitad de los lugares que quedan son para los buenos que tocan una
+ruta reservada, y el resto para los demás buenos. En cada grupo el orden es un
+digest del repo y el número, así que unos pocos merges nuevos reemplazan como
+mucho a esa misma cantidad de la muestra. Como los dos grupos no se toman en
+la misma proporción, en las proporciones de bugs cada bueno cuenta por los de
+su grupo que no se tomaron. Para comparar dos modelos, `itm classify evaluate
+--part held-out --same-as <corrida> --model <modelo>` corre sobre los pull
+requests de una corrida anterior (que imprime su nombre al final) y muestra
+los dos lado a lado: cuántos dio cada uno a la sesión, en cuáles difieren y
+qué les pasó después a esos.
+
 ### Lo que costó ponerse al día con la rama por defecto
 
 Dos sesiones que tocan los mismos archivos chocan al mergear: la segunda trae
