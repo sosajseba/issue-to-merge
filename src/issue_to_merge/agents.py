@@ -33,6 +33,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from . import stops
 from .base import ItmError, warn
 
 SESSION_VARIABLE = "ITM_AUTOPILOT_SESSION"
@@ -292,6 +293,12 @@ class Adapter:
     def activity(self, session_id):
         """(turn ended, time of the last activity) of a running session, or
         None if the agent cannot say: then only the hours cap ends it."""
+        return None
+
+    def turns(self, session_id):
+        """The turns of a session, in order, to tell when it waited for the
+        person: (start, end or None if it did not end, its last message), in
+        seconds since the epoch. None if the agent cannot tell."""
         return None
 
     def environment(self):
@@ -627,6 +634,14 @@ def weekly_usage(text):
 _ITM_RUN = r"(?:^|[;&|(\n])\s*(?:\S*/)?(?:itm|issue-to-merge)\s+%s(?=\s|$|[;&|)])"
 SYNC_MAIN_RE = re.compile(_ITM_RUN % "sync-main")
 MERGE_RE = re.compile(_ITM_RUN % "merge")
+
+
+def _message_text(content):
+    """The text of a transcript message: a string, or its text blocks."""
+    if isinstance(content, str):
+        return content
+    return "\n".join(block["text"] for block in content if isinstance(block, dict) and block.get("type") == "text"
+                     and isinstance(block.get("text"), str)) if isinstance(content, list) else ""
 
 
 def _bash_commands(entry):
@@ -1105,6 +1120,45 @@ class ClaudeCode(Adapter):
             message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
             return entry["type"] == "assistant" and message.get("stop_reason") == "end_turn", last
         return False, last
+
+    def turns(self, session_id):
+        """From its transcript: a turn ends with the assistant's message with
+        stop_reason end_turn."""
+        files = [path for path in self.transcripts(session_id) if path.parent.name != "subagents"]
+        if not files:
+            return None
+        try:
+            lines = files[0].read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return None
+        found, start, last_id = [], None, None
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue  # a line half written
+            if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant") \
+                    or entry.get("isSidechain"):
+                continue
+            at = stops.epoch(entry.get("timestamp"))
+            if at is None:
+                continue
+            message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+            text = _message_text(message.get("content"))
+            if entry["type"] == "assistant" and found and start is None and message.get("id") \
+                    and message["id"] == last_id:
+                # Another block of the message that ended the turn.
+                begun, _, before = found[-1]
+                found[-1] = (begun, at, "\n".join(part for part in (before, text) if part))
+                continue
+            if start is None:
+                start = at
+            if entry["type"] == "assistant" and message.get("stop_reason") == "end_turn":
+                found.append((start, at, text))
+                start, last_id = None, message.get("id")
+        if start is not None:
+            found.append((start, None, ""))
+        return found
 
     def screen(self, text):
         if not isinstance(text, str) or not text.strip():

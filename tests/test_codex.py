@@ -516,6 +516,19 @@ class RolloutTest(Folder):
         self.assertIsNone(codex.Codex(home=self.home).codex_id("2d8e5b7a-4f3c-4e0a-9b2d-5c7f8a9b0c1d"))
         self.assertEqual(sorted(p.name for p in self.adapter.files(SID)), sorted([self.own.name, self.sub.name]))
 
+    def test_turns(self):
+        def turn(kind, second, **more):
+            return {"type": "event_msg", "timestamp": "1970-01-01T00:00:%02d.000Z" % second,
+                    "payload": dict({"type": kind}, **more)}
+        first = [user("Resolve it\n\n[itm session %s]" % SID), turn("task_started", 1),
+                 turn("task_complete", 5, last_agent_message="FOR THE PERSON: x")]
+        rollout(self.home, self.own.name, CODEX_ID, first)
+        # A resume that copies the turns before it: each one once.
+        rollout(self.home, "rollout-2026-12-13T12-00-00-%s.jsonl" % CODEX_ID, CODEX_ID,
+                first + [turn("task_started", 9)])
+        self.assertEqual(self.adapter.turns(SID), [(1.0, 5.0, "FOR THE PERSON: x"), (9.0, None, "")])
+        self.assertIsNone(codex.Codex(home=self.home).turns("2d8e5b7a-4f3c-4e0a-9b2d-5c7f8a9b0c1d"))
+
     def test_a_resume_that_copies_the_first_task_keeps_the_rollouts_before_it(self):
         resumed = rollout(self.home, "rollout-2026-12-13T12-00-00-%s.jsonl" % CODEX_ID, CODEX_ID, [
             user("Resolve it\n\n[itm session %s]" % SID), user("Go on"), usage("r4", "gpt-6.2-sol", 300, 0, 5)])

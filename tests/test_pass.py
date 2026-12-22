@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from issue_to_merge import agents, finish, launchers, processes
-from issue_to_merge.autopilot import candidates, rounds, settings as autopilot_settings
+from issue_to_merge.autopilot import candidates, reserved, rounds, settings as autopilot_settings
 from issue_to_merge.autopilot import status as autopilot_status
 from issue_to_merge.autopilot import summary as autopilot_summary
 from issue_to_merge.base import ItmError
@@ -62,7 +62,7 @@ if step == "die":
 if step.startswith("merged:"):
     subprocess.run(itm + ["--merged", step.split(":", 1)[1]], check=True)
 elif step.startswith("needs:"):
-    subprocess.run(itm + ["--needs-person", step.split(":", 1)[1]], check=True)
+    subprocess.run(itm + ["--needs-person", step.split(":", 1)[1], "--cause", "decision"], check=True)
 elif step == "idle":
     open(os.path.join(out, sys.argv[1] + ".turn"), "w").close()
 for _ in range(1200):
@@ -388,6 +388,51 @@ class LaunchTest(PassCase):
         self.run_pass()
         self.assertIn('itm autopilot report 7 "<what happened, in one line>"', self.adapter.prompts[0])
         self.assertIn("did not stop the work but is not right", self.adapter.prompts[0])
+
+
+class ReservedZoneTest(PassCase):
+    ZONE = "## Zone\n\n- `infra/main.tf`\n"
+
+    def test_said_once_and_launched_after_the_go_ahead(self):
+        self.agent_does(1, "work")
+        self.issue(1, body=self.ZONE)
+        self.assertEqual(self.run_pass(dry_run=True), 0)
+        self.assertEqual(self.writes(), [])
+        for _ in range(3):
+            self.assertEqual(self.run_pass(), 0)
+        self.assertEqual([number for number, _ in self.comments], [1])
+        self.assertIn("its whole zone is reserved for the person", self.comments[0][1])
+        self.assertIn("`infra/main.tf`: the infrastructure", self.comments[0][1])
+        self.assertEqual(self.labels(1), [])
+        self.assertIsNone(self.session(1))
+        self.fake.comments[1].append({"node_id": "G1", "user": {"login": APPROVER},
+                                      "created_at": self.fake.tick(), "body": "/itm go-ahead"})
+        self.run_pass()
+        self.started(1)
+        self.assertEqual(self.labels(1), ["in-progress"])
+        self.assertEqual(len(self.comments), 1)
+
+    def test_a_notice_of_someone_else_does_not_silence_it(self):
+        self.issue(1, body=self.ZONE)
+        self.fake.comments[1] = [{"node_id": "X", "user": {"login": "someone-else"}, "created_at": self.fake.tick(),
+                                  "body": reserved.MARKER}]
+        self.run_pass()
+        self.assertEqual(len(self.comments), 1)
+
+    def test_a_notice_of_another_approver_counts(self):
+        self.catalog("demo\t%s,other-approver\tmerge\t2\n" % APPROVER)
+        self.issue(1, body=self.ZONE)
+        self.fake.comments[1] = [{"node_id": "X", "user": {"login": "other-approver"},
+                                  "created_at": self.fake.tick(), "body": reserved.MARKER}]
+        self.run_pass()
+        self.assertEqual(self.comments, [])
+
+    def test_one_free_path_is_launched(self):
+        self.agent_does(1, "work")
+        self.issue(1, body=self.ZONE + "- `src/app`\n")
+        self.run_pass()
+        self.started(1)
+        self.assertEqual(self.comments, [])
 
 
 class BrakeTest(PassCase):

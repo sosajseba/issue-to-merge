@@ -73,7 +73,10 @@ A pass, in order, holding the lock of the autopilot (two passes never overlap):
    Since when is kept in not-ready, for `itm autopilot status` and
    `itm doctor`.
 4. It launches the candidates of each repo (`itm autopilot status`), up to
-   the sessions of the repo and the free ones in total. For each one, in this
+   the sessions of the repo and the free ones in total. An issue whose whole
+   `## Zone` is reserved for the person is not launched until an approver
+   gives the go-ahead (`/itm go-ahead`): the pass says so in one comment on
+   the issue, once. For each one launched, in this
    order: the session is recorded, the issue gets the marker of this work
    folder and then in-progress, and the session is opened. If GitHub does
    not take the marker or the label, the record goes and the next pass tries
@@ -98,8 +101,9 @@ no write request to GitHub, no label, no launch, no local state.
 The state is in .itm/autopilot/: sessions/<repo>-<n>/ (the record, the
 command, the output of a headless session), history.jsonl (one row per
 session closed or resumed, with its cost, the version it ran with, what
-catching up with the default branch cost a closed one and, when merged, the
-hours from the issue to the merge), pause, not-ready (since when the terminal application cannot open windows)
+catching up with the default branch cost a closed one, its stops for the
+person with their cause (stops.py) and, when merged, the hours from the issue
+to the merge; a session that merged after a stop has a second row), pause, not-ready (since when the terminal application cannot open windows)
 and last-pass.json (what `itm doctor` shows without the network).
 """
 import datetime
@@ -109,11 +113,11 @@ import time
 import uuid
 from pathlib import Path
 
-from .. import agents, config, finish, github, launchers, locks, merges, repos
+from .. import agents, config, finish, github, launchers, locks, merges, repos, stops
 from .. import gitutil as git
 from ..base import ItmError, info, read_text, warn
 from ..published import check_policy
-from . import candidates, settings as autopilot_settings
+from . import candidates, reserved, settings as autopilot_settings
 from .status import missing_labels
 
 FAST_DEATH = 120
@@ -368,7 +372,7 @@ def time_limit(number, hours, started):
             "shortly before the cut. "
             "Pace the work to that: when what is left of it does not fit in the time left, leave your state written "
             "(commit and push what is done) and end with `itm autopilot finish %d --needs-person \"<what is done "
-            "and what is missing>\"` instead of starting it." % (_clock(started), _clock(started + hours * 3600),
+            "and what is missing>\" --cause too-big` instead of starting it." % (_clock(started), _clock(started + hours * 3600),
                                                                 hours, number))
 
 
@@ -376,7 +380,7 @@ def warning(number, hours, left):
     """The one line the pass writes to a session shortly before its cut."""
     return ("[itm autopilot] This session is cut in %s, when it reaches its limit of %g hours. If what is left does "
             "not fit, stop starting new work: commit and push what is done and end with `itm autopilot finish %d "
-            "--needs-person \"<what is done and what is missing>\"`." % (_span(left), hours, number))
+            "--needs-person \"<what is done and what is missing>\" --cause too-big`." % (_span(left), hours, number))
 
 
 def prompt(repo, kind, number, hours, started):
@@ -396,7 +400,7 @@ def prompt(repo, kind, number, hours, started):
     else:
         end = ("This repo is in mode pr: you go up to a pull request with its CI green, and you do not merge it "
                "(`itm merge` refuses in this session). Then finish with `itm autopilot finish %d --needs-person "
-               "\"pull request <link> is green and waits for a person to merge it\"`." % number)
+               "\"pull request <link> is green and waits for a person to merge it\" --cause merge`." % number)
     return ("You are a session of the autopilot of issue-to-merge. %s\n\n"
             "First read the base rules, .itm/rules/AGENTS.md, and the flows it links: they hold everything that "
             "applies to you. Read the task with `itm autopilot task %s`: the issue and only what the approvers "
@@ -411,7 +415,8 @@ def prompt(repo, kind, number, hours, started):
             "not end the session nor change the issue.\n\n"
             "%s\n\n"
             "Nobody answers questions here: what you cannot decide or do on your own ends the session with "
-            "`itm autopilot finish %d --needs-person \"<the reason, in one line>\"`. A person may write to you in "
+            "`itm autopilot finish %d --needs-person \"<the reason, in one line>\" --cause <cause>` (which one: the "
+            "autopilot flow, \"When to stop\"). A person may write to you in "
             "this session: what they write counts as in a manual session. Your last step is always "
             "`itm autopilot finish`." % (task, name, repo.repo, name, number, end, number,
                                          time_limit(number, hours, started), number))
@@ -517,7 +522,7 @@ class Pass:
             self.save(record)
 
     def history(self, record, end, reason, fast=False):
-        started = record.get("resumed") or record.get("started") or now()
+        started = record.get("kept") or record.get("resumed") or record.get("started") or now()
         adapter = self.adapter_of(record)
         cost = None
         if adapter is not None and record.get("session_id"):
@@ -534,12 +539,8 @@ class Pass:
                 warn("what catching up cost %s could not be read: %s" % (record["name"], error))
         tokens, usd = (cost or {}).get("tokens"), (cost or {}).get("cost_usd")
         usd = usd if isinstance(usd, (int, float)) and not isinstance(usd, bool) else None
-        if end == RESUMED:
-            # The agent's figures are the whole session's, the resumed part
-            # included: the row of the close counts only what came after.
-            record["counted_tokens"] = tokens if isinstance(tokens, int) else None
-            record["counted_usd"] = usd
-        else:
+        whole_tokens, whole_usd = tokens, usd
+        if end != RESUMED:
             if isinstance(tokens, int) and isinstance(record.get("counted_tokens"), int):
                 tokens = max(0, tokens - record["counted_tokens"])
             counted = record.get("counted_usd")
@@ -547,6 +548,11 @@ class Pass:
             # process: it is already only what came after.
             if usd is not None and isinstance(counted, (int, float)) and usd >= counted:
                 usd = round(usd - counted, 6)
+        # The agent's figures are the whole session's: the row of the close,
+        # and the one of a merge after a stop, count only what came after.
+        record["counted_tokens"] = whole_tokens if isinstance(whole_tokens, int) else None
+        record["counted_usd"] = whole_usd
+        stopped = self.stops_of(record, end, adapter) if end != RESUMED else None
         _append(history_file(self.root), {
             "at": round(now(), 3), "repo": record["repo"], "number": record["number"], "kind": record.get("kind"),
             "title": record.get("title"), "end": end, "reason": reason, "pr": record.get("pr"),
@@ -554,7 +560,31 @@ class Pass:
             "agent": record.get("agent"), "model": record.get("model"), "session_id": record.get("session_id"),
             "cost_usd": usd, "tokens": tokens,
             "version": record.get("version"), "merged_at": record.get("merged_at"),
-            "hours_to_merge": record.get("hours_to_merge"), "catch_up": catch_up})
+            "hours_to_merge": record.get("hours_to_merge"), "catch_up": catch_up,
+            "stops": stopped})
+        if end != RESUMED:
+            record["stops_until"] = round(now(), 3)
+
+    def stops_of(self, record, end, adapter):
+        """The stops of a session since its last row (stops.py). One the pass
+        ended itself, without the session asking, is a stop too."""
+        ended = finish.read_record(self.root, record["name"].split("@")[0], record["number"])
+        if ended is not None and ended.get("at") and record.get("launched_at") \
+                and ended["at"] < record["launched_at"]:
+            ended = None
+        turns, marks = None, (agents.PERSON_MARK,)
+        if adapter is not None and record.get("session_id"):
+            try:
+                turns = adapter.turns(record["session_id"])
+                marks = agents.person_marks(adapter.cfg)
+            except (ItmError, OSError, NotImplementedError) as error:
+                warn("the stops of %s in its terminal could not be read: %s" % (record["name"], error))
+        found, waiting = stops.of_session(ended, turns, marks, record.get("stops_until") or 0)
+        if end == finish.NEEDS_PERSON and not waiting and (ended or {}).get("end") != finish.NEEDS_PERSON:
+            found.append({"at": round(now(), 3), "cause": stops.SESSION})
+        elif end == finish.NEEDS_PERSON and not found:
+            found.append({"at": round(now(), 3), "cause": stops.UNKNOWN})
+        return found
 
     # -- 0. the terminal application
 
@@ -769,6 +799,39 @@ class Pass:
             return "the label %s was removed" % repo.label("needs-person")
         return None
 
+    def merged_after(self, record):
+        """A session closed as needs-person that, answered in its window, went
+        on to the merge: its second row in the history, as merged. The merge
+        is the one it recorded with finish or, if its issue closed before it
+        could, the one itm merge logged for it, and it is checked on GitHub
+        like any other."""
+        if record.get("merged_after"):
+            return
+        repo, name, number = self.repo_of(record), record["name"], record["number"]
+        ended = finish.read_record(self.root, name.split("@")[0], number)
+        if ended is None or ended.get("end") != finish.MERGED:
+            pulls = [row["pr"] for row in merges.rows(self.root)
+                     if row.get("autopilot") == name and isinstance(row.get("pr"), int)
+                     and str(row.get("repo") or "").lower() == record["repo"].lower()
+                     and isinstance(row.get("at"), (int, float)) and row["at"] >= record["started"]]
+            if not pulls:
+                return
+            ended = {"end": finish.MERGED, "pull_request": pulls[-1]}
+        end, reason, pr = finish.verify(self.gh, repo.owner, repo.repo, number, ended)
+        if end != finish.MERGED:
+            if not record.get("merge_unverified"):
+                record["merge_unverified"] = True
+                self.save(record)
+                raise ItmError(reason)  # GitHub may fail or lag: one more pass
+            warn("%s is not counted as merged: %s" % (name, reason))
+            return
+        record["pr"] = pr
+        record.update(time_to_merge(self.gh, repo, number, pr, record.get("kind")))
+        self.history(record, finish.MERGED, reason)
+        record["merged_after"] = True
+        self.save(record)
+        info("merged after its stop: %s#%d, %s" % (repo.repo, number, reason))
+
     def release_kept(self):
         """Each session kept open for the person: cut (Ctrl+C first) and its
         window closed once its issue is closed or loses needs-person. One the
@@ -799,6 +862,7 @@ class Pass:
                 if self.dry_run:
                     info("would close the window of %s: %s" % (name, record["release"]))
                     continue
+                self.merged_after(record)
                 left = launchers.release(session) if session else None
                 if left:
                     raise ItmError(left)
@@ -1057,6 +1121,19 @@ class Pass:
         info("launched: %s#%d (%s, %s, %s): %s" % (repo.repo, number, candidate.kind, model, effort,
                                                    candidate.title))
 
+    def say_reserved(self, repo, item):
+        """Say on an issue, once, that its whole zone is the person's. The
+        comment itself is the memory: another pass, or another work folder
+        of an approver, does not repeat it."""
+        if not item.reserved or any(who == self.me() or repo.is_approver(who) for who in item.noticed_by):
+            return
+        if self.dry_run:
+            info("would say on %s#%d that its whole zone is reserved for the person" % (repo.repo, item.number))
+            return
+        post_comment(self.gh, self.root, repo, item.number, reserved.notice(item.reserved, repo.label("manual")))
+        info("not taken: %s#%d, its whole zone is reserved for the person (said on the issue)" % (
+            repo.repo, item.number))
+
     def launch_all(self):
         # Fails closed, and the pass stops where itm doctor looks.
         problem = agents.check_extra_denials(self.root)
@@ -1090,10 +1167,16 @@ class Pass:
                     info("%s is missing labels (%s): `itm autopilot setup %s` creates them" % (
                         repo.full_name, ", ".join(missing), repo.repo))
                     continue
-                found = candidates.review(self.gh, self.root, repo, mine).candidates[:slots]
+                review = candidates.review(self.gh, self.root, repo, mine)
+                found = review.candidates[:slots]
             except ItmError as error:
                 warn("%s could not be reviewed: %s" % (repo.full_name, error))
                 continue
+            for item in review.waiting:
+                try:
+                    self.say_reserved(repo, item)
+                except ItmError as error:
+                    warn("%s#%d could not be told why it is not taken: %s" % (repo.repo, item.number, error))
             if found:
                 reason = self.budget_reason()
                 if reason:

@@ -66,7 +66,7 @@ import os
 import time
 from pathlib import Path
 
-from . import classify, config, finish, merges
+from . import classify, config, finish, merges, stops
 from .base import ItmError
 
 WINDOW = 30
@@ -494,7 +494,8 @@ def report(root, now, history, seen=None, out=print):
         return
     rows.sort(key=lambda row: row.at)
     _ready(root, history, rows)
-    sessions = [row for row in history if _moment(row.get("at")) is not None and row.get("end") != "resumed"]
+    sessions = stops.last_rows([row for row in history if _moment(row.get("at")) is not None
+                                and row.get("end") != "resumed"])
     current = Window([row for row in rows if row.at >= middle], [s for s in sessions if s["at"] >= middle])
     previous = Window([row for row in rows if row.at < middle], [s for s in sessions if start <= s["at"] < middle])
     covered, until = caught_up(root)

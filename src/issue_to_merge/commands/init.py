@@ -170,7 +170,10 @@ session stops with a question.
   already known. The autopilot does not launch two issues whose zones
   overlap (the same path, or one inside the other), so they do not collide on
   merge. Without the section, the zone the session publishes in its plan
-  counts.
+  counts. If every path is reserved for the person (infrastructure,
+  `.github/`, `catalog/reserved.tsv`...), the autopilot does not take the
+  issue until an approver comments `/itm go-ahead` on it, alone on the first
+  line: add `manual` if a person will do it.
 - One walkthrough per criterion, with the role: permissions change what is
   seen. What cannot be seen on a screen (a job, a mail, the API) is a
   walkthrough too: "I run X, look at Y, find Z".
