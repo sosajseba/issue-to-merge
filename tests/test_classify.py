@@ -841,6 +841,7 @@ class EvaluateTest(GitHubCase):
                       out)
         self.assertNotIn("it passes", out)
         self.assertNotIn("\theld-out ", out)
+        self.assertNotIn("It does not pass", out)
         self.assertEqual(targets.last_evaluation(self.root)["run"], first["run"])
         # Again by its name, the first one and not the last.
         out = self.evaluate("--same-as", first["run"])
