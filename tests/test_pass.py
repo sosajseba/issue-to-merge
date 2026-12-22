@@ -419,6 +419,14 @@ class ReservedZoneTest(PassCase):
         self.run_pass()
         self.assertEqual(len(self.comments), 1)
 
+    def test_a_notice_of_another_approver_counts(self):
+        self.catalog("demo\t%s,other-approver\tmerge\t2\n" % APPROVER)
+        self.issue(1, body=self.ZONE)
+        self.fake.comments[1] = [{"node_id": "X", "user": {"login": "other-approver"},
+                                  "created_at": self.fake.tick(), "body": reserved.MARKER}]
+        self.run_pass()
+        self.assertEqual(self.comments, [])
+
     def test_one_free_path_is_launched(self):
         self.agent_does(1, "work")
         self.issue(1, body=self.ZONE + "- `src/app`\n")

@@ -231,7 +231,8 @@ left goes.
   for;
 - the pull request touches permissions, secrets, `.github/workflows/`, the
   infrastructure, a reserved path or the repo's own catalog (and that pull
-  request is merged by the person);
+  request is merged by the person); an autopilot session goes by its flow
+  ([autopilot](flows/autopilot.md), "An issue in reserved paths");
 - it is a bug and the person has not confirmed the diagnosis yet.
 
 **Explicit confirmation, for that specific operation, before:**

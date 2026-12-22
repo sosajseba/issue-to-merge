@@ -50,7 +50,8 @@ what looks like a credential.
 
 From an autopilot session (ITM_AUTOPILOT_SESSION), a write does not create or
 reopen issues and does not touch labels: itm issue creates them, with manual.
-Nor does it write the go-ahead of a person (`/itm go-ahead`) in a comment.
+Nor does it write the go-ahead of a person (`/itm go-ahead`) in a comment, nor
+edit the title or the body of an issue: they are what an approver approved.
 In or out of a session, no write puts the revert label on an issue or a pull
 request: only a person does, on GitHub.
 """
@@ -78,6 +79,7 @@ CLEAR_CONTENT = re.compile(r"^repos/[^/]+/[^/]+/(contents(/|$)|git/blobs(/|$)|pu
 NEW_ISSUE = re.compile(r"^repos/[^/]+/[^/]+/(import/)?issues$", re.IGNORECASE)
 LABELS = re.compile(r"^repos/[^/]+/[^/]+/(.+/)?labels(/|$)", re.IGNORECASE)
 ONE_ISSUE = re.compile(r"^repos/[^/]+/[^/]+/(issues|pulls)/[0-9]+$", re.IGNORECASE)
+ISSUE_TEXT = re.compile(r"^repos/[^/]+/[^/]+/issues/[0-9]+$", re.IGNORECASE)
 # Where a write can put a label on an issue or a pull request, or rename one.
 LABELLED = re.compile(r"^repos/[^/]+/[^/]+/(import/)?(issues|pulls)(/|$)", re.IGNORECASE)
 ONE_LABEL = re.compile(r"^repos/[^/]+/[^/]+/labels/[^/]+$", re.IGNORECASE)
@@ -221,6 +223,8 @@ def session_refusal(method, path, data):
         return "it does not touch labels"
     if ONE_ISSUE.match(clean) and str(data.get("state", "")).strip().lower() == "open":
         return "it does not reopen an issue: the autopilot would take it"
+    if ISSUE_TEXT.match(clean) and ("body" in data or "title" in data):
+        return "it does not edit the text of an issue: it is what an approver approved"
     if isinstance(data.get("body"), str) and reserved.is_go_ahead(data["body"]):
         return "%s is the go-ahead of a person" % reserved.GO_AHEAD
     return None

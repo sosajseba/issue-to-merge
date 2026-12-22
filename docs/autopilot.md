@@ -108,8 +108,10 @@ issue, once, and `itm autopilot status` lists it as waiting. An approver adds
 `manual`, or gives the go-ahead with a comment whose first line is
 `/itm go-ahead`: then a session goes up to the pull request, and a person
 merges it. With one path that is not reserved, the issue is taken as any
-other. `itm issue` warns when it creates one like that without `manual`. No
-session can write the go-ahead.
+other. `itm issue` warns when it creates one like that without `manual`. From
+a session, `itm comment` and `itm api` refuse to write the go-ahead and to edit
+the text of an issue. They go by the mark of the session: a control for a
+session that follows its rules, not a barrier for one that removes the mark.
 
 `itm issue`, in a repo of the autopilot, refuses an issue it would take that
 has no `## Acceptance criteria` (or a heading of the row's `criteria=`) with

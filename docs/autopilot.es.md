@@ -109,8 +109,10 @@ pasada dice el motivo en un comentario del issue, una sola vez, e
 `manual`, o da el visto bueno con un comentario cuyo primer renglón es
 `/itm go-ahead`: entonces una sesión llega hasta el pull request, y lo mergea
 una persona. Con una sola ruta que no sea reservada, el issue se toma como
-cualquier otro. `itm issue` avisa cuando crea uno así sin `manual`. Ninguna
-sesión puede escribir el visto bueno.
+cualquier otro. `itm issue` avisa cuando crea uno así sin `manual`. Desde
+una sesión, `itm comment` e `itm api` se niegan a escribir el visto bueno y a
+editar el texto de un issue. Se guían por la marca de la sesión: es un control
+para una sesión que sigue sus reglas, no una barrera para una que se la saca.
 
 `itm issue`, en un repo del autopiloto, frena un issue que tomaría y no tiene
 `## Acceptance criteria` (o un título del `criteria=` de su fila) con al menos

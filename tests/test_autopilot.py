@@ -645,6 +645,24 @@ class ReservedZoneTest(AutopilotCase):
             self.assertEqual(self.whole(path), [], path)
         self.assertEqual(self.whole(), [])
 
+    def test_the_path_as_it_is_written(self):
+        def held(*paths):
+            self.fake.issue(1, body="## Zone\n\n" + "".join("- `%s`\n" % path for path in paths))
+            return 1 in self.waiting()
+        for path in ("infra/", "infra/*.tf", "infra/x*", "infra/**", "app/secrets/", "infra/main.tf"):
+            self.assertTrue(held(path), path)
+        for path in ("src/deploy*", "src/infra*.py", "infra*", "src/Acme.Secrets/", "src/**/*.tf"):
+            self.assertFalse(held(path), path)
+
+    def test_the_notice_does_not_publish_the_text_of_the_catalog(self):
+        self.rows("demo\tsrc/controls\tan internal (private) matter\n")
+        found = reserved.Reserved(self.gh_server.client(), self.root, OWNER, REPO).whole(["src/controls"])
+        self.assertIn("internal", reserved.waiting_reason(found, "manual"))
+        text = reserved.notice(found, "manual")
+        self.assertIn("`src/controls`: a path reserved in catalog/reserved.tsv\n", text)
+        self.assertNotIn("internal", text)
+        self.assertNotIn("matter", text)
+
     def test_the_rows_of_the_catalog(self):
         self.rows("demo\tsrc/controls\tthe controls\n"
                   "demo\tsrc/all/**\teverything\n"
@@ -661,8 +679,10 @@ class ReservedZoneTest(AutopilotCase):
         self.assertEqual(self.whole("src/partial/a.py"), ["src/partial/a.py"])
 
     def test_the_rows_the_repo_carries(self):
-        self.routes[("GET", BASE + "/contents/.itm/catalog/reserved.tsv")] = (200, b"src/own\tits own\n")
+        path = BASE + "/contents/.itm/catalog/reserved.tsv"
+        self.routes[("GET", path)] = (200, b"src/own\tits own\n")
         self.assertEqual(self.whole("src/own"), ["src/own"])
+        self.assertEqual([r.query for r in self.gh_server.sent("GET", path)], [{"ref": ["HEAD"]}])
 
     def test_rows_that_cannot_be_read_keep_only_an_issue_with_a_zone_waiting(self):
         self.rows("demo\tsrc/controls\n")
@@ -689,7 +709,9 @@ class ReservedZoneTest(AutopilotCase):
         self.go_ahead(1, node="E")
         self.fake.comment_edits = {"E": ("2026-01-08T00:00:00Z", OTHER)}
         self.assertEqual(self.taken(), [])
-        self.assertNotIn("gave the go-ahead", self.itm("autopilot", "task", "1")[1])
+        code, out, err = self.itm("autopilot", "task", "1")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("gave the go-ahead", out)
         self.fake.comments_error = True
         self.assertIn("could not be compared", self.waiting()[1])
 
@@ -702,6 +724,9 @@ class ReservedZoneTest(AutopilotCase):
                 code, _, err = self.itm(*args)
                 self.assertEqual(code, 1, args)
                 self.assertIn("the go-ahead of a person", err)
+            code, _, err = self.itm("api", path.rpartition("/")[0], "-X", "PATCH", "-f", "body=## Zone")
+            self.assertEqual(code, 1)
+            self.assertIn("does not edit the text of an issue", err)
         self.assertNoWrites()
 
 

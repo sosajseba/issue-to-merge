@@ -18,10 +18,15 @@ since. No autopilot session writes it (`itm comment` and `itm api` refuse).
 With the go-ahead the session does the work and the person still merges.
 
 A zone with one path that is not reserved is taken as any other, and so is an
-issue without a zone. A path of a zone does not say whether it is a file or a
-folder: it counts as reserved when everything inside it would be, or when it
-is a reserved file. In doubt (a folder where only some files are reserved, or
-a name without an extension that only has "secret" in it), it does not count.
+issue without a zone. A path of a zone counts as reserved when everything
+inside it would be, or when it is a reserved file: only the first with a / at
+its end (`src/app/`), and by its folder when a wildcard cuts a name
+(`src/deploy*` is something in src). In doubt (a folder where only some files
+are reserved, or a name without an extension that only has "secret" in it),
+it does not count.
+
+The refusals look at the mark of the session (ITM_AUTOPILOT_SESSION): they
+stop a session that follows its rules, not one that removes its own mark.
 """
 import re
 
@@ -36,6 +41,9 @@ _CATALOG = "reserved.tsv"
 _INSIDE = ("zone-probe-a.ts", "zone_probe_b.py")
 # The built-in rule that goes by a word in the name of a file.
 _BY_NAME = "secrets or credentials"
+# The reason of a row ends with the text the person wrote in the catalog.
+_ROW = re.compile(r"^(a path reserved in \S+) \(.*$", re.S)
+_CUT = re.compile(r"[*?\[{]")
 
 
 def is_go_ahead(body):
@@ -66,9 +74,18 @@ class Reserved:
             self._extra = [(pattern, reason) for pattern, reason, mode in listed if mode == merge.BY_PERSON]
         return self._extra
 
-    def reason(self, path):
-        """Why the person merges everything under a path of a zone, or None."""
+    def reason(self, path, written=None):
+        """Why the person merges everything under a path of a zone, or None.
+        written: the path as the issue has it, with its / or wildcard."""
         from ..commands import merge
+        written = (written or path).strip().replace("\\", "/")
+        before = _CUT.split(written, 1)[0]
+        folder = before.endswith("/")
+        if before != written and not folder:
+            # A name cut by a wildcard: what is known is its folder.
+            path, folder = path.rpartition("/")[0], True
+            if not path:
+                return None
 
         def why(name):
             found = merge.reserved_paths([{"filename": name}], self.extra())
@@ -77,17 +94,19 @@ class Reserved:
         inside = [why("%s/%s" % (path, name)) for name in _INSIDE]
         if all(inside):
             return inside[0]
+        if folder:
+            return None
         alone = why(path)
         if alone == _BY_NAME and "." not in path.rpartition("/")[2]:
             return None  # src/secrets-view: more likely a folder of code
         return alone
 
-    def whole(self, zone):
+    def whole(self, zone, written=None):
         """[(path, reason)] of a zone if all its paths are reserved; [] if one
-        is not, or without a zone."""
+        is not, or without a zone. written: {path: as the issue has it}."""
         found = []
         for path in zone:
-            reason = self.reason(path)
+            reason = self.reason(path, (written or {}).get(path))
             if reason is None:
                 return []
             found.append((path, reason))
@@ -104,13 +123,16 @@ def waiting_reason(found, manual):
 
 
 def notice(found, manual):
-    """The one comment that says why the issue is not taken."""
+    """The one comment that says why the issue is not taken. Without the text
+    of the rows: the catalog is of the work folder, and the repo may be
+    public."""
+    public = [(path, _ROW.sub(r"\1", reason)) for path, reason in found]
     return ("%s\nThe autopilot does not take this issue: its whole zone is reserved for the person.\n\n%s\n\n"
             "An approver decides:\n\n"
             "- to have the autopilot do it, comment `%s` (the first line of the comment, alone). It goes up to the "
             "pull request, and a person merges it;\n"
             "- to do it by hand, add the label `%s`."
-            % (MARKER, "\n".join("- `%s`: %s" % pair for pair in found), GO_AHEAD, manual))
+            % (MARKER, "\n".join("- `%s`: %s" % pair for pair in public), GO_AHEAD, manual))
 
 
 def refuse_from_session(name, body):

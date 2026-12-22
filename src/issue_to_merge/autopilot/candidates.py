@@ -166,13 +166,14 @@ def dependencies(body, settings):
     return sorted(numbers), blocks
 
 
-def zone_of(body, settings):
+def zone_of(body, settings, written=None):
     """(paths, blocks) of the `## Zone` section: the paths normalized and
     without repeats, in backticks or alone on a list line. Without the
     section, or with Nothing (or a word of nothing=), ([], []): no zone, no overlap. What cannot be
     read is a block that keeps the issue waiting: a list line that is not a
     path, a path it cannot take (absolute, with .., only a wildcard), or a
-    section without any path."""
+    section without any path. written, a dict, gets each path as the body has
+    it, with its / at the end or its wildcard."""
     text = section(body, settings.zone_headings)
     paths, blocks = [], []
     if text is None or not text.strip() or _says_nothing(text, settings):
@@ -192,6 +193,8 @@ def zone_of(body, settings):
                 blocks.append("its `## %s` to name paths of the repo, not %s" % (heading, part.strip()[:60]))
             elif path not in paths:
                 paths.append(path)
+                if written is not None:
+                    written[path] = part
     if not paths and not blocks:
         blocks.append("its `## %s` to list the paths it touches, or say %s" % (heading, _nothing_list(settings)))
     return paths, blocks
@@ -337,12 +340,12 @@ def comment_edits(gh, node_ids):
     return edited
 
 
-def reserved_zone(gh, settings, number, paths, listed):
+def reserved_zone(gh, settings, number, paths, listed, written=None):
     """(found, noticed_by) of an issue with the zone `paths`: found is
     [(path, reason)] if the whole zone is reserved for the person and no
     approver gave the go-ahead, or []; noticed_by, who already said it in a
     comment. listed is the Reserved of the repo."""
-    found = listed.whole(paths)
+    found = listed.whole(paths, written)
     if not found:
         return [], set()
     comments = list(gh.paginate("%s/issues/%d/comments" % (settings.base, number)))
@@ -476,12 +479,13 @@ def review(gh, root, settings, running=None):
         if has_worktree(root, settings, number):
             result.waiting.append(Waiting(number, title, [worktree_reason(settings, number)]))
             continue
-        paths, zone_blocks = zone_of(issue.get("body"), settings)
+        written = {}
+        paths, zone_blocks = zone_of(issue.get("body"), settings, written)
         reasons = waits_for(gh, settings, issue, seen) + ["waits for " + block for block in zone_blocks]
         mine, noticed_by = [], ()
         if paths and not zone_blocks:
             try:
-                mine, noticed_by = reserved_zone(gh, settings, number, paths, listed)
+                mine, noticed_by = reserved_zone(gh, settings, number, paths, listed, written)
             except ItmError as error:
                 reasons.append("its zone could not be compared with the reserved paths: %s" % error)
         if mine:

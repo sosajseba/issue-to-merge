@@ -96,11 +96,12 @@ def reserved_zone(gh, root, row, body):
     """[(path, reason)] if the whole zone of the body is reserved for the
     person; [] if not, without a zone or with one that cannot be read. It is
     only for a warning: what cannot be compared is said, and does not stop."""
-    paths, blocks = candidates.zone_of(body, row)
+    written = {}
+    paths, blocks = candidates.zone_of(body, row, written)
     if not paths or blocks:
         return []
     try:
-        return reserved.Reserved(gh, root, row.owner, row.repo).whole(paths)
+        return reserved.Reserved(gh, root, row.owner, row.repo).whole(paths, written)
     except ItmError as error:
         warn("the zone of the issue could not be compared with the reserved paths: %s" % error)
         return []
