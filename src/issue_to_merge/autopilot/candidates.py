@@ -86,11 +86,13 @@ class Candidate:
 class Waiting:
     """reserved: [(path, reason)] when its whole zone is the person's and no
     approver gave the go-ahead; noticed_by: the logins that already said so
-    in a comment. priority: as in Candidate."""
+    in a comment. priority: as in Candidate. position: its place in the
+    list before the number, 0 for all without priority=."""
 
-    def __init__(self, number, title, reasons, reserved=(), noticed_by=(), priority=None):
+    def __init__(self, number, title, reasons, reserved=(), noticed_by=(), priority=None,
+                 position=0):
         self.number, self.title, self.reasons = number, title, reasons
-        self.priority = priority
+        self.priority, self.position = priority, position
         self.reserved, self.noticed_by = list(reserved), set(noticed_by)
 
     def __repr__(self):
@@ -459,7 +461,7 @@ def review(gh, root, settings, running=None):
         if not reason and has_worktree(root, settings, number):
             reason = worktree_reason(settings, number)
         if reason:
-            result.waiting.append(Waiting(number, title, [reason]))
+            result.waiting.append(Waiting(number, title, [reason], position=-1 if settings.priority else 0))
             continue
         found.append(((0, 0, number), Candidate("revert", number, title, [])))
 
@@ -484,10 +486,12 @@ def review(gh, root, settings, running=None):
             result.unapproved.append(number)
             continue
         if state == "dropped":
-            result.waiting.append(Waiting(number, title, ["approval dropped: " + detail], priority=priority))
+            result.waiting.append(Waiting(number, title, ["approval dropped: " + detail], priority=priority,
+                                          position=position))
             continue
         if has_worktree(root, settings, number):
-            result.waiting.append(Waiting(number, title, [worktree_reason(settings, number)], priority=priority))
+            result.waiting.append(Waiting(number, title, [worktree_reason(settings, number)], priority=priority,
+                                          position=position))
             continue
         written = {}
         paths, zone_blocks = zone_of(issue.get("body"), settings, written)
@@ -501,7 +505,7 @@ def review(gh, root, settings, running=None):
         if mine:
             reasons.append(reserved.waiting_reason(mine, settings.label("manual")))
         if reasons:
-            result.waiting.append(Waiting(number, title, reasons, mine, noticed_by, priority))
+            result.waiting.append(Waiting(number, title, reasons, mine, noticed_by, priority, position))
             continue
         found.append(((1, position, number), Candidate("issue", number, title, paths, priority)))
 
@@ -522,12 +526,13 @@ def review(gh, root, settings, running=None):
                 reasons.append("waits for #%d, more urgent (%s) and waiting for its zone, which touches %s"
                                % (other.number, other.priority, ", ".join(crossing)))
         if reasons:
-            result.waiting.append(Waiting(candidate.number, candidate.title, reasons, priority=candidate.priority))
+            result.waiting.append(Waiting(candidate.number, candidate.title, reasons, priority=candidate.priority,
+                                          position=order[1]))
             ahead.append((order, candidate))
             continue
         if candidate.zone:
             taken[candidate.number] = candidate.zone
         result.candidates.append(candidate)
-    # By priority too, so that the list reads in the order they would be taken.
-    result.waiting.sort(key=lambda item: (settings.priority_of({(item.priority or "").lower()})[0], item.number))
+    # Reverts first and by priority with priority=; by number without it.
+    result.waiting.sort(key=lambda item: (item.position, item.number))
     return result

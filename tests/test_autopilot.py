@@ -665,6 +665,16 @@ class PriorityTest(AutopilotCase):
                       "    #4 Issue 4 [low]: waits for #3, which touches src\n", out)
         self.assertOnlyReads()
 
+    def test_what_waits_lists_the_reverts_first(self):
+        self.fake.issue(1, body="## Depends on\n\n#3\n", labels=["high"])
+        self.fake.issue(2, body="## Depends on\n\n#3\n", labels=["blocker"])
+        self.fake.issue(3, labels=["manual"])
+        self.fake.pull(9, labels=["revert"])
+        self.fake.labeled(9, "revert", OTHER)
+        self.assertEqual([w.number for w in self.review().waiting], [9, 2, 1])
+        self.catalog("demo\t%s\n" % APPROVER)
+        self.assertEqual([w.number for w in self.review().waiting], [1, 2, 9])
+
     def test_a_missing_priority_label_is_reported_and_created(self):
         self.fake.labels += ["Blocker"]
         self.fake.issue(1)
