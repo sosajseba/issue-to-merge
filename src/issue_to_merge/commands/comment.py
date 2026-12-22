@@ -16,8 +16,13 @@ before asking for the confirmation.
 
 Commenting is an action outside: it is confirmed with the person, with the
 text in view, before running it without --dry-run.
+
+An autopilot session does not write `/itm go-ahead` as the first line: it is
+the go-ahead of an approver to an issue whose whole zone is reserved for the
+person.
 """
-from .. import config, github
+from .. import config, github, session
+from ..autopilot import reserved
 from ..base import ItmError, info, read_text
 from ..published import check_policy, number, plain, repo_name
 
@@ -36,6 +41,7 @@ def comment(gh, root, owner, repo, num, body, dry_run=False):
     body = plain(body)
     if not body.strip():
         raise ItmError("The body of the comment is empty.")
+    reserved.refuse_from_session(session.current(), body)
     check_policy(root, [(body, "comment body")], "The body of the comment")
 
     base = "repos/%s/%s" % (owner, repo)

@@ -73,7 +73,10 @@ A pass, in order, holding the lock of the autopilot (two passes never overlap):
    Since when is kept in not-ready, for `itm autopilot status` and
    `itm doctor`.
 4. It launches the candidates of each repo (`itm autopilot status`), up to
-   the sessions of the repo and the free ones in total. For each one, in this
+   the sessions of the repo and the free ones in total. An issue whose whole
+   `## Zone` is reserved for the person is not launched until an approver
+   gives the go-ahead (`/itm go-ahead`): the pass says so in one comment on
+   the issue, once. For each one launched, in this
    order: the session is recorded, the issue gets the marker of this work
    folder and then in-progress, and the session is opened. If GitHub does
    not take the marker or the label, the record goes and the next pass tries
@@ -114,7 +117,7 @@ from .. import agents, config, finish, github, launchers, locks, merges, repos, 
 from .. import gitutil as git
 from ..base import ItmError, info, read_text, warn
 from ..published import check_policy
-from . import candidates, settings as autopilot_settings
+from . import candidates, reserved, settings as autopilot_settings
 from .status import missing_labels
 
 FAST_DEATH = 120
@@ -1118,6 +1121,19 @@ class Pass:
         info("launched: %s#%d (%s, %s, %s): %s" % (repo.repo, number, candidate.kind, model, effort,
                                                    candidate.title))
 
+    def say_reserved(self, repo, item):
+        """Say on an issue, once, that its whole zone is the person's. The
+        comment itself is the memory: another pass, or another work folder
+        of an approver, does not repeat it."""
+        if not item.reserved or any(who == self.me() or repo.is_approver(who) for who in item.noticed_by):
+            return
+        if self.dry_run:
+            info("would say on %s#%d that its whole zone is reserved for the person" % (repo.repo, item.number))
+            return
+        post_comment(self.gh, self.root, repo, item.number, reserved.notice(item.reserved, repo.label("manual")))
+        info("not taken: %s#%d, its whole zone is reserved for the person (said on the issue)" % (
+            repo.repo, item.number))
+
     def launch_all(self):
         # Fails closed, and the pass stops where itm doctor looks.
         problem = agents.check_extra_denials(self.root)
@@ -1151,10 +1167,16 @@ class Pass:
                     info("%s is missing labels (%s): `itm autopilot setup %s` creates them" % (
                         repo.full_name, ", ".join(missing), repo.repo))
                     continue
-                found = candidates.review(self.gh, self.root, repo, mine).candidates[:slots]
+                review = candidates.review(self.gh, self.root, repo, mine)
+                found = review.candidates[:slots]
             except ItmError as error:
                 warn("%s could not be reviewed: %s" % (repo.full_name, error))
                 continue
+            for item in review.waiting:
+                try:
+                    self.say_reserved(repo, item)
+                except ItmError as error:
+                    warn("%s#%d could not be told why it is not taken: %s" % (repo.repo, item.number, error))
             if found:
                 reason = self.budget_reason()
                 if reason:

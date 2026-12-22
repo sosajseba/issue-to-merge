@@ -12,7 +12,7 @@ from argparse import Namespace
 from unittest import mock
 
 from issue_to_merge import config
-from issue_to_merge.autopilot import candidates, settings as autopilot_settings
+from issue_to_merge.autopilot import candidates, reserved, settings as autopilot_settings
 from issue_to_merge.autopilot import setup as autopilot_setup
 from issue_to_merge.base import ItmError
 
@@ -606,6 +606,129 @@ class InProgressElsewhereTest(AutopilotCase):
         self.assertIn("#1 Issue 1: marked by someone-else, by hand or by an earlier version "
                       "(since %s; zone src)" % LABELED_AT, out)
         self.assertNotIn("kept out by in-progress", out)
+
+
+class ReservedZoneTest(AutopilotCase):
+    INFRA = "## Zone\n\n- `infra/main.tf`\n- `infra/modules/`\n"
+
+    def rows(self, text):
+        write(self.root / "catalog" / "reserved.tsv", text)
+
+    def whole(self, *paths):
+        listed = reserved.Reserved(self.gh_server.client(), self.root, OWNER, REPO)
+        return [path for path, _ in listed.whole(paths)]
+
+    def go_ahead(self, number, author=APPROVER, body="/itm go-ahead", node="G1"):
+        self.fake.comments.setdefault(number, []).append(
+            {"node_id": node, "user": {"login": author}, "created_at": LABELED_AT, "body": body})
+
+    def test_a_whole_reserved_zone_waits_and_a_free_path_lets_it_go(self):
+        self.fake.issue(1, body=self.INFRA)
+        self.fake.issue(2, body="## Zone\n\n- `infra/dns.tf`\n- `src/app`\n")
+        self.fake.issue(3)
+        self.assertEqual(self.taken(), [2, 3])
+        waiting = self.waiting()
+        self.assertEqual(list(waiting), [1])
+        self.assertIn("its whole zone is reserved for the person", waiting[1])
+        self.assertIn("`infra/modules`: the infrastructure", waiting[1])
+        self.assertIn("/itm go-ahead", waiting[1])
+
+    def test_a_zone_that_cannot_be_read_waits_for_that_only(self):
+        self.fake.issue(1, body="## Zone\n\n- `infra/main.tf`\n- all the infrastructure\n")
+        self.assertNotIn("reserved", self.waiting()[1])
+
+    def test_folders_and_files_of_the_built_in_list(self):
+        for path in ("infra", "a/terraform/x", ".github", ".github/workflows/test.yml", "main.tf", ".env.local",
+                     "app/secrets", "deploy/secret.yaml", "certs/a.pem", "CODEOWNERS", ".itm/catalog"):
+            self.assertEqual(self.whole(path), [path], path)
+        for path in ("src", "infrastructure", "src/secrets.ts", "src/secrets-view", "docs/infra.md"):
+            self.assertEqual(self.whole(path), [], path)
+        self.assertEqual(self.whole(), [])
+
+    def test_the_path_as_it_is_written(self):
+        def held(*paths):
+            self.fake.issue(1, body="## Zone\n\n" + "".join("- `%s`\n" % path for path in paths))
+            return 1 in self.waiting()
+        for path in ("infra/", "infra/*.tf", "infra/x*", "infra/**", "app/secrets/", "infra/main.tf"):
+            self.assertTrue(held(path), path)
+        for path in ("src/deploy*", "src/infra*.py", "infra*", "src/Acme.Secrets/", "src/**/*.tf"):
+            self.assertFalse(held(path), path)
+
+    def test_the_notice_does_not_publish_the_text_of_the_catalog(self):
+        self.rows("demo\tsrc/controls\tan internal (private) matter\n")
+        found = reserved.Reserved(self.gh_server.client(), self.root, OWNER, REPO).whole(["src/controls"])
+        self.assertIn("internal", reserved.waiting_reason(found, "manual"))
+        text = reserved.notice(found, "manual")
+        self.assertIn("`src/controls`: a path reserved in catalog/reserved.tsv\n", text)
+        self.assertNotIn("internal", text)
+        self.assertNotIn("matter", text)
+
+    def test_the_rows_of_the_catalog(self):
+        self.rows("demo\tsrc/controls\tthe controls\n"
+                  "demo\tsrc/all/**\teverything\n"
+                  "demo\tsrc/gate.py\ta file\n"
+                  "demo\t**/*credencial*\tcredentials\n"
+                  "demo\tsrc/partial/**/*.py\tonly Python\n"
+                  "demo\tsrc/web/**/*.ts\tonly TypeScript\n"
+                  "demo\tsrc/kinds\tthe classifier\tkind\n"
+                  "other\tsrc/other\tanother repo\n")
+        for path in ("src/controls", "SRC/Controls/a.py", "src/all", "src/all/x", "src/gate.py",
+                     "app/credenciales"):
+            self.assertEqual(self.whole(path), [path], path)
+        for path in ("src", "src/partial", "src/web", "src/kinds", "src/other", "src/gate"):
+            self.assertEqual(self.whole(path), [], path)
+        self.assertEqual(self.whole("src/partial/a.py"), ["src/partial/a.py"])
+
+    def test_the_rows_the_repo_carries(self):
+        path = BASE + "/contents/.itm/catalog/reserved.tsv"
+        self.routes[("GET", path)] = (200, b"src/own\tits own\n")
+        self.assertEqual(self.whole("src/own"), ["src/own"])
+        self.assertEqual([r.query for r in self.gh_server.sent("GET", path)], [{"ref": ["HEAD"]}])
+
+    def test_rows_that_cannot_be_read_keep_only_an_issue_with_a_zone_waiting(self):
+        self.rows("demo\tsrc/controls\n")
+        self.fake.issue(1, body="## Zone\n\n- `src/app`\n")
+        self.fake.issue(2)
+        self.assertEqual(self.taken(), [2])
+        self.assertIn("could not be compared with the reserved paths", self.waiting()[1])
+
+    def test_the_go_ahead_of_an_approver(self):
+        self.fake.issue(1, body=self.INFRA)
+        self.go_ahead(1, body="  /itm  Go-Ahead \n\nBut keep the names.")
+        self.assertEqual(self.taken(), [1])
+        code, out, err = self.itm("autopilot", "task", "1")
+        self.assertEqual(code, 0, err)
+        self.assertIn("An approver gave the go-ahead", out)
+
+    def test_what_is_not_the_go_ahead(self):
+        self.fake.issue(1, body=self.INFRA)
+        self.go_ahead(1, author=OTHER, node="A")
+        self.go_ahead(1, body="Should I write /itm go-ahead?", node="B")
+        self.go_ahead(1, body="> /itm go-ahead", node="C")
+        self.go_ahead(1, body=reserved.notice([("infra", "x")], "manual"), node="D")
+        self.assertEqual(self.taken(), [])
+        self.go_ahead(1, node="E")
+        self.fake.comment_edits = {"E": ("2026-01-08T00:00:00Z", OTHER)}
+        self.assertEqual(self.taken(), [])
+        code, out, err = self.itm("autopilot", "task", "1")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("gave the go-ahead", out)
+        self.fake.comments_error = True
+        self.assertIn("could not be compared", self.waiting()[1])
+
+    def test_a_session_does_not_write_it(self):
+        self.fake.issue(1, body=self.INFRA)
+        path = "repos/%s/%s/issues/1/comments" % (OWNER, REPO)
+        with mock.patch.dict(os.environ, {"ITM_AUTOPILOT_SESSION": "demo@2"}):
+            for args in (("comment", "demo", "1", "--body-file", self.body_file("/itm go-ahead\n")),
+                         ("api", path, "-X", "POST", "-f", "body=/itm go-ahead")):
+                code, _, err = self.itm(*args)
+                self.assertEqual(code, 1, args)
+                self.assertIn("the go-ahead of a person", err)
+            code, _, err = self.itm("api", path.rpartition("/")[0], "-X", "PATCH", "-f", "body=## Zone")
+            self.assertEqual(code, 1)
+            self.assertIn("does not edit the text of an issue", err)
+        self.assertNoWrites()
 
 
 class TaskTest(AutopilotCase):

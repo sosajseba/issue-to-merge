@@ -6,7 +6,7 @@ would launch. Read-only: it changes nothing, on GitHub or here.
 For each repo of catalog/autopilot.tsv (or only <repo>): its mode, its
 sessions and its approvers; the candidates that would be launched,
 in order, up to the free sessions; what waits (its dependencies, a zone
-that overlaps, a worktree of its own, an approval that an edit dropped);
+that overlaps or that is whole reserved for the person, a worktree of its own, an approval that an edit dropped);
 the issues in progress elsewhere (another work folder, or a person by hand),
 with their owner, since when and whether they have been without activity
 ITM_AUTOPILOT_STALE hours; what a label keeps out; how many open issues

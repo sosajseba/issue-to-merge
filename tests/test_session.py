@@ -268,6 +268,20 @@ class IssueCriteriaTest(GitHubCase):
             self.assertIn("## Criterios de aceptacion", err)
         self.assertEqual(len(self.created), writes)
 
+    def test_a_zone_that_is_whole_reserved_warns(self):
+        self.catalog()
+        zone = self.GOOD + "\n## Zone\n- `infra/main.tf`\n"
+        code, out, err = self.issue(zone)
+        self.assertEqual(code, 0, err)
+        self.assertIn("the whole zone of the issue is reserved for the person", err)
+        self.assertIn("/itm go-ahead", err)
+        self.assertNotIn("the autopilot will take this issue", out)
+        self.assertEqual(len(self.created), 1)
+        for args, body in (((), zone + "- `src/app`\n"), (("--label", "manual"), zone)):
+            code, out, err = self.issue(body, *args)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn("reserved", err)
+
     def test_with_criteria_it_is_created_and_says_the_autopilot_takes_it(self):
         self.catalog()
         code, out, err = self.issue(self.GOOD)
