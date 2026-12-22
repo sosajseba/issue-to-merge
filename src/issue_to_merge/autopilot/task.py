@@ -8,7 +8,8 @@ This is what an autopilot session reads. Comments by anyone else are left
 out, not even as context: in a public repo anybody can comment, and what
 they write is not a task. So is a comment of an approver whose last edit was
 made by someone who is not one (GraphQL lastEditedAt and editor). Only how
-many were left out is said.
+many were left out is said. If one of them is the go-ahead of an approver for a
+zone reserved for the person (`/itm go-ahead`), the task says so first.
 
 It refuses an issue that is not open and approved now (opened by an approver
 of the repo, with the edit check of `itm autopilot status --help`), one that a label
@@ -26,10 +27,8 @@ import re
 from .. import config, github
 from ..agents import SESSION_VARIABLE
 from ..base import ItmError, info
-from . import candidates, settings as autopilot_settings
+from . import candidates, reserved, settings as autopilot_settings
 
-_COMMENT_EDITS = ("query($ids: [ID!]!) { nodes(ids: $ids) {"
-                  " ... on IssueComment { id lastEditedAt editor { login } } } }")
 _TARGET = re.compile(r"^(?:(?P<repo>[A-Za-z0-9._/-]+)@)?(?P<number>[0-9]+)$")
 
 
@@ -48,25 +47,6 @@ def pick_repo(current, name):
     raise ItmError("%s has more than one repo: say which with --repo or <repo>@<n>." % autopilot_settings.CATALOG)
 
 
-def comment_edits(gh, node_ids):
-    """{node id: editor login, or "" when unknown} of the comments that were
-    edited, from GraphQL. An answer it cannot read is an ItmError."""
-    edited = {}
-    for start in range(0, len(node_ids), 100):
-        ids = node_ids[start:start + 100]
-        answer = gh.request("POST", "graphql", body={"query": _COMMENT_EDITS, "variables": {"ids": ids}})[2]
-        good = isinstance(answer, dict) and not answer.get("errors")
-        nodes = (answer.get("data") or {}).get("nodes") if good else None
-        if not isinstance(nodes, list) or len(nodes) != len(ids):
-            raise ItmError("GraphQL did not answer who edited the comments: the task is not given without it.")
-        for node_id, node in zip(ids, nodes):
-            if not isinstance(node, dict) or node.get("id") != node_id or "lastEditedAt" not in node:
-                raise ItmError("GraphQL did not answer who edited a comment: the task is not given without it.")
-            if node.get("lastEditedAt"):
-                edited[node_id] = ((node.get("editor") or {}).get("login") or "").lower()
-    return edited
-
-
 def approved_comments(gh, repo, number):
     """(comments by approvers not edited by anyone else, how many were left
     out)."""
@@ -78,7 +58,7 @@ def approved_comments(gh, repo, number):
             left += 1
     if any(not comment.get("node_id") for comment in mine):
         raise ItmError("A comment came without its node_id: who edited it cannot be checked.")
-    edited = comment_edits(gh, [comment["node_id"] for comment in mine]) if mine else {}
+    edited = candidates.comment_edits(gh, [comment["node_id"] for comment in mine]) if mine else {}
     kept = [c for c in mine if c["node_id"] not in edited or repo.is_approver(edited[c["node_id"]])]
     return kept, left + len(mine) - len(kept)
 
@@ -95,6 +75,11 @@ def render(item, repo, kind, comments, left):
                   "(at prose or review, why the levels above do not fit; the rules, \"A revert\").", ""]
     else:
         lines += ["Issue #%d of %s." % (number, repo.full_name), ""]
+        if any(reserved.is_go_ahead(comment.get("body")) for comment in comments):
+            lines += ["An approver gave the go-ahead (`%s`) for a zone reserved for the person: do not stop "
+                      "because the work is in reserved paths (infrastructure, permissions, `.github/`...). Go up "
+                      "to the pull request with its CI green; a person merges it. What is denied to a session "
+                      "stays denied." % reserved.GO_AHEAD, ""]
         lines += [(item.get("body") or "").replace("\r", "").strip() or "(no body)", ""]
     lines.append("## Comments by approvers")
     lines.append("")

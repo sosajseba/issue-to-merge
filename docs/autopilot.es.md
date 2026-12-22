@@ -100,6 +100,18 @@ aprobador, lanza una sesión que lo revierte; su pull request lleva una sección
 `## Retro`: por qué pasó el cambio revertido y el control que lo hubiera
 frenado, con su nivel (código, chequeo, verificación, prosa o revisión).
 
+Tampoco se toma un issue con toda su `## Zone` en rutas que mergea una persona
+(las que `itm merge` rechaza: `.github/`, infraestructura, permisos, secretos,
+las filas de `catalog/reserved.tsv` y las del `.itm/catalog/reserved.tsv` del
+repo, salvo las marcadas `kind`): una sesión solo frenaría al llegar. La
+pasada dice el motivo en un comentario del issue, una sola vez, e
+`itm autopilot status` lo lista entre los que esperan. Un aprobador le pone
+`manual`, o da el visto bueno con un comentario cuyo primer renglón es
+`/itm go-ahead`: entonces una sesión llega hasta el pull request, y lo mergea
+una persona. Con una sola ruta que no sea reservada, el issue se toma como
+cualquier otro. `itm issue` avisa cuando crea uno así sin `manual`. Ninguna
+sesión puede escribir el visto bueno.
+
 `itm issue`, en un repo del autopiloto, frena un issue que tomaría y no tiene
 `## Acceptance criteria` (o un título del `criteria=` de su fila) con al menos
 un renglón (o lleva `manual`), y desde

@@ -50,6 +50,7 @@ what looks like a credential.
 
 From an autopilot session (ITM_AUTOPILOT_SESSION), a write does not create or
 reopen issues and does not touch labels: itm issue creates them, with manual.
+Nor does it write the go-ahead of a person (`/itm go-ahead`) in a comment.
 In or out of a session, no write puts the revert label on an issue or a pull
 request: only a person does, on GitHub.
 """
@@ -58,6 +59,7 @@ import re
 import sys
 
 from .. import config, github, session
+from ..autopilot import reserved
 from ..base import ItmError, read_text
 from ..policy import Checks, Policy, Sample
 from . import issue
@@ -219,6 +221,8 @@ def session_refusal(method, path, data):
         return "it does not touch labels"
     if ONE_ISSUE.match(clean) and str(data.get("state", "")).strip().lower() == "open":
         return "it does not reopen an issue: the autopilot would take it"
+    if isinstance(data.get("body"), str) and reserved.is_go_ahead(data["body"]):
+        return "%s is the go-ahead of a person" % reserved.GO_AHEAD
     return None
 
 

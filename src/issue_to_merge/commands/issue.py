@@ -37,10 +37,15 @@ on-hold, in-progress or needs-person) stops if its body has no
 least one line: write them, or add manual.
 Outside a session, one that passes says so in a line. The label names are the
 ones of the repo's row.
+
+There too, an issue without manual whose whole "## Zone" is reserved for the
+person (the paths itm merge leaves to the person) gets a warning, never a
+stop: the autopilot does not take it until an approver comments
+`/itm go-ahead` on it. Add manual if a person will do it.
 """
 from .. import config, github, session
-from ..autopilot import candidates, settings as autopilot
-from ..base import ItmError, info, read_text
+from ..autopilot import candidates, reserved, settings as autopilot
+from ..base import ItmError, info, read_text, warn
 from ..published import check_policy, plain, repo_name
 
 # The labels of the autopilot. manual keeps an issue out of it; revert on a
@@ -85,6 +90,20 @@ def has_criteria(body, headings=CRITERIA):
     """True if the body has one of headings with at least one line under it."""
     text = candidates.section(body, headings)
     return bool(text and text.strip())
+
+
+def reserved_zone(gh, root, row, body):
+    """[(path, reason)] if the whole zone of the body is reserved for the
+    person; [] if not, without a zone or with one that cannot be read. It is
+    only for a warning: what cannot be compared is said, and does not stop."""
+    paths, blocks = candidates.zone_of(body, row)
+    if not paths or blocks:
+        return []
+    try:
+        return reserved.Reserved(gh, root, row.owner, row.repo).whole(paths)
+    except ItmError as error:
+        warn("the zone of the issue could not be compared with the reserved paths: %s" % error)
+        return []
 
 
 def create(gh, root, owner, repo, title, body, labels, dry_run=False):
@@ -140,7 +159,13 @@ def create(gh, root, owner, repo, title, body, labels, dry_run=False):
     info("issue in %s/%s: %s" % (owner, repo, title))
     info("labels: %s" % (", ".join(labels) or "none"))
     info("policy: no findings")
-    if autopilot_takes:
+    whole = reserved_zone(gh, root, row, body) \
+        if row and not any(label.lower() == manual.lower() for label in labels) else []
+    if whole:
+        warn("the whole zone of the issue is reserved for the person (%s): the autopilot does not take it until an "
+             "approver comments `%s` on it. If a person will do it, add the %s label."
+             % (reserved.describe(whole), reserved.GO_AHEAD, manual))
+    elif autopilot_takes:
         info("the autopilot will take this issue: it has criteria and nothing keeps it out.")
     if dry_run:
         info("dry run: nothing was created.")

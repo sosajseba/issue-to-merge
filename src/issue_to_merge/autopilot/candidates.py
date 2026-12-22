@@ -17,7 +17,8 @@ A candidate is an open, approved issue without the labels manual, on-hold,
 in-progress or needs-person and without a worktree of its own
 (repos/.wt/<repo>-<n>), that does not wait for its `## Depends on` and whose
 `## Zone` does not overlap with a running session, an issue in progress
-elsewhere or an earlier candidate.
+elsewhere or an earlier candidate. One whose whole zone is reserved for the
+person waits for the go-ahead of an approver (reserved.py).
 
 The owner of an in-progress label: when the autopilot launches a session it
 comments a marker with the id of its work folder (.itm/autopilot/folder-id)
@@ -33,6 +34,7 @@ import re
 
 from .. import github
 from ..base import ItmError
+from . import reserved
 from .settings import has_worktree
 
 EXCLUDING = ("manual", "on-hold", "in-progress", "needs-person")
@@ -48,6 +50,8 @@ _WILDCARD = re.compile(r"[*?\[{]")
 _EDIT_QUERY = ("query($owner: String!, $name: String!, $number: Int!) {"
                " repository(owner: $owner, name: $name) {"
                " issue(number: $number) { lastEditedAt editor { login } } } }")
+_COMMENT_EDITS = ("query($ids: [ID!]!) { nodes(ids: $ids) {"
+                  " ... on IssueComment { id lastEditedAt editor { login } } } }")
 
 
 def _says_nothing(text, settings):
@@ -72,8 +76,13 @@ class Candidate:
 
 
 class Waiting:
-    def __init__(self, number, title, reasons):
+    """reserved: [(path, reason)] when its whole zone is the person's and no
+    approver gave the go-ahead; noticed_by: the logins that already said so
+    in a comment."""
+
+    def __init__(self, number, title, reasons, reserved=(), noticed_by=()):
         self.number, self.title, self.reasons = number, title, reasons
+        self.reserved, self.noticed_by = list(reserved), set(noticed_by)
 
     def __repr__(self):
         return "Waiting(#%d: %s)" % (self.number, "; ".join(self.reasons))
@@ -309,6 +318,43 @@ def approval(gh, settings, issue):
         editor or "an unknown account")
 
 
+def comment_edits(gh, node_ids):
+    """{node id: editor login, or "" when unknown} of the comments that were
+    edited, from GraphQL. An answer it cannot read is an ItmError."""
+    edited = {}
+    for start in range(0, len(node_ids), 100):
+        ids = node_ids[start:start + 100]
+        answer = gh.request("POST", "graphql", body={"query": _COMMENT_EDITS, "variables": {"ids": ids}})[2]
+        good = isinstance(answer, dict) and not answer.get("errors")
+        nodes = (answer.get("data") or {}).get("nodes") if good else None
+        if not isinstance(nodes, list) or len(nodes) != len(ids):
+            raise ItmError("GraphQL did not answer who edited the comments: the task is not given without it.")
+        for node_id, node in zip(ids, nodes):
+            if not isinstance(node, dict) or node.get("id") != node_id or "lastEditedAt" not in node:
+                raise ItmError("GraphQL did not answer who edited a comment: the task is not given without it.")
+            if node.get("lastEditedAt"):
+                edited[node_id] = ((node.get("editor") or {}).get("login") or "").lower()
+    return edited
+
+
+def reserved_zone(gh, settings, number, paths, listed):
+    """(found, noticed_by) of an issue with the zone `paths`: found is
+    [(path, reason)] if the whole zone is reserved for the person and no
+    approver gave the go-ahead, or []; noticed_by, who already said it in a
+    comment. listed is the Reserved of the repo."""
+    found = listed.whole(paths)
+    if not found:
+        return [], set()
+    comments = list(gh.paginate("%s/issues/%d/comments" % (settings.base, number)))
+    given = [c for c in comments if settings.is_approver(_login(c.get("user"))) and reserved.is_go_ahead(c.get("body"))]
+    if any(not c.get("node_id") for c in given):
+        raise ItmError("a comment came without its node_id: who edited it cannot be checked")
+    edited = comment_edits(gh, [c["node_id"] for c in given]) if given else {}
+    if any(c["node_id"] not in edited or settings.is_approver(edited[c["node_id"]]) for c in given):
+        return [], set()
+    return found, {_login(c.get("user")) for c in comments if reserved.is_notice(c.get("body"))}
+
+
 def dependency_state(gh, settings, number):
     """None if #number is done (an issue closed as completed or a merged pull
     request); otherwise (open, why): open is True when it only has to be
@@ -385,6 +431,7 @@ def review(gh, root, settings, running=None):
     running = dict(running or {})
     result = Review()
     found, seen = [], {}
+    listed = reserved.Reserved(gh, root, settings.owner, settings.repo)
 
     for item in gh.paginate("%s/issues" % settings.base, {"state": "all", "labels": settings.label("revert")}):
         number, title = item["number"], item.get("title") or ""
@@ -431,8 +478,16 @@ def review(gh, root, settings, running=None):
             continue
         paths, zone_blocks = zone_of(issue.get("body"), settings)
         reasons = waits_for(gh, settings, issue, seen) + ["waits for " + block for block in zone_blocks]
+        mine, noticed_by = [], ()
+        if paths and not zone_blocks:
+            try:
+                mine, noticed_by = reserved_zone(gh, settings, number, paths, listed)
+            except ItmError as error:
+                reasons.append("its zone could not be compared with the reserved paths: %s" % error)
+        if mine:
+            reasons.append(reserved.waiting_reason(mine, settings.label("manual")))
         if reasons:
-            result.waiting.append(Waiting(number, title, reasons))
+            result.waiting.append(Waiting(number, title, reasons, mine, noticed_by))
             continue
         found.append(((1, number), Candidate("issue", number, title, paths)))
 

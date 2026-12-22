@@ -99,6 +99,18 @@ a session that reverts it; its pull request carries a `## Retro` section: why
 the reverted change got through and the control that would have stopped it,
 with its level (code, check, verification, prose or review).
 
+An issue whose whole `## Zone` is in paths a person merges (the ones
+`itm merge` refuses: `.github/`, infrastructure, permissions, secrets, the
+rows of `catalog/reserved.tsv` and of the repo's own
+`.itm/catalog/reserved.tsv`, except those marked `kind`) is not taken either:
+a session would only stop on arrival. The pass says why in one comment on the
+issue, once, and `itm autopilot status` lists it as waiting. An approver adds
+`manual`, or gives the go-ahead with a comment whose first line is
+`/itm go-ahead`: then a session goes up to the pull request, and a person
+merges it. With one path that is not reserved, the issue is taken as any
+other. `itm issue` warns when it creates one like that without `manual`. No
+session can write the go-ahead.
+
 `itm issue`, in a repo of the autopilot, refuses an issue it would take that
 has no `## Acceptance criteria` (or a heading of the row's `criteria=`) with
 at least one line (or it carries `manual`), and from an autopilot session an issue always carries `manual`:

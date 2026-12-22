@@ -47,7 +47,7 @@ as one issue and one pull request.
 | `src/issue_to_merge/finish.py` | How an autopilot session ends (`itm autopilot finish`) and the check of that end on GitHub |
 | `src/issue_to_merge/repocatalog.py` | The catalog rows a repo carries for itself (`.itm/catalog/` of the repo): reading them, and which work folder rows repeat them |
 | `src/issue_to_merge/catalog.py` | The catalog of repos of the work folder (`catalog/repos.tsv`) and the cache of the account's repos (`.itm/repos-cache.json`) |
-| `src/issue_to_merge/autopilot/` | The autopilot: its configuration (`catalog/autopilot.tsv`, `ITM_AUTOPILOT_*`), the approval and the candidates, and one module per subcommand of `itm autopilot` (registered in `SUBCOMMANDS` of `commands/autopilot.py`) |
+| `src/issue_to_merge/autopilot/` | The autopilot: its configuration (`catalog/autopilot.tsv`, `ITM_AUTOPILOT_*`), the approval and the candidates, the zones reserved for the person (`reserved.py`), and one module per subcommand of `itm autopilot` (registered in `SUBCOMMANDS` of `commands/autopilot.py`) |
 | `src/issue_to_merge/rules/` | The base rules that ship with the package (`AGENTS.md` and `flows/`): `itm init` copies them to `.itm/rules/` of the work folder |
 | `docs/` | Documentation of contracts a repo can meet (`instances.md`), the autopilot (`autopilot.md`: configuration, approval, modes, launchers, schedulers, the adapter interface) and the guide to try it on a Mac (`macos.md`), in English and Spanish |
 | `docs/demo/` | The demo of the README: `demo.py` runs the real circuit against a local remote and the fake GitHub of the tests and draws `circuit.svg`; `tests/test_demo.py` checks it is up to date |
