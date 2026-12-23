@@ -4,7 +4,8 @@ confirmation.
   itm autopilot setup <repo> [--yes]
 
 The labels are the ones of the repo's row in catalog/autopilot.tsv (by
-default manual, on-hold, in-progress, needs-person and revert).
+default manual, on-hold, in-progress, needs-person and revert), and the
+ones of its priority= option.
 It shows the missing ones and, in a terminal, asks before creating them;
 without a terminal it creates them only with --yes, which an agent passes
 after the person confirmed. Creating labels is a write on GitHub: it is
@@ -31,23 +32,22 @@ def execute(args, stdin=None, ask_input=input):
     repo = current.find(args.repo)
     gh = github.client(config.load(root))
 
-    roles = {repo.label(role): role for role in autopilot_settings.LABEL_ROLES}
+    wanted = {name: (description, color) for name, description, color in repo.wanted_labels()}
     missing = missing_labels(gh, repo)
     if not missing:
-        info("%s already has every label of the autopilot: %s." % (repo.full_name, ", ".join(roles)))
+        info("%s already has every label of the autopilot: %s." % (repo.full_name, ", ".join(wanted)))
         return 0
     info("%s is missing these labels:" % repo.full_name)
     for name in missing:
-        info("  %s  %s" % (name, autopilot_settings.LABEL_DESCRIPTIONS[roles[name]]))
+        info("  %s  %s" % (name, wanted[name][0]))
     if not args.yes:
         if not is_terminal(stdin if stdin is not None else sys.stdin):
             raise ItmError("Nothing was created. Confirm the list with the person and run again with --yes.")
         if ask_input("Create them? [y/N]: ").strip().lower() not in ("y", "yes"):
             raise ItmError("Cancelled; nothing was created.")
     for name in missing:
-        role = roles[name]
-        gh.post(repo.base + "/labels", {"name": name, "color": autopilot_settings.LABEL_COLORS[role],
-                                        "description": autopilot_settings.LABEL_DESCRIPTIONS[role]})
+        description, color = wanted[name]
+        gh.post(repo.base + "/labels", {"name": name, "color": color, "description": description})
         info("created: %s" % name)
     still = missing_labels(gh, repo)
     if still:
