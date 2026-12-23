@@ -22,6 +22,13 @@ The names are the defaults; a repo can rename them in `catalog/autopilot.tsv`.
 | `needs-person` | the script | The session stopped; the reason is in a comment. A person removes it once solved |
 | `revert` | an approver, on a merged pull request | The autopilot opens the revert (below). No tool adds it |
 
+A repo can also declare its priority labels, from the most to the least
+urgent, with `priority=<label>|<label>...` in its row. They only order the
+approved issues (after the reverts, and by number within the same label): the
+more urgent one gets a zone that two of them share, and keeps its place while
+it waits for one. They approve nothing and skip no other check. Without the
+option, the issues go by number.
+
 ## What changes for a session nobody answers
 
 - **The approval comes from the issue, not from a question.** An issue that an

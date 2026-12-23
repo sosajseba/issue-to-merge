@@ -29,6 +29,11 @@ was written by this folder's own account and the label was not removed after
 it. Every other zone in progress, whoever runs it, counts as taken.
 A merged pull request with the revert label is a candidate too, only if an
 approver added the label. Reverts go first, then the issues by number.
+
+With priority= in the row, the issues go by the position of their most urgent
+priority label (one with none, last) and then by number, and an issue that
+waits only for a zone keeps its place: a less urgent one whose zone crosses
+its own waits too. The label only orders what passed every other check.
 """
 import re
 
@@ -68,8 +73,11 @@ def _nothing_list(settings):
 
 
 class Candidate:
-    def __init__(self, kind, number, title, zone):
+    """priority: its most urgent label of the row's priority=, or None."""
+
+    def __init__(self, kind, number, title, zone, priority=None):
         self.kind, self.number, self.title, self.zone = kind, number, title, zone
+        self.priority = priority
 
     def __repr__(self):
         return "Candidate(%s #%d)" % (self.kind, self.number)
@@ -78,10 +86,13 @@ class Candidate:
 class Waiting:
     """reserved: [(path, reason)] when its whole zone is the person's and no
     approver gave the go-ahead; noticed_by: the logins that already said so
-    in a comment."""
+    in a comment. priority: as in Candidate. position: its place in the
+    list before the number, 0 for all without priority=."""
 
-    def __init__(self, number, title, reasons, reserved=(), noticed_by=()):
+    def __init__(self, number, title, reasons, reserved=(), noticed_by=(), priority=None,
+                 position=0):
         self.number, self.title, self.reasons = number, title, reasons
+        self.priority, self.position = priority, position
         self.reserved, self.noticed_by = list(reserved), set(noticed_by)
 
     def __repr__(self):
@@ -450,9 +461,9 @@ def review(gh, root, settings, running=None):
         if not reason and has_worktree(root, settings, number):
             reason = worktree_reason(settings, number)
         if reason:
-            result.waiting.append(Waiting(number, title, [reason]))
+            result.waiting.append(Waiting(number, title, [reason], position=-1 if settings.priority else 0))
             continue
-        found.append(((0, number), Candidate("revert", number, title, [])))
+        found.append(((0, 0, number), Candidate("revert", number, title, [])))
 
     for issue in gh.paginate("%s/issues" % settings.base, {"state": "open"}):
         if issue.get("pull_request"):
@@ -469,15 +480,18 @@ def review(gh, root, settings, running=None):
         if held:
             result.held.append((number, title, held))
             continue
+        position, priority = settings.priority_of(labels_of(issue))
         state, detail = approval(gh, settings, issue)
         if state == "no":
             result.unapproved.append(number)
             continue
         if state == "dropped":
-            result.waiting.append(Waiting(number, title, ["approval dropped: " + detail]))
+            result.waiting.append(Waiting(number, title, ["approval dropped: " + detail], priority=priority,
+                                          position=position))
             continue
         if has_worktree(root, settings, number):
-            result.waiting.append(Waiting(number, title, [worktree_reason(settings, number)]))
+            result.waiting.append(Waiting(number, title, [worktree_reason(settings, number)], priority=priority,
+                                          position=position))
             continue
         written = {}
         paths, zone_blocks = zone_of(issue.get("body"), settings, written)
@@ -491,21 +505,34 @@ def review(gh, root, settings, running=None):
         if mine:
             reasons.append(reserved.waiting_reason(mine, settings.label("manual")))
         if reasons:
-            result.waiting.append(Waiting(number, title, reasons, mine, noticed_by))
+            result.waiting.append(Waiting(number, title, reasons, mine, noticed_by, priority, position))
             continue
-        found.append(((1, number), Candidate("issue", number, title, paths)))
+        found.append(((1, position, number), Candidate("issue", number, title, paths, priority)))
 
     taken = {number: paths for number, paths in running.items() if paths}
     taken.update((number, paths) for number, _, paths in result.in_progress if paths)
-    for _, candidate in sorted(found, key=lambda pair: pair[0]):
-        crossings = [(other, overlap(candidate.zone, paths)) for other, paths in sorted(taken.items())]
-        crossings = [(other, paths) for other, paths in crossings if paths]
-        if crossings:
-            result.waiting.append(Waiting(candidate.number, candidate.title, [
-                "waits for #%d, which touches %s" % (other, ", ".join(paths)) for other, paths in crossings]))
+    # The issues that wait only for a zone, with their order: they keep their
+    # place before a less urgent one, never before one of the same priority.
+    ahead = []
+    for order, candidate in sorted(found, key=lambda pair: pair[0]):
+        reasons = []
+        for other, paths in sorted(taken.items()):
+            crossing = overlap(candidate.zone, paths)
+            if crossing:
+                reasons.append("waits for #%d, which touches %s" % (other, ", ".join(crossing)))
+        for other_order, other in ahead:
+            crossing = overlap(candidate.zone, other.zone) if other_order[:2] < order[:2] else []
+            if crossing:
+                reasons.append("waits for #%d, more urgent (%s) and waiting for its zone, which touches %s"
+                               % (other.number, other.priority, ", ".join(crossing)))
+        if reasons:
+            result.waiting.append(Waiting(candidate.number, candidate.title, reasons, priority=candidate.priority,
+                                          position=order[1]))
+            ahead.append((order, candidate))
             continue
         if candidate.zone:
             taken[candidate.number] = candidate.zone
         result.candidates.append(candidate)
-    result.waiting.sort(key=lambda item: item.number)
+    # Reverts first and by priority with priority=; by number without it.
+    result.waiting.sort(key=lambda item: (item.position, item.number))
     return result

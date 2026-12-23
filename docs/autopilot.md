@@ -37,6 +37,7 @@ a repo you did not put in `catalog/autopilot.tsv`.
    | `depends-on=<heading>\|...`, `zone=<heading>\|...`, `criteria=<heading>\|...` | Other headings read as `## Depends on`, `## Zone` and `## Acceptance criteria` (for issues written in another language) |
    | `nothing=<word>\|...` | Other words read as `Nothing` (or `None`) in `## Depends on` and `## Zone`: the word for "no dependencies" or "no zone" in the language of the issues, such as `nothing=Nada\|Ninguno`. The word counts whole: `Nada` and `Nada.` are nothing, `Nadador` is not |
    | `label-<role>=<name>` | The name of a label of the repo. The roles are `manual`, `on-hold`, `in-progress`, `needs-person` and `revert` |
+   | `priority=<label>\|...` | The priority labels of the repo, from the most to the least urgent, such as `priority=blocker\|priority: high\|priority: low`: the order its issues are taken in ([order](#the-order-of-the-issues)). Without it, by number |
 
    Lines that start with `#` are comments. A malformed row stops the
    autopilot: nothing is taken from a catalog that cannot be read whole.
@@ -117,6 +118,28 @@ session that follows its rules, not a barrier for one that removes the mark.
 has no `## Acceptance criteria` (or a heading of the row's `criteria=`) with
 at least one line (or it carries `manual`), and from an autopilot session an issue always carries `manual`:
 the autopilot does not feed itself.
+
+### The order of the issues
+
+Reverts go first, then the issues by number. With `priority=` in the row of
+the repo, the issues go by the position of their label in that list, and by
+number within the same label:
+
+- An issue with several of the labels counts as the most urgent one; an issue
+  with none goes after all the listed ones.
+- When the zones of two issues cross, the more urgent one is taken and the
+  other waits for it, whatever their numbers.
+- An urgent issue that waits only for a zone keeps its place: a less urgent
+  one whose zone crosses its own waits too, with the reason, and one that does
+  not cross it can start. An issue held for anything else (a dependency, a
+  reserved zone, no approval) blocks nobody.
+
+The label only orders the issues that passed every other check: it approves
+nothing, skips nothing, and never stops a running session.
+`itm autopilot status` shows it next to the title. A label of the list that
+the repo does not have counts as any other missing one: nothing is launched
+there until `itm autopilot setup <repo>` creates it. An empty or repeated
+label, or one that is already the label of a role, is a malformed row.
 
 ### Several work folders on one repo
 

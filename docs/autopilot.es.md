@@ -37,6 +37,7 @@ repo que no pusiste en `catalog/autopilot.tsv`.
    | `depends-on=<título>\|...`, `zone=<título>\|...`, `criteria=<título>\|...` | Otros títulos que se leen como `## Depends on`, `## Zone` y `## Acceptance criteria` (para issues escritos en otro idioma) |
    | `nothing=<palabra>\|...` | Otras palabras que se leen como `Nothing` (o `None`) en `## Depends on` y `## Zone`: la palabra para "sin dependencias" o "sin zona" en el idioma de los issues, como `nothing=Nada\|Ninguno`. La palabra cuenta entera: `Nada` y `Nada.` son nada, `Nadador` no |
    | `label-<rol>=<nombre>` | El nombre de una etiqueta del repo. Los roles son `manual`, `on-hold`, `in-progress`, `needs-person` y `revert` |
+   | `priority=<etiqueta>\|...` | Las etiquetas de prioridad del repo, de la más a la menos urgente, como `priority=blocker\|priority: high\|priority: low`: el orden en que se toman sus issues ([orden](#el-orden-de-los-issues)). Sin ella, por número |
 
    Las líneas que empiezan con `#` son comentarios. Una fila mal formada frena
    el autopiloto: no se toma nada de un catálogo que no se puede leer entero.
@@ -119,6 +120,28 @@ para una sesión que sigue sus reglas, no una barrera para una que se la saca.
 un renglón (o lleva `manual`), y desde
 una sesión del autopiloto un issue siempre lleva `manual`: el autopiloto no se
 alimenta solo.
+
+### El orden de los issues
+
+Primero van los reverts y después los issues por número. Con `priority=` en la
+fila del repo, los issues van por la posición de su etiqueta en esa lista, y
+por número dentro de la misma etiqueta:
+
+- Un issue con varias de las etiquetas cuenta como la más urgente; uno sin
+  ninguna va después de todas las de la lista.
+- Cuando las zonas de dos issues se cruzan, se toma el más urgente y el otro
+  lo espera, sean cuales sean sus números.
+- Un issue urgente que espera solo por una zona conserva su lugar: uno menos
+  urgente cuya zona se cruza con la suya también espera, con el motivo, y uno
+  que no se cruza puede arrancar. Un issue frenado por otra cosa (una
+  dependencia, una zona reservada, sin aprobación) no frena a nadie.
+
+La etiqueta solo ordena los issues que pasaron todos los demás controles: no
+aprueba nada, no saltea nada y nunca frena una sesión que corre.
+`itm autopilot status` la muestra al lado del título. Una etiqueta de la lista
+que el repo no tiene cuenta como cualquier otra que falta: no se lanza nada
+ahí hasta que `itm autopilot setup <repo>` la crea. Una etiqueta vacía o
+repetida, o que ya es la de un rol, es una fila mal formada.
 
 ### Varias carpetas de trabajo sobre un repo
 
