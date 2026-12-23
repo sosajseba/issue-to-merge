@@ -21,7 +21,8 @@ as one issue and one pull request.
 | `src/issue_to_merge/mask.py` | The allow-list mask of configuration files, Terraform state and outputs |
 | `src/issue_to_merge/credstore.py` | The credential store: Windows Credential Manager, the macOS Keychain (`security`), `systemd-creds --user` on Linux |
 | `src/issue_to_merge/gitutil.py` | Running git, always with its arguments as a list |
-| `src/issue_to_merge/github.py` | The GitHub API client: token from the store, never sent to another origin; answers that are not JSON are not shown |
+| `src/issue_to_merge/github.py` | The GitHub API client: token from the store, never sent to another origin; answers that are not JSON are not shown; and the download of a file, without a token or redirects |
+| `src/issue_to_merge/images.py` | The images of an issue as local files (`itm autopilot task`, `itm read --issue`): which addresses are downloaded, the limits and the folder `.itm/images/` |
 | `src/issue_to_merge/published.py` | What the GitHub commands share: repo names and the policy applied to a text before it is published |
 | `src/issue_to_merge/repos.py` | The repos of the work folder (`repos/`, worktrees in `repos/.wt/`), identity, hooks path, SSH and branch policy |
 | `src/issue_to_merge/hooks.py` | The git hooks: the controls, the profile by real location, and the scripts `itm hooks` writes in `.itm/hooks/` |

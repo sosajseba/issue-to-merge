@@ -92,6 +92,15 @@ Una sesión no ve lo que escribe cualquiera: `itm autopilot task <n>` le da el
 cuerpo y solo los comentarios de los aprobadores (y no los que un ajeno editó
 después). Lo que lee es la tarea, nunca un permiso.
 
+Las imágenes también cuentan: pegá una captura, mejor con marcas, en el cuerpo
+o en un comentario de un aprobador, y la sesión la recibe como un archivo local
+para abrir. Decí cómo leerla («lo que no está marcado queda como está»). Solo
+se bajan adjuntos alojados en GitHub, en PNG, JPEG, GIF o WebP, de hasta 10 MB
+cada uno y 20 imágenes o 50 MB por issue; el texto dice cuál quedó afuera y por
+qué. Quedan en `.itm/images/`, que git ignora, hasta que la sesión se mergea,
+se limpia su worktree o, pasados 30 días, se baja otra imagen. En una sesión manual, `itm read <repo> --issue <n>` da
+lo mismo.
+
 Un issue espera a los que nombra bajo `## Depends on` (números como `#12, #13`)
 hasta que estén hechos, y a un issue que ya está en curso sobre la misma
 `## Zone` (rutas entre comillas invertidas), lo corra quien lo corra. Las dos fallan cerradas: un número que no

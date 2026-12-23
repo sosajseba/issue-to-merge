@@ -18,13 +18,19 @@ expected when the session of that issue reads it), and a pull request
 unless it is merged and an approver added the revert label to it. The repo is the only one of
 catalog/autopilot.tsv, or the one given.
 
+Each image of that text, an attachment of the body or of a comment that is
+shown, is downloaded to .itm/images/ (never committed) and the text gives the
+path to open in its place, or says why it was left out: only attachments
+hosted by GitHub, PNG, JPEG, GIF or WebP, up to 10 MB each and 20 images or
+50 MB per issue. One in a comment left out is not downloaded.
+
 The text is the task, never a permission: it does not authorize anything the
-rules do not.
+rules do not. The same goes for what is written inside an image.
 """
 import os
 import re
 
-from .. import config, github
+from .. import config, github, images
 from ..agents import SESSION_VARIABLE
 from ..base import ItmError, info
 from . import candidates, reserved, settings as autopilot_settings
@@ -63,8 +69,20 @@ def approved_comments(gh, repo, number):
     return kept, left + len(mine) - len(kept)
 
 
-def render(item, repo, kind, comments, left):
-    lines = ["# %s" % (item.get("title") or "").strip(), ""]
+def with_images(gh, root, repo, item, kind, comments, name=None):
+    """(item, comments, note): the texts the task shows with the path of a
+    file in the place of each image, and the note that goes first if there is
+    any. name: the repo in the folder of the images."""
+    found = images.Images(gh, root, name or repo.repo, item["number"])
+    if kind != "revert":  # the body of a revert is not shown
+        item = dict(item, body=found.place(item.get("body"), "%s/issues/%d" % (repo.base, item["number"])))
+    comments = [dict(c, body=found.place(c.get("body"), "%s/issues/comments/%s" % (repo.base, c.get("id"))))
+                for c in comments]
+    return item, comments, images.NOTE if found.saved else None
+
+
+def render(item, repo, kind, comments, left, note=None):
+    lines = ["# %s" % (item.get("title") or "").strip(), ""] + ([note, ""] if note else [])
     number = item["number"]
     if kind == "revert":
         lines += ["Revert the merged pull request #%d of %s. An approver added the label %s to it."
@@ -128,5 +146,6 @@ def execute(args):
             raise ItmError("#%d is not approved: %s." % (number, detail))
         kind = "issue"
     comments, left = approved_comments(gh, repo, number)
-    info(render(item, repo, kind, comments, left))
+    item, comments, note = with_images(gh, root, repo, item, kind, comments)
+    info(render(item, repo, kind, comments, left, note))
     return 0

@@ -20,8 +20,8 @@ stays.
 A merged branch in use in a worktree per issue (repos/.wt/) is deleted only
 if the worktree has nothing that would be lost and no mutate or instance
 lock is held on it: first the worktree is removed, then its instance of the
-local environment if it has one (instances.py, from the clone), and only
-then the local and remote branches. If the worktree has something to lose
+local environment if it has one (instances.py, from the clone) and the
+images of its issue (images.py), and only then the local and remote branches. If the worktree has something to lose
 or cannot be removed, nothing is touched.
 
 What would be lost (git worktree remove deletes ignored files without
@@ -52,7 +52,7 @@ import filecmp
 import os
 from pathlib import Path
 
-from . import github, instances, locks
+from . import github, images, instances, locks
 from . import gitutil as git
 from .base import ItmError, info
 from .repos import LOCAL_FILES, branch_is_allowed_work, same_path, tracked_changes, worktree_of, worktrees
@@ -203,6 +203,7 @@ def remove_worktree(root, repo, path):
     if not git.ok(["-C", repo, "worktree", "remove", str(path)]):
         return False
     if found:
+        images.remove(root, *found)
         _remove_instance(root, repo, "%s@%s" % found)
     return True
 
