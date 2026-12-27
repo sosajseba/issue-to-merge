@@ -73,6 +73,8 @@ from .base import ItmError
 
 HOME = agents.STATE_DIR / "grok-home"
 HOOK_TIMEOUT = 60  # seconds
+# The hooks of a manual session in .claude/settings.json, as grok inspect names them.
+MANUAL_HOOK_COMMANDS = tuple(handler["command"] for _, _, handler in agents.MANUAL_HOOKS)
 # The plugins itm turned off in the session's home, kept between launches.
 DISABLED = "disabled-plugins.json"
 
@@ -629,6 +631,10 @@ class Grok(agents.Adapter):
                     return ("Grok would run a hook in the session's home that itm did not write (%s): delete %s"
                             % (hook.get("target"), home))
                 ours += 1
+            elif hook.get("target") in MANUAL_HOOK_COMMANDS and where == _real(str(Path(root) / ".claude")):
+                # The hooks itm init writes for a manual session: in one of
+                # the autopilot they do nothing (commands/agent_hook.py).
+                continue
             elif kind == "project" or (isinstance(where, str) and agents._inside(where, root)):
                 return ("Grok would run a hook of the project (%s): take it out of the work folder"
                         % (where or hook.get("target")))
@@ -923,11 +929,13 @@ class Grok(agents.Adapter):
         return agents.ClaudeCode().manual_settings_problems(root)
 
     def manual_notes(self):
-        return [
+        return agents.hook_notes() + [
             "a manual Grok Build session reads .claude/settings.json (its deny, ask and allow rules), AGENTS.md, "
             "CLAUDE.md and the helper agents and skills of .claude/; a helper agent names a Claude Code model "
             "(haiku, sonnet), and with a plan that does not include it the session has to spawn it with a Grok "
             "model",
+            "its hooks run too (itm update when it opens, no branch created with git by hand), but the key rules do "
+            "not reach the model: it reads .itm/rules/AGENTS.md when it opens and after a compaction",
             "it does not get Claude Code's auto mode: what no rule decides goes to Grok's own mode (auto-review by "
             "default), and in always-approve an ask rule asks only for a shell command",
         ]

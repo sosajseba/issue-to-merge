@@ -28,6 +28,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -765,6 +766,18 @@ MANUAL_ALLOW_COMMANDS = (
 )
 MANUAL_ALLOW = tuple(rule for prefix in ("itm", "issue-to-merge") for command in MANUAL_ALLOW_COMMANDS
                      for rule in _program(prefix, command))
+# The hooks of a manual session, in the same file: (event, matcher or None for
+# every case, handler). The file is versioned with the work folder, so the
+# command names itm by its name, never by a path of one machine, in a form
+# that sh, Git Bash and PowerShell read alike. Without `if`: Grok Build skips
+# a hook that has one. onFailure "continue": where itm is not on the PATH the
+# session still works (Claude Code on Windows without Git Bash would block
+# every command), and Claude Code shows that the hook failed.
+MANUAL_HOOKS = (
+    ("SessionStart", None, {"type": "command", "command": "itm agent-hook session-start", "timeout": 60}),
+    ("PreToolUse", "Bash|PowerShell", {"type": "command", "command": "itm agent-hook git-branch", "timeout": 30,
+                                       "onFailure": "continue"}),
+)
 MANUAL_PERMISSIONS = (("deny", MANUAL_DENY), ("ask", MANUAL_ASK), ("allow", MANUAL_ALLOW))
 
 
@@ -795,7 +808,33 @@ def _read_settings(path):
     if not isinstance(permissions, dict) or not all(
             isinstance(permissions.get(kind, []), list) for kind, _ in MANUAL_PERMISSIONS):
         raise ItmError("%s is not settings with lists of permissions: fix it by hand." % path)
+    hooks = settings.get("hooks", {})
+    if not isinstance(hooks, dict) or not all(isinstance(hooks.get(event, []), list) for event, _, _ in MANUAL_HOOKS):
+        raise ItmError("%s is not settings with lists of hooks: fix it by hand." % path)
     return settings
+
+
+def missing_hooks(settings):
+    """The entries of MANUAL_HOOKS that the settings do not have: a hook with
+    the same command, under a matcher that covers the same tools."""
+    missing = []
+    for event, matcher, handler in MANUAL_HOOKS:
+        wanted = set(matcher.split("|")) if matcher else set()
+        covered = set()
+        found = False
+        for group in settings.get("hooks", {}).get(event, []):
+            handlers = group.get("hooks") if isinstance(group, dict) else None
+            if not isinstance(handlers, list) or not any(
+                    isinstance(each, dict) and each.get("command") == handler["command"] for each in handlers):
+                continue
+            own = group.get("matcher")
+            if own in (None, "", "*"):
+                found = True
+            elif isinstance(own, str):
+                covered.update(part.strip() for part in re.split(r"[|,]", own))
+        if not found and not (wanted and wanted <= covered):
+            missing.append((event, matcher, handler))
+    return missing
 
 
 # What a screen can say (Adapter.screen).
@@ -863,6 +902,14 @@ def _claude_waits_for_person(text, marks):
     return end < 0 or not CLAUDE_ANSWERED.search(text, end + 1)
 
 
+def hook_notes():
+    """The note of `itm init` and `itm doctor` when the hooks cannot run."""
+    if shutil.which("itm"):
+        return []
+    return ["itm is not on the PATH: the hooks of the session (the key rules, itm update when it opens, the branches "
+            "made by hand) do not run; put it on the PATH of the agent"]
+
+
 class ClaudeCode(Adapter):
     name = "claude"
     helpers = (("claude", ".claude"),)
@@ -918,9 +965,9 @@ class ClaudeCode(Adapter):
         return Path(root) / ".claude" / "settings.json"
 
     def write_manual_settings(self, root):
-        """The lists of MANUAL_PERMISSIONS, added to what the file already
-        has: an entry of the person is never removed or moved, and the rest
-        of the file is kept as it is."""
+        """The lists of MANUAL_PERMISSIONS and the hooks of MANUAL_HOOKS,
+        added to what the file already has: an entry of the person is never
+        removed or moved, and the rest of the file is kept as it is."""
         path = self.manual_settings_path(root)
         folder = path.parent
         settings = check_settings_file(path)
@@ -933,6 +980,10 @@ class ClaudeCode(Adapter):
                 if rule not in current:
                     current.append(rule)
                     added.append("%s %s" % (kind, rule))
+        for event, matcher, handler in missing_hooks(settings):
+            group = dict({"matcher": matcher} if matcher else {}, hooks=[dict(handler)])
+            settings.setdefault("hooks", {}).setdefault(event, []).append(group)
+            added.append("hook %s" % event)
         if existed and not added:
             return path, "kept", added
         folder.mkdir(parents=True, exist_ok=True)
@@ -945,8 +996,8 @@ class ClaudeCode(Adapter):
         return path, "updated" if existed else "created", added
 
     def manual_settings_problems(self, root):
-        """Missing settings, an entry of deny or ask that is not there, or a
-        deny entry the person also allowed."""
+        """Missing settings, an entry of deny or ask or a hook that is not
+        there, hooks turned off, or a deny entry the person also allowed."""
         path = self.manual_settings_path(root)
         if not os.path.lexists(str(path)):
             return ["%s is missing: a manual session asks for everything and denies nothing" % path.name]
@@ -965,7 +1016,16 @@ class ClaudeCode(Adapter):
         allowed = [rule for rule in MANUAL_DENY if rule in permissions.get("allow", [])]
         if allowed:
             problems.append("allowed and denied at once: %s" % ", ".join(allowed))
+        absent = [handler["command"] for _, _, handler in missing_hooks(settings)]
+        if absent:
+            problems.append("the hook%s of the session missing (%s)" % (
+                " is" if len(absent) == 1 else "s are", ", ".join(absent)))
+        if settings.get("disableAllHooks") is True:
+            problems.append("disableAllHooks turns off the hooks: a session opens without the key rules")
         return problems
+
+    def manual_notes(self):
+        return hook_notes()
 
     def classify_command(self, model, system, schema):
         # --safe-mode: no CLAUDE.md, skills, plugins, hooks or MCP servers;

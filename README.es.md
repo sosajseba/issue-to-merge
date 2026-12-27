@@ -160,6 +160,18 @@ guardan las credenciales y cómo la carpeta de trabajo aprende de sus errores.
 `itm init` las copia a `.itm/rules/` y tu `AGENTS.md` apunta ahí; volvé a
 correrlo después de actualizar. Tus reglas propias van en `AGENTS.md`.
 
+Una sesión larga compacta la conversación, y con ella las reglas que tu
+agente había leído. Por eso en Claude Code las **reglas clave se cargan
+solas**: `itm init` agrega dos hooks a `.claude/settings.json`. Cuando una
+sesión se abre, se reanuda o se compacta, la versión corta de las reglas base
+entra en su contexto; cuando se abre corre además `itm update`, y sin red la
+sesión se abre igual y lo avisa. Y una rama creada con git a mano en uno de
+tus repos (`git switch -c`, `git checkout -b`, `git branch <nueva>`), en Bash
+o en PowerShell, se frena con el comando `itm branch` que corresponde. Una
+carpeta de trabajo que ya tenés los recibe con `itm init`; `itm` tiene que
+estar en el `PATH` de tu agente. Codex (`itm codex`) recibe solo el freno de
+la rama; Grok Build, eso y la actualización, no las reglas clave ([detalle](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.es.md#grok-build)).
+
 `itm init` también escribe `knowledge/issue-template.md`, la plantilla de un
 issue que el piloto automático puede tomar (qué pasa hoy, qué tiene que pasar,
 criterios de aceptación para recorrer, fuera de alcance, depende de, zona). Es
@@ -180,7 +192,7 @@ un plan ya cubre (`branch`, `commit`, `push`, `ci`, `merge`...) y los que solo
 leen. Son una baranda, no un encierro: las reglas de archivos cubren las
 herramientas de archivos del agente, no un `cat` por la terminal, y las reglas
 base prohíben las dos cosas. Si lo volvés a correr sobre una carpeta que ya los tiene, conserva tus
-entradas y solo agrega lo que falta; `itm doctor` avisa cuando falta una de sus
+entradas y tus hooks y solo agrega lo que falta; `itm doctor` avisa cuando falta una de sus
 entradas. Un agente sin esos permisos (o `ITM_AGENT=none`) se informa como
 desprotegido: sus sesiones manuales dependen solo de los hooks y de vos.
 

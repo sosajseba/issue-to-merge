@@ -412,6 +412,18 @@ def branch_is_allowed_work(branch):
     return bool(WORK_BRANCH_RE.match(branch or ""))
 
 
+def branch_example(repo, branch=None, task=None, worktree=False):
+    """A complete itm branch for `repo`, with what is already known."""
+    if not branch_is_allowed_work(branch):
+        # A name with a variable or a substitution says nothing here.
+        known = branch if branch and not re.search(r"[$`]", branch) else ""
+        slug = re.sub(r"[^A-Za-z0-9._-]+", "-", known).strip("-.")
+        branch = "feature/" + (slug or "<slug>")
+    if not task or re.search(r"[\"$`\\\n]", task):
+        task = "<what is done>"
+    return 'itm branch %s --branch %s --task "%s"%s' % (repo, branch, task, " --worktree" if worktree else "")
+
+
 def tracked_changes(repo_dir):
     """What is modified or staged, without untracked files: a fast-forward or
     a branch switch does not overwrite those (git refuses if one collides), so

@@ -205,6 +205,14 @@ class BranchTest(CircuitCase):
                            ("feature/a..b", "not a valid branch name")):
             self.assertFails(self.itm("branch", "demo", "--branch", name, "--task", "t", "--offline"), said)
         self.assertFails(self.itm("branch", "demo", "--branch", "feature/x", "--task", " ", "--offline"), "--task")
+        # A missing argument answers with a complete command, with what was given.
+        self.assertFails(self.itm("branch", "demo"), 'itm branch demo --branch feature/<slug> --task "<what is done>"\n',
+                         'itm branch demo --branch feature/<n>-<slug> --task "<what is done>" --worktree')
+        self.assertFails(self.itm("branch", "demo", "--branch", "fix/7-x"), "needs --task",
+                         'itm branch demo --branch fix/7-x --task "<what is done>"')
+        self.assertFails(self.itm("branch", "demo", "--task", "do it", "--worktree"), "needs --branch",
+                         'itm branch demo --branch feature/<slug> --task "do it" --worktree')
+        self.assertFails(self.itm("branch"), "itm branch <repo> --branch")
         self.assertFails(self.itm("branch", "demo", "--branch", "feature/x", "--task", "t", "--ref", "nope.md"),
                          "does not exist")
         self.assertEqual(self.branch(self.repo), "main")

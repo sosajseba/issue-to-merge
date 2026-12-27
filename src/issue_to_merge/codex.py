@@ -378,7 +378,10 @@ def requests_of(request):
             command = next((_text(data[key]) for key in COMMAND_KEYS if key in data), None)
         elif data is not None:
             command = _text(data)
-        return [dict(base, tool_name="Bash", tool_input={"command": command})]
+        found = {"command": command}
+        if isinstance(data, dict) and isinstance(data.get("workdir"), str):
+            found["workdir"] = data["workdir"]
+        return [dict(base, tool_name="Bash", tool_input=found)]
     if not isinstance(data, dict):
         data = {}
     for key in COMMAND_KEYS:
@@ -695,6 +698,18 @@ def _manual_deny_list(tool, data, request, root):
 _NEEDS_PERSON = re.compile(r"[;:] if the (?:issue|fix) needs (?:it|one|more), finish with --needs-person\.")
 
 
+def _manual_git_branch(tool, data, request, root):
+    """A branch created with git by hand, as in a manual Claude Code session."""
+    command = agents._command(tool, data)
+    if not command:
+        return None
+    from . import branchguard
+    cwd = request.get("cwd") if isinstance(request.get("cwd"), str) else os.getcwd()
+    cwd = os.path.join(cwd, data.get("workdir") or "")
+    # Codex runs its commands in PowerShell on Windows.
+    return branchguard.refusal(command, root, cwd, powershell=sys.platform.startswith("win"))
+
+
 def manual_reason(request, root):
     """Why a manual session may not do a request (one of requests_of), or
     None. The rules of the autopilot (agents.PERMISSION_RULES), with the rule
@@ -703,7 +718,8 @@ def manual_reason(request, root):
     tool = request.get("tool_name") if isinstance(request.get("tool_name"), str) else ""
     data = request.get("tool_input") if isinstance(request.get("tool_input"), dict) else {}
     rules = [(name, _manual_work_folder if name == "work-folder" else check)
-             for name, check in agents.PERMISSION_RULES] + [("manual-deny", _manual_deny_list)]
+             for name, check in agents.PERMISSION_RULES] + [("manual-deny", _manual_deny_list),
+                                                           ("git-branch", _manual_git_branch)]
     for _, check in rules:
         try:
             reason = check(tool, data, request, root)

@@ -20,7 +20,7 @@ and it stops to ask about anything outside that.
 | `AGENTS.md` | The local rules: they add to these |
 | `itm.env` | Shared defaults; it marks the folder as a work folder |
 | `.itm/config.env` | The person's identity and GitHub account. Never versioned |
-| `.itm/rules/` | This copy of the base rules and their [flows](flows/request.md) |
+| `.itm/rules/` | This copy of the base rules and their [flows](flows/request.md), and [the key rules](key-rules.md), the short version a Claude Code session has in context by itself ("What loads by itself") |
 | `.claude/agents/`, `.claude/skills/` | For Claude Code and Grok Build (`ITM_AGENT`), written by `itm init`: the helper agents `explorer`, `output-reader` and `reviewer` and the skills `request` and `development` ([models](flows/models.md), "Readers"). Edits are kept |
 | `.agents/skills/` | For Codex: the same two skills, written by `itm init` (`ITM_AGENT=codex`) and before a session opens with `itm codex` or the autopilot; its helper agents go on the session's command line. Edits are kept |
 | `catalog/repos.tsv` | The repos of the work folder: name, group, description |
@@ -92,6 +92,7 @@ asks, with plain git and the same confirmations.
 | `itm report` | What was not right but did not stop the work (a missing file, a credential that answered strangely, a tool that failed without an error, a test run twice), in one line: recorded locally after the content policy, and the work goes on; `itm autopilot summary` lists them | available |
 | `itm codex` | Open a manual Codex session in the work folder (or any folder inside it) with the itm permission hook on every tool call, no approvals or connectors, and the work folder's `AGENTS.md`; a bare `codex` gets none of that | available |
 | `itm sessions` | `watch <title>=<handle> ...`: follow the agent sessions opened by hand with the launcher (its `READ` and `ALIVE` templates), one line `HH:MM:SS <title>: <state>` per change of state, never what the screen says; left running in the background while they work. `finish <title> --pull-request <repo>#<n> --journal <path>` is the last step of such a session: the watch then reports it `finished`, closes its tab (the `CLOSE` template), says what is left and ends with the last one | available |
+| `itm agent-hook` | What the agent runs by itself in a manual session, never by hand: the key rules and `itm update` when it opens, and the refusal of a branch created with git ("What loads by itself") | available |
 | `itm autopilot` | The autopilot of approved issues: `status` (what it would take and why the rest waits, read-only), `task <n>` (the issue with only the approvers' comments, and its images as local files), `setup <repo>` (its labels, with confirmation), `pass` (one round: watch, close, resume once, launch; `--dry-run` changes nothing), `pause`, `resume`, `stop` (pause and cut the sessions), `summary` (what it did, what stopped it by cause and how much of that the issue could have avoided, what it cost, whether the merges got it right, next to the person's, the targets of speed against quality with their two by two and the classifier in shadow ([improvements](flows/improvements.md)), and what the sessions reported without stopping; `--quality` reads GitHub and catches up the person's merges in the log), `loop` (a pass every few minutes, in the foreground), `install` (the system's scheduler runs the passes; `--enable` turns it on, the person's call), `logs` (the output of a session without a screen); in one of its sessions, `itm autopilot plan <n>` publishes its plan and `itm autopilot finish` is how it ends and `itm autopilot report <n>` records what was not right without stopping ([autopilot flow](flows/autopilot.md)) | available |
 
 `git` directly also works (`git -C repos/<repo> ...`): the hooks apply the
@@ -103,6 +104,9 @@ hooks that another tool may have overwritten.
 1. **Bring it up to date, before anything else:** `itm update`. It brings the
    latest of the work folder (its rules) and of the journal: what the person
    changed from another machine and the pull requests already merged.
+   - In Claude Code a hook runs it when the session opens, and what it said is
+     in context ("What loads by itself"): if it is there, run it only when
+     each new request starts.
    - Run it when the session opens and when each new request starts. It is
      cheap to repeat: it asks the remote at most once every 30 minutes
      (`ITM_UPDATE_MINUTES`) and within that interval it does not go to the
@@ -131,6 +135,29 @@ hooks that another tool may have overwritten.
 4. The identity comes from `.itm/config.env`. Never use another one: not the
    one from an example, nor anyone else's.
 5. If the request continues an earlier one, look for it in `journal/requests/`.
+
+### What loads by itself
+
+A long conversation is compacted, and a file that was read with a tool, these
+rules included, is left in the summary. `itm init` writes two hooks for a
+manual session of Claude Code, in `.claude/settings.json`:
+
+- when the session opens (new, resumed, cleared or forked) and after each
+  compaction, [the key rules](key-rules.md) go into its context; when it
+  opens, `itm update` runs too. Without network the session opens anyway, and
+  the person and the agent see the notice. After a compaction, read this file
+  again before going on with a change: the key rules are only its short
+  version;
+- before each shell command, in Bash and in PowerShell, a branch created with
+  git by hand in a repo of the work folder is refused, naming the `itm branch`
+  to use. Moving to a branch that exists goes through.
+
+They run `itm` by its name: without it on the `PATH` of the agent they do not
+run, and `itm doctor` says so. A Codex session (`itm codex`) gets the refusal
+of the branch, not the key rules nor the update; a Grok Build one, the refusal
+and the update, not the key rules; an autopilot session gets none of this, it
+has its own flow. An agent that does not get the key rules reads this file
+when it opens and again after a compaction.
 
 ## How a request is handled
 
@@ -329,6 +356,8 @@ settings (for Claude Code, `.claude/settings.json` of the work folder), and
   a write through `itm api`, `itm review`, `itm comment` and `itm clone`
   (asked even if a broader allow rule is added), and editing `.claude/` or
   `.itm/`;
+- **hooks:** the key rules and `itm update` when a session opens, and no
+  branch created with git by hand ("What loads by itself");
 - **allowed:** the `itm` commands the go-ahead to a plan already covers, and
   those that only read.
 

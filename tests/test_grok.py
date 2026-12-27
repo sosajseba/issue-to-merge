@@ -411,6 +411,18 @@ class CheckTest(Folder):
             reason, _ = self.check(data)
             self.assertIn(words, reason or "", words)
 
+    def test_the_hooks_of_a_manual_session_do_not_stop_a_launch(self):
+        # itm init writes them in .claude/settings.json (#221); any other
+        # hook there, or the same one from another folder, is still refused.
+        base, claude = self.inspect()["hooks"], str(self.root / ".claude")
+        mine = [{"event": "session_start", "target": "itm agent-hook session-start"},
+                {"event": "pre_tool_use", "target": "itm agent-hook git-branch"}]
+        mine = [dict(hook, source={"type": "project", "path": claude}, vendor="claude") for hook in mine]
+        self.assertIsNone(self.check(self.inspect(hooks=base + mine))[0])
+        for hook in (dict(mine[0], target="itm agent-hook session-start; evil"),
+                     dict(mine[0], source={"type": "project", "path": str(self.root / ".grok" / "hooks")})):
+            self.assertIn("hook of the project", self.check(self.inspect(hooks=base + [hook]))[0] or "")
+
     def test_only_the_hook_itm_writes_runs_from_the_home(self):
         ours = self.inspect()["hooks"][0]
         planted = [dict(ours, target=str(self.root / "evil")), dict(ours, event="session_start"),

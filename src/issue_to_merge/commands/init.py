@@ -20,7 +20,10 @@ The folder gets:
   .itm/rules/              the base rules and their flows (not versioned)
   .claude/settings.json    the permissions of a manual session of Claude Code:
                            what it denies, what it asks and which itm commands
-                           it runs without asking
+                           it runs without asking; and its hooks: the key
+                           rules when it opens and after a compaction, itm
+                           update when it opens, and no branch made by hand
+                           (itm agent-hook --help)
   .claude/agents/          for Claude Code and Grok Build (the agent of
   .claude/skills/          ITM_AGENT): three helper agents, explorer,
                            output-reader and reviewer, and two skills, request
@@ -47,9 +50,9 @@ base rules of the installed version there (and that version in
 .itm/rules/VERSION), so after an upgrade `itm init` brings them up to date.
 Your rules go in AGENTS.md, which points to them; do not edit the copy.
 
-The permission settings of the work folder's agent (ITM_AGENT) are written
-through its adapter (Claude Code: .claude/settings.json). If the file exists, the entries you added are kept and
-only the missing ones of issue-to-merge are added; a file that is not valid
+The permission settings and the hooks of the work folder's agent (ITM_AGENT)
+are written through its adapter (Claude Code: .claude/settings.json). If the
+file exists, the entries and hooks you added are kept and only the missing ones of issue-to-merge are added; a file that is not valid
 JSON stops the init before anything is written. An agent whose manual
 sessions open through an itm command instead (Codex: itm codex) is reported
 with that command, and an agent with neither as unprotected.
