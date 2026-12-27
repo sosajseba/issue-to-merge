@@ -5,7 +5,7 @@ any agent, in any session, knows what was asked, what was decided and where it
 stands, without depending on the memory of one conversation.
 
 Before starting, the work folder is up to date: `itm update`, at the start of
-every new request too ([the base rules](../AGENTS.md), "At the start of a
+every new request too, also where a hook ran it when the session opened ([the base rules](../AGENTS.md), "At the start of a
 session").
 
 ## 1. Understand

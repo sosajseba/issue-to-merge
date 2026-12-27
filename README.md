@@ -159,6 +159,18 @@ are kept and how the work folder learns from its mistakes. `itm init` copies
 them to `.itm/rules/` and your `AGENTS.md` points to them; run it again after
 an upgrade. Your own rules go in `AGENTS.md`.
 
+A long session compacts its conversation, and with it the rules your agent
+had read. So in Claude Code the **key rules load by themselves**: `itm init`
+adds two hooks to `.claude/settings.json`. When a session opens, is resumed or
+is compacted, the short version of the base rules goes into its context; when
+it opens, `itm update` runs too, and without network the session opens anyway
+and says so. And a branch created with git by hand in one of your repos
+(`git switch -c`, `git checkout -b`, `git branch <new>`), in Bash or in
+PowerShell, is stopped with the `itm branch` command to use. A work folder you
+already have gets them with `itm init`; `itm` has to be on the `PATH` of your
+agent. Codex (`itm codex`) gets only the stop of the branch; Grok Build, that
+and the update, not the key rules ([details](https://github.com/sosajseba/issue-to-merge/blob/main/docs/autopilot.md#grok-build)).
+
 `itm init` also writes `knowledge/issue-template.md`, the template of an issue
 the autopilot can take (what happens today, what should happen, acceptance
 criteria to walk through, out of scope, depends on, zone). It is yours: a
@@ -177,7 +189,7 @@ or `.itm/`; and they **allow** the `itm` commands that the go-ahead to a plan
 already covers (`branch`, `commit`, `push`, `ci`, `merge`...) and those that
 only read. They are a guardrail, not a sandbox: the file rules cover the
 agent's file tools, not a `cat` through the shell, and the base rules forbid
-both. Run again on a folder that has them, it keeps your entries and only
+both. Run again on a folder that has them, it keeps your entries and hooks and only
 adds what is missing; `itm doctor` warns when one of its entries is gone. An
 agent without such settings (or `ITM_AGENT=none`) is reported as unprotected:
 its manual sessions rely only on the hooks and on you.

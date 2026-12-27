@@ -52,6 +52,7 @@ COMMANDS = {
     "report": ("report", "what was not right but did not stop the work, in one line: recorded, and the work goes on"),
     "codex": ("codex", "open a manual Codex session in the work folder, with the itm hook and its rules"),
     "sessions": ("sessions", "follow the sessions opened with the launcher: one line per change of state"),
+    "agent-hook": ("agent_hook", "what the agent runs by itself in a manual session: the key rules, the branches"),
     "autopilot": ("autopilot", "the autopilot of approved issues: status, task, setup; in a session, permission, finish, report and logs"),
 }
 

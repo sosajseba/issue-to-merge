@@ -53,9 +53,9 @@ from .. import config, session
 from .. import gitutil as git
 from ..base import ItmError, info
 from ..cleanup import clean_merged, clean_merged_remote
-from ..repos import (LOCAL_FILES, WORK_FOLDER, WORK_FOLDER_WT_NAME_RE, WORK_FOLDER_WT_SLUG_RE, branch_is_allowed_work,
-                     branch_is_protected, ensure_repo_config, issue_number, require_clean, require_default_branch,
-                     resolve_repo, same_path, untracked_files, work_folder_worktrees_dir, worktree_dir, worktree_of,
+from ..repos import (LOCAL_FILES, WORK_FOLDER, WORK_FOLDER_WT_NAME_RE, WORK_FOLDER_WT_SLUG_RE, branch_example,
+                     branch_is_allowed_work, branch_is_protected, ensure_repo_config, issue_number, require_clean,
+                     require_default_branch, resolve_repo, same_path, untracked_files, work_folder_worktrees_dir, worktree_dir, worktree_of,
                      worktrees)
 
 ANOTHER_SESSION = ("the clone may belong to another session: it is not moved. Create the branch in its own worktree, "
@@ -63,9 +63,11 @@ ANOTHER_SESSION = ("the clone may belong to another session: it is not moved. Cr
 
 
 def configure(parser):
-    parser.add_argument("repo")
-    parser.add_argument("--branch", required=True, help="feature/<slug>, fix/<slug> or hotfix/<slug>")
-    parser.add_argument("--task", required=True, help="what is done on the branch")
+    # Not required for argparse: without them, execute() answers with a
+    # complete command, not with a bare usage line.
+    parser.add_argument("repo", nargs="?")
+    parser.add_argument("--branch", help="feature/<slug>, fix/<slug> or hotfix/<slug> (required)")
+    parser.add_argument("--task", help="what is done on the branch (required)")
     parser.add_argument("--ref", action="append", default=[], help="a reference file (can be repeated)")
     parser.add_argument("--offline", action="store_true", help="without fetch: the base may be old")
     parser.add_argument("--worktree", action="store_true",
@@ -88,7 +90,25 @@ def _references(root, refs):
     return result
 
 
+def _require_arguments(args):
+    """Without the repo, --branch or --task: an error with a complete command."""
+    missing = [name for name, value in (("the repo", args.repo), ("--branch", args.branch), ("--task", args.task))
+               if value is None]
+    if not missing:
+        return
+    repo = args.repo or "<repo>"
+    lines = ["itm branch needs %s. A complete command:" % " and ".join(missing),
+             "  " + branch_example(repo, args.branch, args.task, args.worktree)]
+    if not args.worktree:
+        own = args.branch if repo == WORK_FOLDER or issue_number(args.branch or "") else "feature/<n>-<slug>"
+        lines += ["With other sessions on the same repo, in its own worktree%s:"
+                  % ("" if repo == WORK_FOLDER else " (<n> is the issue number)"),
+                  "  " + branch_example(repo, own, args.task, True)]
+    raise ItmError("\n".join(lines))
+
+
 def execute(args):
+    _require_arguments(args)
     session.require_repo(args.repo, "itm branch")
     root = config.require_root()
     cfg = config.load(root)

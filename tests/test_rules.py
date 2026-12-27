@@ -43,6 +43,7 @@ class RulesTest(unittest.TestCase):
     def test_ships_agents_and_the_flows(self):
         self.assertEqual(rule_files(), [
             "AGENTS.md",
+            "key-rules.md",
             "flows/autopilot.md",
             "flows/branches.md",
             "flows/development.md",
